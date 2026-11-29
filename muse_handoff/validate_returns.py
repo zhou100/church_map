@@ -580,7 +580,14 @@ def check_zip_city(where: str, r: dict) -> None:
         err(where, f"zip {z} belongs to {sorted(ZIP_CITIES[z])}, not {city!r}")
 
 
-def check_common(where: str, r: dict, received_at: datetime | None) -> None:
+def manifest_states(manifest: Path) -> dict[str, str]:
+    """church_id -> the state its manifest row names. A verification package can list
+    directory records anywhere (WP-0053 is nationwide); a row must stay in its record's state."""
+    return {r["church_id"]: r.get("state", "") for r in csv.DictReader(manifest.open(encoding="utf-8"))}
+
+
+def check_common(where: str, r: dict, received_at: datetime | None, state: str | None = "CA") -> None:
+    """state: the state the row must be in; None when the record's manifest row names none."""
     for col, val in r.items():
         if val and (col.endswith("_url") or col == "official_url") and not is_url(val):
             err(where, f"{col} is not an http(s) URL")
@@ -611,9 +618,13 @@ def check_common(where: str, r: dict, received_at: datetime | None) -> None:
             err(where, "fb_last_post_date is not YYYY-MM-DD")
     if r.get("street_address") and not re.match(r"\s*\d", r["street_address"]):
         err(where, "street_address has no leading house number")
-    if r.get("state") and r["state"] != "CA":
-        err(where, f"state={r['state']!r}")
-    check_zip_city(where, r)
+    if state is None:
+        if r.get("state"):
+            warn(where, f"state={r['state']!r}; the directory record names no state, check it manually")
+    elif r.get("state") and r["state"] != state:
+        err(where, f"state={r['state']!r}" + (f", but the manifest record is in {state}" if state != "CA" else ""))
+    if not r.get("state") or r["state"] == "CA":
+        check_zip_city(where, r)  # the ZIP table covers California only
     ts = parse_ts(r.get("checked_at", ""))
     if r.get("checked_at") and not STRICT_TS_RE.match(r["checked_at"]):
         err(where, f"checked_at {r['checked_at']!r} is not YYYY-MM-DDTHH:MM[:SS]Z")
@@ -870,8 +881,11 @@ def main(argv: list[str]) -> int:
         return 1 if any(p[0] == "ERROR" for p in problems) else 0
     batch, results_path, candidates_path = argv[1], Path(argv[2]), Path(argv[3])
     rows = [] if str(results_path) == "-" else check_results(batch, results_path, received_at, redo, manifest)
+    states = manifest_states(manifest) if rows else {}
     for r in rows:
-        check_common(r["church_id"], r, received_at)
+        # A record the manifest lists without a state (outside the US) takes the source's state.
+        check_common(r["church_id"], r, received_at,
+                     (states[r["church_id"]] or None) if r["church_id"] in states else "CA")
     cands = [] if str(candidates_path) == "-" else check_candidates(candidates_path, received_at)
     for level, where, msg in sorted(problems, key=lambda p: (p[0], p[1])):
         print(f"{level:5} {where:38} {msg}")

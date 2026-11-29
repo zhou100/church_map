@@ -819,3 +819,19 @@ def test_new_verify_refuses_bad_rows(tmp_path, queue, rows, message):
     with pytest.raises(SystemExit, match=message):
         ds.cmd_new_verify(args)
     assert not (ds.OUTBOX / "WP-0002").exists()
+
+
+def test_a_verify_manifest_counts_only_once_its_results_are_in(tmp_path, monkeypatch):
+    handoff, seeds = tmp_path / "muse_handoff", tmp_path / "seeds"
+    (handoff / "outbox" / "WP-0053").mkdir(parents=True)
+    (handoff / "returns").mkdir()
+    seeds.mkdir()
+    monkeypatch.setattr(bs, "HANDOFF", handoff)
+    monkeypatch.setattr(bs, "RET", handoff / "returns")
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    monkeypatch.setattr(bs, "MANIFESTS", [])
+    ds.write_csv(handoff / "outbox" / "WP-0053" / "manifest.csv", bs.MANIFEST_COLS,
+                 [dict(church_id="631", handling="scope_check_only", batch="WP0053")])
+    assert bs.build_manifest() == {}  # published, not delivered: not in muse_manifest yet
+    (handoff / "returns" / "results_WP0053.csv").write_text("church_id\n631\n")
+    assert bs.build_manifest() == {"631": "WP0053"}
