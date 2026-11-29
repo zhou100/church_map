@@ -296,8 +296,12 @@ def pilot_pass_map() -> dict[str, str]:
 def build_manifest() -> dict[str, str]:
     rows, batch_of = [], {}
     # A verification work package carries its own manifest: outbox/WP-0001/manifest.csv.
+    # It counts once its results are in: before that, the records it re-lists would
+    # fail assert_one_muse_row_per_manifest_church (and block every other rebuild).
+    delivered = {pkg for _, pkg in package_files("results")}
     packages = [(str(p.relative_to(HANDOFF)), p.parent.name.replace("-", ""))
-                for p in sorted((HANDOFF / "outbox").glob("WP-[0-9][0-9][0-9][0-9]/manifest.csv"))]
+                for p in sorted((HANDOFF / "outbox").glob("WP-[0-9][0-9][0-9][0-9]/manifest.csv"))
+                if p.parent.name.replace("-", "") in delivered]
     for fname, batch in MANIFESTS + packages:
         path = HANDOFF / fname
         if not path.exists():
