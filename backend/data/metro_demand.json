@@ -1,0 +1,497 @@
+{
+  "_note": "Demand seed for crawl priority (#104). Ranked US metropolitan areas (CBSAs, 2023 OMB delineations, ordered by 2020 Census population) with the principal cities and large suburbs a visitor is likely to type. The fetcher walks cities in this order: New York first, then Los Angeles, and so on. This is editable data, not a product rule: add, remove or reorder metros here; no SQL changes. City names are matched case-insensitively against churches.city after trimming, within the listed state, so alternate spellings of a city belong in the same list. A city and state may appear in ONE metro only. When search-traffic data exists, rank metros by it and keep this file as the fallback.",
+  "source": "US Office of Management and Budget metropolitan statistical areas; order by 2020 Census MSA population. City lists are the metro's principal cities plus its largest suburbs, not an exhaustive CBSA membership list.",
+  "updated": "2026-12-10",
+  "metros": [
+    {
+      "slug": "new-york",
+      "name": "New York-Newark-Jersey City, NY-NJ-PA",
+      "rank": 1,
+      "cities_by_state": {
+        "NY": [
+          "New York", "New York City", "NYC", "Brooklyn", "Queens", "Bronx",
+          "Staten Island", "Manhattan", "Long Island City", "Astoria",
+          "Flushing", "Jamaica", "Forest Hills", "Jackson Heights", "Elmhurst",
+          "Bayside", "Ridgewood", "Yonkers", "Mount Vernon", "New Rochelle",
+          "White Plains", "Port Chester", "Mamaroneck", "Larchmont",
+          "Scarsdale", "Tarrytown", "Ossining", "Peekskill", "New City",
+          "Nanuet", "Spring Valley", "Suffern", "Hempstead", "Freeport",
+          "Valley Stream", "Mineola", "Garden City", "Hicksville", "Levittown",
+          "Massapequa", "Babylon", "Huntington", "Smithtown", "Brentwood",
+          "Central Islip", "Riverhead", "Commack", "Port Washington",
+          "Great Neck", "Glen Cove", "Oyster Bay"
+        ],
+        "NJ": [
+          "Newark", "Jersey City", "Elizabeth", "Paterson", "Edison",
+          "Woodbridge", "Lakewood", "Toms River", "Clifton", "Passaic",
+          "Union City", "Bayonne", "Hoboken", "East Orange", "Irvington",
+          "West Orange", "Bloomfield", "Belleville", "Nutley", "Kearny",
+          "North Bergen", "West New York", "Union", "Linden", "Rahway",
+          "Plainfield", "Perth Amboy", "New Brunswick", "Piscataway",
+          "Sayreville", "Old Bridge", "Freehold", "Howell", "Brick",
+          "Middletown", "Red Bank", "Long Branch", "Asbury Park", "Neptune",
+          "Hackensack", "Teaneck", "Paramus", "Fort Lee", "Englewood",
+          "Bergenfield", "Wayne", "Totowa", "Dover", "Morristown",
+          "Randolph", "Newton"
+        ],
+        "PA": [
+          "East Stroudsburg", "Stroudsburg", "Milford", "Dingmans Ferry",
+          "Matamoras"
+        ]
+      }
+    },
+    {
+      "slug": "los-angeles",
+      "name": "Los Angeles-Long Beach-Anaheim, CA",
+      "rank": 2,
+      "cities_by_state": {
+        "CA": [
+          "Los Angeles", "Long Beach", "Anaheim", "Santa Ana", "Irvine",
+          "Glendale", "Pasadena", "Torrance", "Pomona", "Inglewood",
+          "Burbank", "Carson", "Compton", "Downey", "El Monte", "Hawthorne",
+          "Huntington Park", "Lakewood", "Norwalk", "Redondo Beach",
+          "Santa Monica", "South Gate", "West Covina", "Whittier", "Alhambra",
+          "Arcadia", "Bellflower", "Buena Park", "Costa Mesa", "Fullerton",
+          "Garden Grove", "Huntington Beach", "La Habra", "Newport Beach",
+          "Orange", "Placentia", "Tustin", "Westminster", "Yorba Linda",
+          "Cerritos", "Culver City", "Manhattan Beach", "Monterey Park",
+          "Rosemead", "San Gabriel", "Temple City", "Walnut", "Diamond Bar",
+          "Rowland Heights", "La Mirada", "La Puente", "Baldwin Park",
+          "Monrovia", "Duarte", "San Dimas", "Claremont", "Azusa", "Covina",
+          "Glendora", "Hacienda Heights", "West Hollywood", "Beverly Hills",
+          "Santa Clarita", "Lancaster", "Palmdale", "Malibu", "Calabasas",
+          "Agoura Hills", "San Fernando", "Van Nuys", "North Hollywood",
+          "Sherman Oaks", "Encino", "Reseda", "Northridge", "Canoga Park",
+          "Chatsworth", "Panorama City", "Sylmar", "Woodland Hills",
+          "Studio City"
+        ]
+      }
+    },
+    {
+      "slug": "chicago",
+      "name": "Chicago-Naperville-Elgin, IL-IN-WI",
+      "rank": 3,
+      "cities_by_state": {
+        "IL": [
+          "Chicago", "Naperville", "Elgin", "Aurora", "Joliet", "Waukegan",
+          "Cicero", "Evanston", "Skokie", "Oak Park", "Berwyn",
+          "Arlington Heights", "Palatine", "Schaumburg", "Bolingbrook",
+          "Downers Grove", "Wheaton", "Des Plaines", "Mount Prospect",
+          "Hoffman Estates", "Oak Lawn", "Orland Park", "Tinley Park",
+          "Calumet City", "Chicago Heights", "Park Ridge", "Niles",
+          "Morton Grove", "Glenview", "Northbrook", "Buffalo Grove",
+          "Lake Forest", "Lake Zurich", "Barrington", "Crystal Lake",
+          "McHenry", "Woodstock", "Carpentersville", "St. Charles", "Geneva",
+          "Batavia", "Elmhurst", "Lombard", "Villa Park", "Addison",
+          "Franklin Park", "La Grange", "Hinsdale", "Woodridge", "Lisle",
+          "Westmont", "Hickory Hills", "Bridgeview", "Evergreen Park",
+          "Alsip", "Country Club Hills", "Matteson", "Homewood", "Flossmoor",
+          "Markham", "Dolton", "South Holland", "Blue Island", "Palos Hills",
+          "Palos Heights", "Oak Forest", "Midlothian", "Crestwood",
+          "Riverdale", "Lansing", "Harvey", "Mokena", "New Lenox", "Frankfort",
+          "Homer Glen", "Lockport", "Plainfield", "Romeoville", "Shorewood",
+          "Yorkville", "Oswego", "Montgomery", "North Aurora", "South Elgin",
+          "Algonquin", "Lake in the Hills", "Huntley", "Cary", "Fox Lake",
+          "Round Lake", "Grayslake", "Mundelein", "Libertyville",
+          "Vernon Hills", "Lincolnshire", "Wheeling", "Prospect Heights",
+          "Roselle", "Bloomingdale", "Glendale Heights", "Carol Stream",
+          "Hanover Park", "Streamwood", "Bartlett", "West Chicago",
+          "Winfield", "Warrenville", "South Barrington", "Inverness"
+        ],
+        "IN": [
+          "Gary", "Hammond", "Merrillville", "East Chicago", "Schererville",
+          "Crown Point", "Valparaiso", "Portage", "Hobart", "Highland",
+          "Munster", "Dyer", "St. John", "Cedar Lake", "Lowell", "Griffith",
+          "Whiting", "Lake Station"
+        ],
+        "WI": [
+          "Kenosha", "Pleasant Prairie", "Salem", "Twin Lakes", "Genoa City"
+        ]
+      }
+    },
+    {
+      "slug": "dallas",
+      "name": "Dallas-Fort Worth-Arlington, TX",
+      "rank": 4,
+      "cities_by_state": {
+        "TX": [
+          "Dallas", "Fort Worth", "Arlington", "Plano", "Irving", "Garland",
+          "Frisco", "McKinney", "Grand Prairie", "Mesquite", "Carrollton",
+          "Denton", "Richardson", "Lewisville", "Allen", "Flower Mound",
+          "Mansfield", "Rowlett", "Euless", "Bedford", "Grapevine",
+          "Haltom City", "Keller", "Southlake", "Coppell",
+          "Farmers Branch", "The Colony", "Little Elm", "Prosper", "Celina",
+          "Wylie", "Sachse", "Murphy", "Rockwall", "Forney", "Lancaster",
+          "DeSoto", "Duncanville", "Cedar Hill", "Midlothian", "Waxahachie",
+          "Burleson", "Cleburne", "Weatherford", "Azle", "Saginaw", "Watauga",
+          "North Richland Hills", "Hurst", "Richland Hills", "Benbrook",
+          "White Settlement", "Colleyville", "Trophy Club", "Roanoke",
+          "Argyle", "Corinth", "Lake Dallas", "Highland Village", "Addison",
+          "University Park", "Highland Park", "Seagoville", "Balch Springs",
+          "Hutchins", "Wilmer", "Red Oak", "Glenn Heights", "Ovilla",
+          "Ferris", "Ennis", "Kaufman", "Terrell"
+        ]
+      }
+    },
+    {
+      "slug": "houston",
+      "name": "Houston-The Woodlands-Sugar Land, TX",
+      "rank": 5,
+      "cities_by_state": {
+        "TX": [
+          "Houston", "The Woodlands", "Sugar Land", "Pasadena", "Pearland",
+          "League City", "Baytown", "Missouri City", "Friendswood",
+          "Deer Park", "La Porte", "Webster", "Seabrook", "Cypress", "Katy",
+          "Spring", "Humble", "Kingwood", "Tomball", "Conroe", "Magnolia",
+          "Montgomery", "Richmond", "Rosenberg", "Stafford", "Bellaire",
+          "West University Place", "South Houston", "Galena Park",
+          "Channelview", "Alvin", "Dickinson", "Texas City", "La Marque",
+          "Santa Fe", "Manvel", "Angleton", "Lake Jackson", "Clute",
+          "Freeport", "Sweeny", "West Columbia", "Brazoria", "Needville",
+          "Fulshear", "Brookshire", "Waller", "Hempstead", "Prairie View",
+          "Navasota", "Willis", "New Caney", "Porter", "Cleveland", "Dayton",
+          "Liberty", "Crosby", "Huffman", "Highlands", "Atascocita",
+          "Clear Lake Shores", "Kemah", "Nassau Bay", "El Lago",
+          "Taylor Lake Village", "Shoreacres", "Jacinto City"
+        ]
+      }
+    },
+    {
+      "slug": "washington",
+      "name": "Washington-Arlington-Alexandria, DC-VA-MD-WV",
+      "rank": 6,
+      "cities_by_state": {
+        "DC": ["Washington"],
+        "VA": [
+          "Arlington", "Alexandria", "Fairfax", "Falls Church", "Reston",
+          "Herndon", "Vienna", "McLean", "Tysons", "Manassas",
+          "Manassas Park", "Woodbridge", "Dale City", "Dumfries", "Stafford",
+          "Leesburg", "Ashburn", "Sterling", "Chantilly", "Centreville",
+          "Burke", "Springfield", "Annandale", "Lorton", "Mount Vernon",
+          "Kingstowne", "Clarendon", "Ballston", "Rosslyn", "Crystal City",
+          "Pentagon City"
+        ],
+        "MD": [
+          "Bethesda", "Silver Spring", "Rockville", "Gaithersburg",
+          "College Park", "Greenbelt", "Hyattsville", "Bowie", "Laurel",
+          "Frederick", "Germantown", "Potomac", "Chevy Chase",
+          "Takoma Park", "Upper Marlboro", "Waldorf", "La Plata",
+          "Fort Washington", "Oxon Hill", "Clinton", "Temple Hills",
+          "Suitland", "District Heights", "Lanham", "Beltsville", "Adelphi",
+          "Langley Park", "Wheaton", "Aspen Hill", "Olney", "Damascus",
+          "Middletown"
+        ],
+        "WV": ["Charles Town", "Martinsburg", "Harpers Ferry", "Shepherdstown"]
+      }
+    },
+    {
+      "slug": "philadelphia",
+      "name": "Philadelphia-Camden-Wilmington, PA-NJ-DE-MD",
+      "rank": 7,
+      "cities_by_state": {
+        "PA": [
+          "Philadelphia", "Chester", "Norristown", "King of Prussia",
+          "Conshohocken", "Plymouth Meeting", "Blue Bell", "Lansdale",
+          "Doylestown", "Warminster", "Abington", "Willow Grove", "Horsham",
+          "Bensalem", "Levittown", "Bristol", "Quakertown", "Pottstown",
+          "Phoenixville", "West Chester", "Media", "Upper Darby",
+          "Havertown", "Ardmore", "Bryn Mawr", "Wayne", "Radnor",
+          "Newtown Square", "Exton", "Downingtown", "Malvern", "Coatesville",
+          "Kennett Square", "Oxford", "Springfield", "Swarthmore",
+          "Lansdowne", "Clifton Heights", "Collingdale", "Darby",
+          "Sharon Hill", "Folcroft", "Glenolden", "Prospect Park",
+          "Ridley Park", "Folsom", "Norwood", "Essington", "Trainer",
+          "Marcus Hook", "Boothwyn", "Aston", "Brookhaven", "Upland",
+          "Parkside", "Chester Heights", "Chadds Ford", "Glen Mills",
+          "Thornton", "West Grove", "Avondale", "Toughkenamon"
+        ],
+        "NJ": [
+          "Camden", "Cherry Hill", "Pennsauken", "Voorhees", "Marlton",
+          "Mount Laurel", "Moorestown", "Gloucester City", "Collingswood",
+          "Haddonfield", "Deptford", "Sicklerville", "Williamstown",
+          "Glassboro", "Woodbury", "Pitman", "Sewell", "Mullica Hill"
+        ],
+        "DE": [
+          "Wilmington", "Newark", "Bear", "Glasgow", "Middletown", "Odessa",
+          "New Castle", "Hockessin", "Pike Creek", "Christiana", "Newport",
+          "Elsmere", "Claymont", "Arden", "Bellefonte", "Greenville",
+          "Centreville"
+        ]
+      }
+    },
+    {
+      "slug": "miami",
+      "name": "Miami-Fort Lauderdale-West Palm Beach, FL",
+      "rank": 8,
+      "cities_by_state": {
+        "FL": [
+          "Miami", "Hialeah", "Fort Lauderdale", "Hollywood", "Pembroke Pines",
+          "Miramar", "Coral Springs", "Pompano Beach", "Davie", "Plantation",
+          "Sunrise", "Boca Raton", "Delray Beach", "Boynton Beach",
+          "West Palm Beach", "Wellington", "Homestead", "Miami Gardens",
+          "North Miami", "North Miami Beach", "Aventura",
+          "Hallandale Beach", "Dania Beach", "Deerfield Beach", "Margate",
+          "Coconut Creek", "Tamarac", "Lauderhill", "Lauderdale Lakes",
+          "Oakland Park", "Wilton Manors", "Weston", "Cooper City",
+          "Southwest Ranches", "Miami Beach", "Coral Gables", "South Miami",
+          "Doral", "Hialeah Gardens", "Miami Lakes", "Opa-locka",
+          "Cutler Bay", "Palmetto Bay", "Pinecrest", "Kendall",
+          "Key Biscayne", "Jupiter", "Palm Beach Gardens", "Lake Worth",
+          "Royal Palm Beach", "Greenacres", "Riviera Beach", "Lantana",
+          "Hypoluxo", "Manalapan", "Ocean Ridge", "Gulf Stream",
+          "Highland Beach", "Hillsboro Beach", "Lighthouse Point", "Parkland",
+          "Florida City", "Naranja", "Leisure City", "Princeton"
+        ]
+      }
+    },
+    {
+      "slug": "atlanta",
+      "name": "Atlanta-Sandy Springs-Alpharetta, GA",
+      "rank": 9,
+      "cities_by_state": {
+        "GA": [
+          "Atlanta", "Sandy Springs", "Alpharetta", "Roswell", "Marietta",
+          "Smyrna", "Johns Creek", "Dunwoody", "Decatur", "East Point",
+          "College Park", "Union City", "Fairburn", "Peachtree City",
+          "Fayetteville", "Newnan", "Douglasville", "Mableton", "Austell",
+          "Powder Springs", "Kennesaw", "Acworth", "Woodstock", "Canton",
+          "Cumming", "Lawrenceville", "Duluth", "Norcross",
+          "Peachtree Corners", "Tucker", "Stone Mountain", "Lithonia",
+          "Snellville", "Loganville", "Conyers", "Covington", "McDonough",
+          "Stockbridge", "Jonesboro", "Riverdale", "Forest Park",
+          "Hapeville", "Chamblee", "Brookhaven", "Doraville", "Clarkston",
+          "Avondale Estates", "Suwanee", "Buford", "Sugar Hill", "Dacula",
+          "Grayson", "Villa Rica", "Carrollton", "Dallas", "Hiram", "Temple",
+          "Bremen", "Winder", "Auburn", "Statham", "Jefferson", "Braselton",
+          "Hoschton", "Commerce"
+        ]
+      }
+    },
+    {
+      "slug": "boston",
+      "name": "Boston-Cambridge-Newton, MA-NH",
+      "rank": 10,
+      "cities_by_state": {
+        "MA": [
+          "Boston", "Cambridge", "Newton", "Quincy", "Somerville",
+          "Brookline", "Waltham", "Medford", "Malden", "Revere", "Chelsea",
+          "Everett", "Arlington", "Belmont", "Watertown", "Lexington",
+          "Burlington", "Woburn", "Reading", "Wakefield", "Melrose",
+          "Stoneham", "Saugus", "Lynn", "Salem", "Peabody", "Beverly",
+          "Danvers", "Framingham", "Natick", "Needham", "Wellesley", "Weston",
+          "Wayland", "Sudbury", "Concord", "Acton", "Andover",
+          "North Andover", "Lawrence", "Methuen", "Haverhill", "Lowell",
+          "Chelmsford", "Billerica", "Tewksbury", "Wilmington", "Plymouth",
+          "Hingham", "Weymouth", "Braintree", "Randolph", "Milton", "Dedham",
+          "Norwood", "Walpole", "Canton", "Stoughton", "Brockton",
+          "Middleborough", "Bridgewater", "Raynham", "Taunton", "Attleboro",
+          "North Attleborough", "Mansfield", "Foxborough", "Franklin",
+          "Milford", "Hopkinton", "Ashland", "Holliston", "Sherborn",
+          "Dover", "Medfield", "Millis", "Norfolk", "Wrentham", "Plainville",
+          "Seekonk", "Rehoboth", "Swansea", "Somerset"
+        ],
+        "NH": [
+          "Nashua", "Salem", "Derry", "Londonderry", "Hudson", "Windham",
+          "Pelham", "Kingston"
+        ]
+      }
+    },
+    {
+      "slug": "phoenix",
+      "name": "Phoenix-Mesa-Chandler, AZ",
+      "rank": 11,
+      "cities_by_state": {
+        "AZ": [
+          "Phoenix", "Mesa", "Chandler", "Scottsdale", "Glendale", "Gilbert",
+          "Tempe", "Peoria", "Surprise", "Goodyear", "Buckeye", "Avondale",
+          "Litchfield Park", "Tolleson", "El Mirage", "Sun City",
+          "Sun City West", "Cave Creek", "Carefree", "Fountain Hills",
+          "Paradise Valley", "Apache Junction", "Queen Creek",
+          "San Tan Valley", "Maricopa", "Anthem", "New River",
+          "Black Canyon City", "Wickenburg", "Youngtown", "Gila Bend",
+          "Laveen", "Ahwatukee"
+        ]
+      }
+    },
+    {
+      "slug": "san-francisco",
+      "name": "San Francisco-Oakland-Berkeley, CA",
+      "rank": 12,
+      "cities_by_state": {
+        "CA": [
+          "San Francisco", "Oakland", "Berkeley", "Fremont", "Hayward",
+          "San Mateo", "Redwood City", "Daly City", "South San Francisco",
+          "San Bruno", "Millbrae", "Burlingame", "San Carlos", "Belmont",
+          "Foster City", "San Rafael", "Novato", "Mill Valley",
+          "Corte Madera", "Larkspur", "Sausalito", "Tiburon", "Fairfax",
+          "San Anselmo", "Ross", "Walnut Creek", "Concord", "Richmond",
+          "San Leandro", "Union City", "Pleasanton", "Dublin", "Livermore",
+          "Danville", "Alamo", "Lafayette", "Orinda", "Moraga",
+          "El Cerrito", "Albany", "Emeryville", "Alameda", "Pittsburg",
+          "Antioch", "Brentwood", "Oakley", "Martinez", "Pleasant Hill",
+          "San Ramon", "Hercules", "Pinole", "San Pablo", "El Sobrante",
+          "Rodeo", "Crockett", "Kensington", "El Granada", "Half Moon Bay",
+          "Pacifica", "Brisbane", "Colma", "Hillsborough"
+        ]
+      }
+    },
+    {
+      "slug": "riverside",
+      "name": "Riverside-San Bernardino-Ontario, CA",
+      "rank": 13,
+      "cities_by_state": {
+        "CA": [
+          "Riverside", "San Bernardino", "Ontario", "Fontana",
+          "Moreno Valley", "Rancho Cucamonga", "Corona", "Victorville",
+          "Rialto", "Redlands", "Hesperia", "Chino", "Chino Hills", "Upland",
+          "Montclair", "Eastvale", "Jurupa Valley", "Perris", "Menifee",
+          "Temecula", "Murrieta", "Hemet", "San Jacinto", "Beaumont",
+          "Banning", "Palm Springs", "Cathedral City", "Palm Desert",
+          "Indio", "Coachella", "La Quinta", "Rancho Mirage",
+          "Desert Hot Springs", "Apple Valley", "Adelanto", "Barstow",
+          "Yucaipa", "Highland", "Colton", "Loma Linda", "Grand Terrace",
+          "Bloomington", "Norco", "Lake Elsinore", "Wildomar", "Canyon Lake",
+          "Calimesa", "Indian Wells", "Bermuda Dunes", "Thousand Palms",
+          "Yucca Valley", "Twentynine Palms"
+        ]
+      }
+    },
+    {
+      "slug": "detroit",
+      "name": "Detroit-Warren-Dearborn, MI",
+      "rank": 14,
+      "cities_by_state": {
+        "MI": [
+          "Detroit", "Warren", "Dearborn", "Sterling Heights", "Troy",
+          "Farmington Hills", "Westland", "Livonia", "Novi", "Southfield",
+          "Rochester Hills", "Royal Oak", "Taylor", "Pontiac",
+          "St. Clair Shores", "Dearborn Heights", "Roseville", "Eastpointe",
+          "Lincoln Park", "Southgate", "Wyandotte", "Allen Park", "Inkster",
+          "Garden City", "Wayne", "West Bloomfield", "Bloomfield Hills",
+          "Birmingham", "Beverly Hills", "Ferndale", "Hazel Park",
+          "Madison Heights", "Berkley", "Clawson", "Auburn Hills",
+          "Rochester", "Shelby Township", "Macomb", "Clinton Township",
+          "Mount Clemens", "Chesterfield", "New Baltimore", "Grosse Pointe",
+          "Grosse Pointe Woods", "Harper Woods", "Hamtramck",
+          "Highland Park", "Melvindale", "Romulus", "Belleville", "Canton",
+          "Plymouth", "Northville", "Walled Lake", "Wixom", "Milford",
+          "Brighton", "Howell"
+        ]
+      }
+    },
+    {
+      "slug": "seattle",
+      "name": "Seattle-Tacoma-Bellevue, WA",
+      "rank": 15,
+      "cities_by_state": {
+        "WA": [
+          "Seattle", "Tacoma", "Bellevue", "Kent", "Renton", "Federal Way",
+          "Auburn", "Everett", "Redmond", "Sammamish", "Kirkland",
+          "Lakewood", "Shoreline", "Burien", "Des Moines", "SeaTac",
+          "Tukwila", "Mercer Island", "Issaquah", "Bothell", "Woodinville",
+          "Lynnwood", "Edmonds", "Mountlake Terrace", "Kenmore",
+          "Mill Creek", "Monroe", "Snohomish", "Marysville", "Lake Stevens",
+          "Puyallup", "Sumner", "Bonney Lake", "Graham", "Spanaway",
+          "Parkland", "University Place", "Steilacoom", "DuPont",
+          "Gig Harbor", "Snoqualmie", "North Bend", "Duvall", "Carnation",
+          "Fall City", "Enumclaw", "Buckley", "Orting", "Milton",
+          "Fife", "Edgewood", "Summit", "Alderton", "South Hill"
+        ]
+      }
+    },
+    {
+      "slug": "minneapolis",
+      "name": "Minneapolis-St. Paul-Bloomington, MN-WI",
+      "rank": 16,
+      "cities_by_state": {
+        "MN": [
+          "Minneapolis", "Saint Paul", "St. Paul", "St Paul", "Bloomington",
+          "Brooklyn Park", "Plymouth", "Maple Grove", "Woodbury", "Eagan",
+          "Eden Prairie", "Coon Rapids", "Burnsville", "Blaine", "Lakeville",
+          "Minnetonka", "Apple Valley", "Edina", "St. Louis Park", "Richfield",
+          "Roseville", "Cottage Grove", "Inver Grove Heights", "Shakopee",
+          "Chaska", "Chanhassen", "Prior Lake", "Savage", "Maplewood",
+          "Oakdale", "White Bear Lake", "Stillwater", "Forest Lake", "Anoka",
+          "Andover", "Ramsey", "Elk River", "Rogers", "Champlin",
+          "Brooklyn Center", "Fridley", "Columbia Heights", "New Brighton",
+          "Arden Hills", "Shoreview", "North St. Paul", "Mendota Heights",
+          "West St. Paul", "South St. Paul", "Hastings", "Rosemount",
+          "Farmington"
+        ],
+        "WI": ["Hudson", "River Falls", "New Richmond", "Prescott"]
+      }
+    },
+    {
+      "slug": "san-diego",
+      "name": "San Diego-Chula Vista-Carlsbad, CA",
+      "rank": 17,
+      "cities_by_state": {
+        "CA": [
+          "San Diego", "Chula Vista", "Carlsbad", "Oceanside", "Escondido",
+          "El Cajon", "Vista", "San Marcos", "Encinitas", "La Mesa",
+          "Santee", "Poway", "National City", "La Presa", "Spring Valley",
+          "Rancho San Diego", "Ramona", "Lakeside", "Alpine", "Coronado",
+          "Del Mar", "Solana Beach", "Imperial Beach", "Lemon Grove",
+          "Bonita", "Fallbrook", "Bonsall", "Valley Center"
+        ]
+      }
+    },
+    {
+      "slug": "tampa",
+      "name": "Tampa-St. Petersburg-Clearwater, FL",
+      "rank": 18,
+      "cities_by_state": {
+        "FL": [
+          "Tampa", "St. Petersburg", "Saint Petersburg", "St Petersburg",
+          "Clearwater", "Brandon", "Riverview", "Town 'n' Country",
+          "Wesley Chapel", "Lutz", "Land O' Lakes", "Plant City",
+          "Temple Terrace", "Largo", "Pinellas Park", "Seminole",
+          "Palm Harbor", "Dunedin", "Safety Harbor", "Oldsmar",
+          "Tarpon Springs", "New Port Richey", "Port Richey", "Hudson",
+          "Zephyrhills", "Dade City", "Apollo Beach", "Ruskin",
+          "Sun City Center", "Valrico", "Seffner", "Dover", "Thonotosassa",
+          "South Pasadena", "St. Pete Beach", "Treasure Island",
+          "Madeira Beach", "Indian Rocks Beach", "Belleair",
+          "Kenneth City", "Gulfport"
+        ]
+      }
+    },
+    {
+      "slug": "denver",
+      "name": "Denver-Aurora-Lakewood, CO",
+      "rank": 19,
+      "cities_by_state": {
+        "CO": [
+          "Denver", "Aurora", "Lakewood", "Thornton", "Arvada", "Westminster",
+          "Centennial", "Highlands Ranch", "Commerce City", "Northglenn",
+          "Broomfield", "Parker", "Littleton", "Brighton", "Englewood",
+          "Wheat Ridge", "Greenwood Village", "Golden", "Castle Rock",
+          "Lone Tree", "Lafayette", "Louisville", "Superior", "Erie",
+          "Johnstown", "Frederick", "Firestone", "Dacono", "Fort Lupton",
+          "Hudson", "Lochbuie", "Elizabeth", "Kiowa", "Bennett",
+          "Strasburg", "Watkins", "Sedalia", "Castle Pines", "Morrison",
+          "Evergreen", "Conifer", "Bailey"
+        ]
+      }
+    },
+    {
+      "slug": "baltimore",
+      "name": "Baltimore-Columbia-Towson, MD",
+      "rank": 20,
+      "cities_by_state": {
+        "MD": [
+          "Baltimore", "Columbia", "Towson", "Dundalk", "Catonsville",
+          "Woodlawn", "Parkville", "Owings Mills", "Pikesville",
+          "Randallstown", "Essex", "Middle River", "Rosedale",
+          "Milford Mill", "Reisterstown", "Cockeysville", "Timonium",
+          "Lutherville", "Hunt Valley", "Bel Air", "Abingdon", "Edgewood",
+          "Havre de Grace", "Aberdeen", "Glen Burnie", "Pasadena",
+          "Severn", "Severna Park", "Annapolis", "Odenton", "Crofton",
+          "Arnold", "Millersville", "Brooklyn Park", "Linthicum", "Hanover",
+          "Jessup", "Elkridge", "Ellicott City", "Sykesville", "Westminster",
+          "Hampstead", "Manchester", "Taneytown", "Eldersburg", "Mount Airy"
+        ]
+      }
+    }
+  ]
+}

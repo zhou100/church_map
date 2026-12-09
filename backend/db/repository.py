@@ -17,6 +17,8 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
+from backend.demand_priority import priority_json
+
 
 # ----- Churches ------------------------------------------------------------
 
@@ -657,6 +659,96 @@ class UserRepository:
 # extraction selection, stale counting and re-queue all filter on this one list.
 WEBSITE_V3_KINDS = ["homepage", "about", "beliefs", "ministries", "services"]
 
+# ----- fetch selection ------------------------------------------------------
+
+# churches_due_for_fetch: two CTEs track the two eligibility rules. latest_ok
+# holds the freshness window for successful homepage fetches (skip for
+# fresh_days). latest_attempt holds ANY homepage attempt — successful or not —
+# so a church that timed out / robots-disallowed / 5xx'd doesn't get retried
+# every 4 hours. Without that backoff, a few hundred permanently-broken sites
+# would consume every batch and starve never-tried churches. Both rules are
+# unchanged by demand ordering (#104).
+_DUE_LATEST_CTES = """
+            WITH latest_ok AS (
+                SELECT church_id, MAX(fetched_at) AS last_ok
+                  FROM raw_crawl_artifacts
+                 WHERE kind = 'homepage' AND http_status = 200
+                 GROUP BY church_id
+            ),
+            latest_attempt AS (
+                SELECT church_id, MAX(fetched_at) AS last_try
+                  FROM raw_crawl_artifacts
+                 WHERE kind = 'homepage'
+                 GROUP BY church_id
+            )"""
+
+# The ranked metro seed is bound as ONE JSON parameter (backend/data/
+# metro_demand.json via demand_priority.priority_json); no city name lives in
+# this SQL. A church with no metro keeps metro_rank NULL and sorts after every
+# priority metro.
+_DUE_DEMAND_CTE = """,
+            demand_metro AS (
+                SELECT (m->>'state')     AS state,
+                       (m->>'city')      AS city_key,
+                       (m->>'rank')::int AS metro_rank
+                  FROM jsonb_array_elements(%s::jsonb) AS m
+            )"""
+
+_DUE_DEMAND_JOIN = """
+              LEFT JOIN demand_metro d
+                     ON d.state    = UPPER(BTRIM(c.state))
+                    AND d.city_key = LOWER(BTRIM(c.city))"""
+
+# Priority metros first by rank, then the old never-tried/oldest-attempt rule.
+# church_id is the deterministic final tiebreaker the old query lacked.
+_DUE_DEMAND_ORDER = (
+    "d.metro_rank ASC NULLS LAST, a.last_try ASC NULLS FIRST, c.church_id"
+)
+_DUE_LEGACY_ORDER = "a.last_try ASC NULLS FIRST, c.church_id"
+
+
+def _due_fetch_sql(
+    *,
+    fresh_days: int,
+    backoff_hours: int,
+    limit: int,
+    by_demand: bool = True,
+) -> tuple[str, tuple]:
+    """Build the churches_due_for_fetch statement and its parameters.
+
+    ``by_demand=False`` is the pre-#104 order; only the before/after coverage
+    report (scripts/metro_coverage.py) asks for it.
+    """
+    params: list[Any] = [str(fresh_days), str(backoff_hours), limit]
+    demand_cte = ""
+    demand_join = ""
+    order_by = _DUE_LEGACY_ORDER
+    if by_demand:
+        demand_cte = _DUE_DEMAND_CTE
+        demand_join = _DUE_DEMAND_JOIN
+        order_by = _DUE_DEMAND_ORDER
+        params.insert(0, priority_json())
+    sql = (
+        _DUE_LATEST_CTES
+        + demand_cte
+        + """
+            SELECT c.church_id, c.website
+              FROM churches c
+              LEFT JOIN latest_ok      l ON l.church_id = c.church_id
+              LEFT JOIN latest_attempt a ON a.church_id = c.church_id"""
+        + demand_join
+        + """
+             WHERE c.website IS NOT NULL AND c.website <> ''
+               AND (l.last_ok IS NULL OR l.last_ok < NOW() - (%s || ' days')::interval)
+               AND (a.last_try IS NULL OR a.last_try < NOW() - (%s || ' hours')::interval)
+             ORDER BY """
+        + order_by
+        + """
+             LIMIT %s
+        """
+    )
+    return sql, tuple(params)
+
 
 class CrawlRepository:
     """SQL surface for the R2-backed crawl pipeline.
@@ -752,39 +844,26 @@ class CrawlRepository:
     # ----- fetch stage -----------------------------------------------------
 
     async def churches_due_for_fetch(
-        self, limit: int, fresh_days: int, *, failure_backoff_hours: int = 48
+        self,
+        limit: int,
+        fresh_days: int,
+        *,
+        failure_backoff_hours: int = 48,
+        by_demand: bool = True,
     ) -> list[dict]:
-        # Two CTEs: latest_ok tracks the freshness window for successful
-        # homepage fetches (skip for fresh_days). latest_attempt tracks ANY
-        # homepage attempt — successful or not — so a church that timed out
-        # / robots-disallowed / 5xx'd doesn't get retried every 4 hours.
-        # Without this backoff, a few hundred permanently-broken sites would
-        # consume every batch and starve never-tried churches.
-        sql = """
-            WITH latest_ok AS (
-                SELECT church_id, MAX(fetched_at) AS last_ok
-                  FROM raw_crawl_artifacts
-                 WHERE kind = 'homepage' AND http_status = 200
-                 GROUP BY church_id
-            ),
-            latest_attempt AS (
-                SELECT church_id, MAX(fetched_at) AS last_try
-                  FROM raw_crawl_artifacts
-                 WHERE kind = 'homepage'
-                 GROUP BY church_id
-            )
-            SELECT c.church_id, c.website
-              FROM churches c
-              LEFT JOIN latest_ok      l ON l.church_id = c.church_id
-              LEFT JOIN latest_attempt a ON a.church_id = c.church_id
-             WHERE c.website IS NOT NULL AND c.website <> ''
-               AND (l.last_ok IS NULL OR l.last_ok < NOW() - (%s || ' days')::interval)
-               AND (a.last_try IS NULL OR a.last_try < NOW() - (%s || ' hours')::interval)
-             ORDER BY a.last_try ASC NULLS FIRST
-             LIMIT %s
-        """
+        # The SQL, its two eligibility rules (30-day freshness, 48-hour
+        # failure backoff) and the demand ordering live in
+        # backend/demand_priority.py so they can be tested without a live
+        # connection. `by_demand` is the pre-#104 order, used only by the
+        # before/after coverage report (scripts/metro_coverage.py).
+        sql, params = _due_fetch_sql(
+            fresh_days=fresh_days,
+            backoff_hours=failure_backoff_hours,
+            limit=limit,
+            by_demand=by_demand,
+        )
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql, (str(fresh_days), str(failure_backoff_hours), limit))
+            await cur.execute(sql, params)
             return await cur.fetchall()
 
     async def insert_artifact(
