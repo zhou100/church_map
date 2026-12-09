@@ -386,3 +386,60 @@ def test_multi_page_manifest_error_does_not_echo_private_fields(tmp_path, capsys
     for private in ["private-subject", "missing.html", REFERENCE["phone"], REFERENCE["name"],
                     str(output)]:
         assert private not in error
+
+
+# ----- recorded redirects (synthetic) ---------------------------------------------
+
+def _redirected(raw_html, final="https://newname.test/", requested="https://example.org/"):
+    page = _page(raw_html, url=final)
+    page["requested_url"] = requested
+    return page
+
+
+def test_recorded_redirect_to_renamed_domain_is_evaluated_as_the_site():
+    home = _redirected(_footer())
+    about = _page(_footer(), url="https://newname.test/about")
+    result = check_identity_pages([home, about], REFERENCE)
+    assert result.verdict == "match"
+    assert result.address_matches is True and result.phone_matches is True
+    assert result.name_bound is True
+    assert result.source_url == "https://newname.test/"
+    assert len(result.raw_sha256_list) == 2
+
+
+def test_recorded_redirect_to_unrelated_site_stays_unbound():
+    unrelated = _footer(name="Parked Domain Sales", street="9 Market Street",
+                        city="Far City", state="NY", tel="+1 212-555-0100")
+    result = check_identity_pages([_redirected(unrelated, final="https://parked-domains.test/")],
+                                  REFERENCE)
+    assert result.verdict == "no_comparable"
+    assert result.name_bound is False
+    assert result.address_matches is None and result.phone_matches is None
+    assert result.observed_states == ("NY",)
+
+
+def test_recorded_redirect_with_contradicting_contacts_is_a_conflict():
+    other = _footer(street="123 Other Road", city="Other Town", tel="+1 650-555-0199")
+    result = check_identity_pages([_redirected(other)], REFERENCE)
+    assert result.name_bound is True
+    assert result.address_matches is False and result.phone_matches is False
+    assert result.verdict == "conflict"
+
+
+def test_off_host_page_without_redirect_record_is_still_ignored():
+    result = check_identity_pages([_page(_footer(), url="https://newname.test/")], REFERENCE)
+    assert result.reason == "source_not_bound_to_reference"
+    assert result.name_bound is False
+
+
+def test_redirect_record_from_another_host_does_not_widen_the_site():
+    page = _redirected(_footer(), requested="https://someone-else.example/")
+    result = check_identity_pages([page], REFERENCE)
+    assert result.reason == "source_not_bound_to_reference"
+
+
+def test_recorded_redirect_jsonld_url_on_destination_host_binds():
+    node = {**NODE, "url": "https://newname.test/"}
+    raw = f'<html><script type="application/ld+json">{json.dumps(node)}</script></html>'
+    result = check_identity_pages([_redirected(raw)], REFERENCE)
+    assert result.verdict == "match" and result.evidence_source == "jsonld"

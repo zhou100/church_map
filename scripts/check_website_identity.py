@@ -52,8 +52,11 @@ def _pages(manifest: Path, row: dict) -> list[dict]:
         raw_path = Path(page["html_path"])
         if not raw_path.is_absolute():
             raw_path = manifest.parent / raw_path
-        pages.append({"raw_html": raw_path.read_bytes(), "source_url": page["source_url"],
-                      "fetched_at": page["fetched_at"]})
+        entry = {"raw_html": raw_path.read_bytes(), "source_url": page["source_url"],
+                 "fetched_at": page["fetched_at"]}
+        if isinstance(page.get("requested_url"), str) and page["requested_url"]:
+            entry["requested_url"] = page["requested_url"]
+        pages.append(entry)
     return pages
 
 
@@ -80,7 +83,8 @@ def _evaluate(manifest: Path, with_routing: bool) -> tuple[list[dict], list[Rout
     corpus: CorpusIndex | None = None
     if with_routing:
         corpus = build_corpus_index(
-            [{**row["reference"], "subject_id": row["subject_id"]} for row in rows])
+            [{**row["reference"], "subject_id": row["subject_id"],
+              "subject_type": row.get("subject_type", "church")} for row in rows])
     reports: list[dict] = []
     decisions: list[RoutingDecision] | None = [] if with_routing else None
     for row in rows:

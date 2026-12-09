@@ -134,9 +134,45 @@ class CorpusIndex:
     subject_count: int
 
 
+def _name_key(reference: Mapping) -> str:
+    """Normalised name; falls back to all folded words when every word is common."""
+    words = identity_words(reference.get("name")) or set(re.findall(r"[a-z0-9]+", fold(reference.get("name"))))
+    return " ".join(sorted(words))
+
+
+def _same_church_candidate_groups(rows: list[tuple[str, frozenset]]) -> int:
+    """Distinct churches among candidate rows on one host.
+
+    Candidate rows are the same church (Muse D4 spirit: name and address/phone)
+    when their normalised names are equal and they share a phone or street key;
+    the relation is closed transitively.
+    """
+    parent = list(range(len(rows)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, (name_i, contacts_i) in enumerate(rows):
+        for j in range(i):
+            name_j, contacts_j = rows[j]
+            if name_i and name_i == name_j and contacts_i & contacts_j:
+                parent[find(i)] = find(j)
+    return len({find(i) for i in range(len(rows))})
+
+
 def build_corpus_index(references: Iterable[Mapping]) -> CorpusIndex:
-    """Count hosts and reverse-index (street key, phone hash) -> subject ids."""
+    """Count hosts and reverse-index (street key, phone hash) -> subject ids.
+
+    `site_shared_by` counts distinct churches per host: references marked
+    `subject_type == "candidate"` that are the same church (same normalised
+    name plus a shared phone or street) count once. Directory records are
+    counted as given; merging them is not this index's decision.
+    """
     host_counts: Counter[str] = Counter()
+    candidate_rows: dict[str, list[tuple[str, frozenset]]] = {}
     address_subjects: dict[tuple, set[str]] = {}
     phone_subjects: dict[str, set[str]] = {}
     subject_states: dict[str, str] = {}
@@ -151,8 +187,14 @@ def build_corpus_index(references: Iterable[Mapping]) -> CorpusIndex:
         seen.add(subject_id)
         host = _host(reference.get("website"))
         if host:
-            host_counts[host] += 1
             subject_hosts[subject_id] = host
+            if reference.get("subject_type") == "candidate":
+                contacts = frozenset(item for item in (("street", _street_key(reference)),
+                                                       ("phone", phone_key(reference.get("phone"))))
+                                     if item[1])
+                candidate_rows.setdefault(host, []).append((_name_key(reference), contacts))
+            else:
+                host_counts[host] += 1
         state = _state(reference)
         if state:
             subject_states[subject_id] = state
@@ -162,6 +204,8 @@ def build_corpus_index(references: Iterable[Mapping]) -> CorpusIndex:
         hashed = phone_key(reference.get("phone"))
         if hashed:
             phone_subjects.setdefault(hashed, set()).add(subject_id)
+    for host, rows in candidate_rows.items():
+        host_counts[host] += _same_church_candidate_groups(rows)
     return CorpusIndex(
         site_shared_by=dict(host_counts),
         address_subjects={key: frozenset(ids) for key, ids in address_subjects.items()},
@@ -370,15 +414,23 @@ def classify_identity(subject_id: str, subject_type: str, result: IdentityResult
         if result.observed_foreign_postcode and expected_state not in observed_states:
             return make("conflict", CROSS_STATE_OR_COUNTRY_MISMATCH, "muse_review", "P2", False,
                         "foreign_postcode_only")
+        # A recorded redirect makes the destination pages this site's evidence
+        # (identity.check_identity_pages); flag it only when those pages do not
+        # bind to this congregation or one contact channel contradicts it.
         page_host = _host(result.source_url)
-        if page_host and page_host != host and not result.name_bound:
+        contradicts = result.address_matches is False or result.phone_matches is False
+        if page_host and page_host != host and (not result.name_bound or contradicts):
             return make("conflict", CROSS_STATE_OR_COUNTRY_MISMATCH, "muse_review", "P2", False,
                         "cross_host_unrelated_redirect")
 
     # C4a: 2-9 records share the host and the page cannot be tied to this one.
     if 2 <= shared < SHARED_SITE_LIMIT:
+        # Chains and multi-campus sites list several addresses, so
+        # address_matches stays None; this record's own street among them
+        # still ties the page to it (the C5b campus rule below then applies).
         uniquely_bound = result.name_bound and (result.address_matches is True
-                                                 or result.phone_matches is True)
+                                                 or result.phone_matches is True
+                                                 or street_match)
         if not uniquely_bound:
             return make("conflict", MULTI_CHURCH_COLLISION, "muse_review", "P2", False,
                         "shared_site_small_cluster", collision_kind="shared_site_small_cluster")

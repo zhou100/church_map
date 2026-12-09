@@ -417,3 +417,101 @@ def test_cli_without_routing_output_stays_unchanged(tmp_path, capsys):
     assert main(["--input", str(manifest), "--output", str(output)]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "subjects": 1, "match": 1, "conflict": 0, "no_comparable": 0}
+
+
+# ----- recorded redirects, same-church candidates, multi-address sites -----------
+
+def test_c3_redirect_bound_destination_is_not_a_conflict():
+    decision = classify(result(verdict="match", address_matches=True, phone_matches=True,
+                               source_url="https://newname.test/", name_bound=True))
+    assert decision.conflict_class == "none"
+    assert decision.disposition == "auto_accept"
+
+
+def test_c3_redirect_bound_but_no_contacts_is_not_a_conflict():
+    decision = classify(result(source_url="https://newname.test/", name_bound=True))
+    assert decision.conflict_class != CROSS_STATE_OR_COUNTRY_MISMATCH
+
+
+def test_c3_redirect_bound_with_contradicting_channel_is_flagged():
+    decision = classify(result(source_url="https://newname.test/", name_bound=True,
+                               address_matches=False, observed_address_count=1,
+                               observed_address_keys=(OTHER,), observed_states=("CA",)))
+    assert decision.conflict_class == CROSS_STATE_OR_COUNTRY_MISMATCH
+    assert decision.reason == "cross_host_unrelated_redirect"
+
+
+def _candidate_ref(subject_id: str, **overrides) -> dict:
+    return {**ref(subject_id, **overrides), "subject_type": "candidate"}
+
+
+def test_corpus_counts_same_church_candidate_rows_once():
+    corpus = build_corpus_index([
+        _candidate_ref("cand-a", website="https://dup.example", address={"streetAddress": ""}),
+        _candidate_ref("cand-b", website="https://www.dup.example/", phone="650.555.0100"),
+    ])
+    assert corpus.site_shared_by["dup.example"] == 1
+    assert corpus.subject_count == 2
+
+
+def test_corpus_same_church_rule_is_transitive_and_needs_contact():
+    corpus = build_corpus_index([
+        _candidate_ref("a", website="https://t.example", address={"streetAddress": ""}),
+        _candidate_ref("b", website="https://t.example", phone=""),
+        _candidate_ref("c", website="https://t.example"),
+        _candidate_ref("d", website="https://n.example", phone="", address={"streetAddress": ""}),
+        _candidate_ref("e", website="https://n.example", phone="", address={"streetAddress": ""}),
+    ])
+    assert corpus.site_shared_by["t.example"] == 1  # a~c by phone, b~c by street
+    assert corpus.site_shared_by["n.example"] == 2  # same name, no shared contact
+
+
+def test_corpus_different_name_or_directory_rows_still_count():
+    corpus = build_corpus_index([
+        _candidate_ref("cand-a", website="https://s.example"),
+        _candidate_ref("cand-b", name="Other Fellowship", website="https://s.example"),
+        ref("dir-1", website="https://s.example"),
+        ref("dir-2", website="https://s.example"),
+    ])
+    assert corpus.site_shared_by["s.example"] == 4
+
+
+def test_c4a_same_church_duplicate_candidate_is_not_a_shared_site():
+    corpus = build_corpus_index([
+        _candidate_ref("cand-a", website="https://dup.example"),
+        _candidate_ref("cand-b", website="https://dup.example"),
+    ])
+    decision = classify(result(source_url="https://dup.example/"),
+                        reference(website="https://dup.example"), corpus,
+                        subject_type="candidate", subject_id="cand-a")
+    assert decision.conflict_class != MULTI_CHURCH_COLLISION
+    assert decision.site_shared_by == 1
+
+
+def test_c4a_multi_address_site_listing_this_street_is_bound():
+    corpus = build_corpus_index([
+        _candidate_ref("campus-1", website="https://multi.example"),
+        _candidate_ref("campus-2", website="https://multi.example",
+                       address={"streetAddress": "500 5th Avenue", "addressLocality": "Other Town"},
+                       phone="+1 (650) 555-0199"),
+    ])
+    decision = classify(result(source_url="https://multi.example/", observed_address_count=2,
+                               observed_address_keys=(MAIN, OTHER), name_bound=True),
+                        reference(website="https://multi.example"), corpus,
+                        subject_type="candidate", subject_id="campus-1")
+    assert decision.conflict_class != MULTI_CHURCH_COLLISION
+    # Owner Q1=B still routes a shared multi-campus site to C5b review.
+    assert decision.reason == "multi_campus_ambiguous"
+
+
+def test_c4a_multi_address_site_without_this_street_stays_c4a():
+    corpus = build_corpus_index([
+        _candidate_ref("campus-1", website="https://multi.example"),
+        _candidate_ref("campus-2", name="Other Fellowship", website="https://multi.example"),
+    ])
+    decision = classify(result(source_url="https://multi.example/", observed_address_count=2,
+                               observed_address_keys=(OTHER, street_key("9 Elm Street")),
+                               name_bound=True),
+                        reference(website="https://multi.example"), corpus,
+                        subject_type="candidate", subject_id="campus-1")
+    assert decision.collision_kind == "shared_site_small_cluster"

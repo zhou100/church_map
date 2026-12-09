@@ -291,3 +291,53 @@ def test_missing_candidate_column_fails_safely(tmp_path, capsys):
     assert captured.out == ""
     assert "official_url" in captured.err
     assert "Alpha Church" not in captured.err and str(candidates) not in captured.err
+
+
+def test_recorded_redirect_and_same_church_rows_end_to_end(tmp_path, capsys):
+    archives = tmp_path / "archives"
+    _write_archive(archives / "r1.html", _plain(
+        "Lambda Church", "1 Lambda Way", "Lambda Town", "CA", tel="+1 650-555-0101"))
+    _write_archive(archives / "r2.html", _plain(
+        "Unrelated Shop", "9 Market Street", "Far City", "CA"))
+    _write_archive(archives / "d1.html", _plain(
+        "Mu Church", "1 Mu Way", "Mu Town", "CA", tel="+1 650-555-0102"))
+    candidates = tmp_path / "candidates.csv"
+    _write(candidates, CAND_HEADER, [
+        _candidate("R-1", "Lambda Church", "1 Lambda Way", "Lambda Town", "CA",
+                   "+1 (650) 555-0101", "https://old-lambda.example"),
+        _candidate("R-2", "Nu Church", "1 Nu Way", "Nu Town", "CA", "",
+                   "https://old-nu.example"),
+        _candidate("D-1", "Mu Church", "", "Mu Town", "CA", "+1 (650) 555-0102",
+                   "https://mu.example"),
+        _candidate("D-2", "Mu Church", "", "Mu Town", "CA", "650.555.0102",
+                   "https://www.mu.example/"),
+    ])
+    index = _index(tmp_path / "index.jsonl", [
+        {"subject_id": "R-1", "pages": [{"html_path": "archives/r1.html",
+                                         "source_url": "https://new-lambda.example/",
+                                         "requested_url": "https://old-lambda.example/",
+                                         "fetched_at": STAMP}]},
+        {"subject_id": "R-2", "pages": [{"html_path": "archives/r2.html",
+                                         "source_url": "https://shop.example/",
+                                         "requested_url": "https://old-nu.example/",
+                                         "fetched_at": STAMP}]},
+        {"subject_id": "D-1", "html_path": "archives/d1.html",
+         "source_url": "https://mu.example/", "fetched_at": STAMP},
+        {"subject_id": "D-2", "html_path": "archives/d1.html",
+         "source_url": "https://mu.example/", "fetched_at": STAMP},
+    ])
+    refs = tmp_path / "directory_refs.csv"
+    _write(refs, REF_HEADER, [{"church_id": "dir-1", "name": "Directory Host Church",
+                               "city": "Dir Town", "state": "CA",
+                               "street_address": "500 Directory Ave",
+                               "website": "https://directory.example", "phone": ""}])
+    out = tmp_path / "report"
+    assert report.main(_args(candidates, index, refs, out)) == 0
+    capsys.readouterr()
+    rows = {row["candidate_id"]: row["decision"] for row in
+            (json.loads(line) for line in (out / "evidence.jsonl").read_text().splitlines())
+            if "decision" in row}
+    assert rows["R-1"]["conflict_class"] == "none"
+    assert rows["R-2"]["reason"] == "cross_host_unrelated_redirect"
+    assert rows["D-1"]["conflict_class"] == "none" and rows["D-1"]["site_shared_by"] == 1
+    assert rows["D-2"]["conflict_class"] == "none"
