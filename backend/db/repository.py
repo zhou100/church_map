@@ -731,11 +731,23 @@ def _due_fetch_sql(
     backoff_hours: int,
     limit: int,
     by_demand: bool = True,
+    claim: bool = True,
 ) -> tuple[str, tuple]:
     """Build the churches_due_for_fetch statement and its parameters.
 
     ``by_demand=False`` is the pre-#104 order; only the before/after coverage
     report (scripts/metro_coverage.py) asks for it.
+
+    ``claim=True`` appends ``FOR UPDATE OF c SKIP LOCKED``, so two fetch batches
+    that overlap in time cannot select the same church (#113). The locks are held
+    until the connection's transaction ends, which for a fetch batch is the one
+    ``_run_stage`` commits after ``run_fetch_batch``; the ORDER BY, WHERE and
+    LIMIT are unchanged, so the first batch still gets the highest-priority
+    rows and the second gets the next ones. Only ``churches`` is locked, not the
+    aggregate CTEs or ``demand_metro``, which are not lockable source rows.
+    Read-only callers (the coverage report) pass ``claim=False``: Postgres
+    rejects ``FOR UPDATE`` inside a READ ONLY transaction, and a report must not
+    compete with a running fetch for claims.
     """
     params: list[Any] = [str(fresh_days), str(backoff_hours), limit]
     demand_cte = ""
@@ -748,6 +760,7 @@ def _due_fetch_sql(
         order_by = _DUE_DEMAND_ORDER
         metro_rank = "d.metro_rank"
         params.insert(0, priority_json())
+    claim_sql = "\n             FOR UPDATE OF c SKIP LOCKED" if claim else ""
     sql = (
         _DUE_LATEST_CTES
         + demand_cte
@@ -766,6 +779,7 @@ def _due_fetch_sql(
         + """
              LIMIT %s
         """
+        + claim_sql
     )
     return sql, tuple(params)
 
@@ -883,18 +897,22 @@ class CrawlRepository:
         *,
         failure_backoff_hours: int = 48,
         by_demand: bool = True,
+        claim: bool = True,
     ) -> list[dict]:
         # The SQL and its two eligibility rules (30-day freshness, 48-hour
-        # failure backoff) live here; the ranked seed and the pure mirror of
-        # this ordering live in backend/demand_priority.py so they can be
-        # tested without a live connection. `by_demand=False` is the pre-#104
-        # order, used only by the before/after coverage report
-        # (scripts/metro_coverage.py).
+        # failure backoff) live here; the ranked seed and the shared
+        # city/state normalisation live in backend/demand_priority.py.
+        # `by_demand=False` is the pre-#104 order, used only by the
+        # before/after coverage report (scripts/metro_coverage.py), which also
+        # passes `claim=False` because it reads in a READ ONLY transaction.
+        # `claim=True` is the concurrent-batch guard (#113): the selected
+        # churches stay row-locked until this connection's transaction ends.
         sql, params = _due_fetch_sql(
             fresh_days=fresh_days,
             backoff_hours=failure_backoff_hours,
             limit=limit,
             by_demand=by_demand,
+            claim=claim,
         )
         async with self.con.cursor(row_factory=dict_row) as cur:
             await cur.execute(sql, params)

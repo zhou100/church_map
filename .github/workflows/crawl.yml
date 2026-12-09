@@ -48,6 +48,16 @@ on:
 permissions:
   contents: read
 
+# Queue crawl runs, never cancel one that is already running (#113). The fetch
+# job holds row locks on the batch it selected until the backend commits, so a
+# second run waits for it instead of selecting the same churches. This is the
+# workflow half of the concurrent-fetch guard; `churches_due_for_fetch` adds the
+# row-level SKIP LOCKED half. A cancelled run would also lose its crawl_runs
+# completion, which is worse than finishing late.
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+
 jobs:
   fetch:
     if: |

@@ -136,3 +136,31 @@ def test_the_legacy_select_still_exposes_a_metro_rank_column():
     cursor = _due_cursor(by_demand=False)
 
     assert "NULL::int AS metro_rank" in cursor.sql
+
+
+def test_due_select_claims_the_batch_with_for_update_skip_locked():
+    """#113: a second concurrent batch must skip rows the first one owns.
+
+    The clause is appended after ORDER BY and LIMIT, so which rows a batch
+    claims is still decided by the unchanged demand order; only the rows already
+    locked by another uncommitted batch are skipped.
+    """
+    cursor = _due_cursor()
+
+    assert "FOR UPDATE OF c SKIP LOCKED" in cursor.sql
+    assert (
+        cursor.sql.index("ORDER BY")
+        < cursor.sql.index("LIMIT %s")
+        < cursor.sql.index("FOR UPDATE OF c SKIP LOCKED")
+    )
+    # Only the selected church rows are locked; the seed CTE is plain data.
+    assert "FOR UPDATE OF d" not in cursor.sql
+
+
+def test_read_only_coverage_selection_does_not_take_row_locks():
+    """The coverage report reads in a READ ONLY transaction: no FOR UPDATE."""
+    cursor = _due_cursor(claim=False)
+
+    assert "FOR UPDATE" not in cursor.sql
+    assert "SKIP LOCKED" not in cursor.sql
+    assert cursor.params[1:] == ("30", "48", 50)
