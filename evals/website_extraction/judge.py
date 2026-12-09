@@ -24,8 +24,24 @@ import httpx
 
 from backend.scrapers_v2.extract import call_llm
 
-JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", "google/gemini-2.5-pro")
+JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", "google/gemini-4-neon")
 JUDGE_VERSION = "2026-07-16.j1"
+
+# The verdict itself is a small JSON object (seven fields, ~10-word reasons),
+# but a reasoning model spends a few thousand tokens thinking first: measured
+# 2026-12-08, gemini-4-neon used ~2.1k completion tokens (1.9k reasoning) for
+# one verdict, and a 2048 cap ran out mid-answer. 8192 leaves room while still
+# bounding OpenRouter's up-front max_tokens reservation and any runaway cost.
+JUDGE_MAX_TOKENS = 8192
+
+# 2026-12-08: the judge moved from google/gemini-2.5-pro to
+# google/gemini-4-neon. OpenRouter retired gemini-2.5-pro ("no provider
+# serves this model anymore"), so the old default could no longer make a
+# single call. The owner approved the replacement. A judge change is an
+# instrument change, so the cache and baseline were regenerated with every
+# example re-judged under the new model (run.py --rejudge-all); the active
+# model is stamped into the cache's _meta.judge_model and in reports.
+# EVAL_JUDGE_MODEL still overrides it for a one-off evaluation.
 
 # Fields the judge evaluates. Structured enum-ish fields stay deterministic.
 JUDGE_FIELDS = (
@@ -92,6 +108,7 @@ async def judge_example(
         client=client,
         model=model,
         system_prompt=JUDGE_SYSTEM_PROMPT,
+        max_tokens=JUDGE_MAX_TOKENS,
     )
     return parse_verdicts(raw)
 

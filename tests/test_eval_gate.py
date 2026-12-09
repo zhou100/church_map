@@ -125,6 +125,25 @@ def test_changed_prompt_is_reported():
     assert "prompt or model changed since the baseline" in problems[0]
 
 
+def test_current_cache_matches_the_current_judge():
+    stem = gate.read_current()
+    baseline = json.loads((gate.BASELINE_DIR / f"{stem}.json").read_text())
+    meta = cache_meta(gate.BASELINE_DIR / f"{stem}.cache.json")
+    assert gate.check_judge_fresh(baseline, meta) == []
+
+
+def test_changed_judge_is_reported():
+    stale = {"judge_model": "google/gemini-2.5-pro"}
+    problems = gate.check_judge_fresh(stale, stale)
+    assert len(problems) == 2
+    assert "judge model changed since the cache" in problems[0]
+    assert "judge model changed since the baseline" in problems[1]
+
+
+def test_unstamped_judge_is_left_to_the_prompt_check():
+    assert gate.check_judge_fresh({}, {}) == []
+
+
 def test_stale_cache_under_a_refreshed_baseline_is_reported():
     """The defeat move the cache stamp exists to block: re-saving a baseline
     from extractions that predate the prompt edit."""
