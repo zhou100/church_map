@@ -439,6 +439,13 @@ MANIFEST_COLS = ["church_id", "name", "known_city", "state", "latitude", "longit
                  "known_website", "known_phone", "osm_ref", "denomination_hint", "gaps", "handling", "batch"]
 VERIFY_INPUT_COLS = ["church_id", "handling", "name", "city", "state", "known_street", "known_website",
                      "directory_denomination", "website_reading", "why"]
+# A caller-supplied current directory export can replace the 2026-05-08 snapshot
+# (`--reference-csv`), so new-verify no longer depends on holyhub.db being current.
+REFERENCE_COLS = ["church_id", "name", "city", "state", "latitude", "longitude", "address", "website",
+                  "phone", "source", "external_id", "denomination"]
+REFERENCE_ALIASES = {"subject_id": "church_id", "street_address": "address", "known_street": "address",
+                     "known_city": "city", "known_website": "website", "known_phone": "phone",
+                     "denomination_hint": "denomination"}
 
 VERIFY_TASK = """# {wp_id} — verify directory records: {title}
 
@@ -483,30 +490,80 @@ Zero `ERROR` lines is required. We also check that every input `church_id` has e
 """
 
 
-def verify_rows(picks: list[dict], db: Path) -> tuple[list[dict], list[dict]]:
-    """(verify_input rows, manifest rows) for the picked church_ids, from the directory snapshot."""
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    try:
-        known = {str(r[0]): r for r in con.execute(
-            "select church_id, name, city, state, latitude, longitude, address, website, phone, source, external_id, "
-            "denomination "
-            "from churches where church_id in (%s)" % ",".join("?" * len(picks)), [p["church_id"] for p in picks])}
-    finally:
-        con.close()
+def read_reference_csv(path: Path) -> dict[str, dict]:
+    """Current directory fields keyed by church_id, for `new-verify --reference-csv`.
+
+    Accepts `subject_id` for `church_id` and the known/street aliases, so a
+    routing export and a directory export can both feed it. Missing columns stay
+    blank; a repeated or blank church_id is refused rather than guessed.
+    """
+    rows = read_csv(path)
+    if not rows:
+        raise SystemExit(f"no directory records in {path}")
+    out: dict[str, dict] = {}
+    for raw in rows:
+        row = {str(k).strip(): ("" if v is None else str(v)) for k, v in raw.items() if k}
+        cid = (row.get("church_id") or row.get("subject_id") or "").strip()
+        if not cid:
+            raise SystemExit("reference csv row without church_id")
+        if cid in out:
+            raise SystemExit(f"{cid}: repeated in reference csv")
+        merged = {col: "" for col in REFERENCE_COLS}
+        for key, value in row.items():
+            merged[REFERENCE_ALIASES.get(key, key)] = value
+        merged["church_id"] = cid
+        out[cid] = merged
+    return out
+
+
+def verify_rows(picks: list[dict], db: Path | None,
+                reference_csv: Path | None = None) -> tuple[list[dict], list[dict]]:
+    """(verify_input rows, manifest rows) for the picked church_ids.
+
+    Directory fields come from `reference_csv` when given (the current export),
+    else from the read-only `db` snapshot as before.
+    """
+    if reference_csv is not None:
+        references = read_reference_csv(Path(reference_csv))
+
+        def record(cid: str):
+            row = references.get(str(cid))
+            if row is None:
+                raise SystemExit(f"{cid}: not in the reference csv")
+            return (str(cid), row.get("name", ""), row.get("city", ""), row.get("state", ""),
+                    row.get("latitude") or None, row.get("longitude") or None, row.get("address", ""),
+                    row.get("website", ""), row.get("phone", ""), row.get("source", ""),
+                    row.get("external_id", ""), row.get("denomination", ""))
+    else:
+        if db is None:
+            raise SystemExit("new-verify needs --db or --reference-csv")
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            known = {str(r[0]): r for r in con.execute(
+                "select church_id, name, city, state, latitude, longitude, address, website, phone, source, "
+                "external_id, denomination "
+                "from churches where church_id in (%s)" % ",".join("?" * len(picks)), [p["church_id"] for p in picks])}
+        finally:
+            con.close()
+
+        def record(cid: str):
+            if str(cid) not in known:
+                raise SystemExit(f"{cid}: not in the directory snapshot")
+            return known[str(cid)]
+
     inputs, manifest = [], []
     for p in picks:
-        cid, handling = p["church_id"], p["handling"]
+        cid, handling = str(p["church_id"]), p["handling"]
         if handling not in VERIFY_HANDLING:
             raise SystemExit(f"{cid}: handling must be one of {sorted(VERIFY_HANDLING)}")
-        if cid not in known:
-            raise SystemExit(f"{cid}: not in the directory snapshot")
-        _, name, city, state, lat, lon, street, website, phone, source, external_id, denomination = known[cid]
+        _, name, city, state, lat, lon, street, website, phone, source, external_id, denomination = record(cid)
         inputs.append({"church_id": cid, "handling": handling, "name": name, "city": city or "", "state": state or "",
                        "known_street": street or "", "known_website": website or "",
                        "directory_denomination": p.get("directory_denomination", denomination or ""),
                        "website_reading": p.get("website_reading", ""), "why": p.get("why", "")})
         manifest.append({"church_id": cid, "name": name, "known_city": city or "", "state": state or "",
-                         "latitude": "" if lat is None else lat, "longitude": "" if lon is None else lon,
+                         "latitude": "" if lat in (None, "") else lat,
+                         "longitude": "" if lon in (None, "") else lon,
                          "known_street": street or "", "known_website": website or "",
                          "known_phone": phone or "", "osm_ref": f"{source}:{external_id}" if external_id else "",
                          "denomination_hint": denomination or "", "gaps": "", "handling": handling})
@@ -518,7 +575,7 @@ def cmd_new_verify(args) -> int:
     ids = [p["church_id"] for p in picks]
     if not picks or len(ids) != len(set(ids)):
         raise SystemExit("--rows needs one row per church_id (columns: church_id, handling, why, ...)")
-    inputs, manifest = verify_rows(picks, Path(args.db))
+    inputs, manifest = verify_rows(picks, Path(args.db), getattr(args, "reference_csv", None))
     wp_id = next_wp_id()
     pkg = OUTBOX / wp_id
     pkg.mkdir(parents=True)
@@ -580,6 +637,13 @@ Zero `ERROR` lines is required. We also check that every input `candidate_ref` h
 """
 
 
+CONFLICT_RECHECK_COLS = RECHECK_INPUT_COLS + ["identity_conflict"]
+_CONFLICT_SECTION = """## Identity conflict to settle
+
+This package was selected because deterministic evidence from the archived site conflicts with this record or with another record. `identity_conflict` states the code and the objective trigger (for example `C2: address_and_phone_contradict` or `C4b: matches_other_subject`). **Neither the directory value nor our crawler's reading is evidence**: either can be wrong, and the listed website can belong to a different congregation. Open the pages yourself and decide which congregation this record names, whether it meets today, and whether it is a Christian congregation (D-1). If the listed website is another congregation's, say so in `notes` and give the right `official_url`, or leave it blank.
+"""
+CONFLICT_RECHECK_TASK = RECHECK_TASK.replace("## Input\n", _CONFLICT_SECTION + "\n## Input\n", 1)
+
 ACTIVITY_INPUT_COLS = RECHECK_INPUT_COLS + ["activity_check"]
 # Re-check verdicts Muse can fix by citing another page. fetch_failed (mostly HTTP 403 to
 # our checker) and skipped_facebook are ours to fix, so those rows are not sent back.
@@ -617,12 +681,47 @@ def recheck_rows(seeds: Path, tasks: set[str] | None = None, unverified_active: 
             for r in rows]
 
 
+def conflict_recheck_rows(seeds: Path, conflict_rows: list[dict]) -> list[dict]:
+    """Recheck input rows for an explicit candidate_ref conflict list.
+
+    A row may carry its own recheck fields (so a router can pass them); anything
+    missing is filled from the local muse_candidates.csv. `identity_conflict`
+    keeps the deterministic code/reason, never a crawler value as fact.
+    """
+    candidates = {r.get("candidate_id", ""): r for r in read_csv(seeds / "muse_candidates.csv")}
+    out, seen = [], set()
+    for row in conflict_rows:
+        ref = (row.get("candidate_ref") or row.get("candidate_id") or "").strip()
+        if not ref:
+            raise SystemExit("conflict row without candidate_ref")
+        if ref in seen:
+            raise SystemExit(f"{ref}: repeated conflict row")
+        seen.add(ref)
+        base = candidates.get(ref, {})
+        item = {col: (row.get(col) or base.get(col) or "") for col in RECHECK_INPUT_COLS}
+        item["candidate_ref"] = ref
+        item["origin_task"] = (row.get("origin_task") or base.get("task") or "").strip()
+        item["identity_conflict"] = (row.get("identity_conflict") or "").strip()
+        out.append(item)
+    return out
+
+
 def cmd_new_recheck(args) -> int:
-    tasks = {t.strip() for t in args.tasks.split(",") if t.strip()} or None
-    rows = recheck_rows(Path(args.seeds), tasks, args.unverified_active)
-    if not rows:
-        raise SystemExit("no congregations to re-check")
-    cols, template = (ACTIVITY_INPUT_COLS, ACTIVITY_TASK) if args.unverified_active else (RECHECK_INPUT_COLS, RECHECK_TASK)
+    conflict_rows = getattr(args, "conflict_rows", "")
+    if conflict_rows:
+        if args.unverified_active or (args.tasks or "").strip():
+            raise SystemExit("--conflict-rows cannot be combined with --tasks/--unverified-active")
+        rows = conflict_recheck_rows(Path(args.seeds), read_csv(Path(conflict_rows)))
+        if not rows:
+            raise SystemExit("no congregations to re-check")
+        cols, template = CONFLICT_RECHECK_COLS, CONFLICT_RECHECK_TASK
+    else:
+        tasks = {t.strip() for t in args.tasks.split(",") if t.strip()} or None
+        rows = recheck_rows(Path(args.seeds), tasks, args.unverified_active)
+        if not rows:
+            raise SystemExit("no congregations to re-check")
+        cols, template = ((ACTIVITY_INPUT_COLS, ACTIVITY_TASK) if args.unverified_active
+                          else (RECHECK_INPUT_COLS, RECHECK_TASK))
     parts = [rows[i:i + args.size] for i in range(0, len(rows), args.size)]
     for i, part in enumerate(parts, 1):
         wp_id = next_wp_id()
@@ -1163,6 +1262,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--title", required=True)
     p.add_argument("--rows", required=True, help="CSV: church_id, handling, why[, directory_denomination, website_reading]")
     p.add_argument("--db", default=str(ROOT / "holyhub.db"), help="local directory snapshot (read only)")
+    p.add_argument("--reference-csv", default=None,
+                   help="CSV of current directory fields keyed by church_id; replaces the --db snapshot")
     p.add_argument("--note", default="", help="a 'Why this package' paragraph for TASK.md")
     p.set_defaults(fn=cmd_new_verify)
     p = sub.add_parser("new-recheck", help="ask Muse to re-check every unresolved new congregation (brief section A)")
@@ -1171,6 +1272,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tasks", default="", help="only rows first reported by these tasks, e.g. 'WP0020,WP0021'")
     p.add_argument("--unverified-active", action="store_true",
                    help="active congregations whose dated quote our re-check could not verify, not unresolved ones")
+    p.add_argument("--conflict-rows", default="",
+                   help="CSV: candidate_ref, identity_conflict[, recheck fields] from an identity conflict router")
     p.add_argument("--seeds", default=str(ROOT / "analytics/dbt/seeds"))
     p.set_defaults(fn=cmd_new_recheck)
     p = sub.add_parser("publish", help="copy a package to the Drive outbox and queue it")
