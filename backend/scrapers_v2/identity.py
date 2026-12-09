@@ -108,6 +108,16 @@ def _phone(value: object) -> str:
     return digits if len(digits) == 10 else ""
 
 
+def phone_key(value: object) -> str:
+    """Stable salted hash of a normalized 10-digit phone, or "" when invalid.
+
+    Routing compares site phones with corpus reference phones through this
+    hash so no phone number is ever written to a report or private record.
+    """
+    digits = _phone(value)
+    return hashlib.sha256(("identity.phone:" + digits).encode()).hexdigest() if digits else ""
+
+
 def _address(value: object) -> tuple[str, str, str] | None:
     if not isinstance(value, dict):
         return None
@@ -174,13 +184,21 @@ class IdentityResult:
     observed_foreign_postcode: bool = False
     name_bound: bool = False
     raw_sha256_list: tuple[str, ...] = ()
+    # Private keys used only by identity_routing's corpus collision checks:
+    # normalized street keys (house number + tokens) and salted phone hashes.
+    # They are deliberately left out of report() so no plaintext leaks.
+    observed_address_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    observed_phone_hashes: tuple[str, ...] = ()
 
     @property
     def allow_extraction(self) -> bool:
         return self.verdict != "conflict"
 
     def report(self) -> dict:
-        return {**asdict(self), "allow_extraction": self.allow_extraction}
+        data = asdict(self)
+        for private in ("observed_address_keys", "observed_phone_hashes"):
+            data.pop(private, None)
+        return {**data, "allow_extraction": self.allow_extraction}
 
 
 # ----- plain visible-HTML evidence -------------------------------------------------
@@ -390,7 +408,8 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
 
     def make(verdict, reason, address, phone, hashes, first, *, evidence_source="none",
              observed_address_count=0, observed_phone_count=0, observed_states=(),
-             observed_foreign_postcode=False, name_bound=False):
+             observed_foreign_postcode=False, name_bound=False, observed_address_keys=(),
+             observed_phone_hashes=()):
         return IdentityResult(
             verdict=verdict,
             address_matches=address,
@@ -408,6 +427,8 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
             observed_foreign_postcode=observed_foreign_postcode,
             name_bound=name_bound,
             raw_sha256_list=tuple(hashes),
+            observed_address_keys=tuple(observed_address_keys),
+            observed_phone_hashes=tuple(observed_phone_hashes),
         )
 
     expected_host = _host(reference.get("website"))
@@ -447,13 +468,17 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                 if any(kind in _CHURCH_TYPES for kind in kinds if isinstance(kind, str)):
                     churches.append(node)
     plain = _plain_evidence(kept, reference)
+    plain_address_keys = tuple(address["key"] for address in plain.addresses)
+    plain_phone_hashes = tuple(phone_key(value) for value in plain.phones)
     if unreadable == len(kept) and not plain.addresses and not plain.phones:
         # Strict decoding failed and lenient visible text still has nothing
         # comparable: unknown HTML rather than a contact verdict.
         return make("no_comparable", "unreadable_html", None, None, hashes, canonical,
                     observed_states=plain.states,
                     observed_foreign_postcode=plain.foreign_postcode,
-                    name_bound=plain.name_bound)
+                    name_bound=plain.name_bound,
+                    observed_address_keys=plain_address_keys,
+                    observed_phone_hashes=plain_phone_hashes)
 
     if len(churches) > 1:
         # Do not choose one campus just because it happens to match first.
@@ -462,7 +487,9 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                     observed_phone_count=len(plain.phones),
                     observed_states=plain.states,
                     observed_foreign_postcode=plain.foreign_postcode,
-                    name_bound=False)
+                    name_bound=False,
+                    observed_address_keys=plain_address_keys,
+                    observed_phone_hashes=plain_phone_hashes)
 
     if len(churches) == 1:
         church = churches[0]
@@ -473,9 +500,15 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                         observed_phone_count=len(plain.phones),
                         observed_states=plain.states,
                         observed_foreign_postcode=plain.foreign_postcode,
-                        name_bound=False)
+                        name_bound=False,
+                        observed_address_keys=plain_address_keys,
+                        observed_phone_hashes=plain_phone_hashes)
         expected_address, observed_address = _address(reference.get("address")), _address(church.get("address"))
         expected_phone, observed_phone = _phone(reference.get("phone")), _phone(church.get("telephone"))
+        church_address = church.get("address") if isinstance(church.get("address"), dict) else {}
+        jsonld_key = (street_key(church_address.get("streetAddress"))
+                      if isinstance(church_address.get("streetAddress"), str) else None)
+        jsonld_phone = phone_key(church.get("telephone"))
         address = expected_address == observed_address if expected_address and observed_address else None
         phone = expected_phone == observed_phone if expected_phone and observed_phone else None
         if address is False and phone is False:
@@ -493,7 +526,9 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                     observed_phone_count=1 if observed_phone else 0,
                     observed_states=plain.states,
                     observed_foreign_postcode=plain.foreign_postcode,
-                    name_bound=True)
+                    name_bound=True,
+                    observed_address_keys=(jsonld_key,) if jsonld_key else plain_address_keys,
+                    observed_phone_hashes=(jsonld_phone,) if jsonld_phone else plain_phone_hashes)
 
     # No usable Church JSON-LD: fall back to plain visible HTML.
     if not plain.name_bound:
@@ -504,7 +539,9 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                     observed_phone_count=len(plain.phones),
                     observed_states=plain.states,
                     observed_foreign_postcode=plain.foreign_postcode,
-                    name_bound=False)
+                    name_bound=False,
+                    observed_address_keys=plain_address_keys,
+                    observed_phone_hashes=plain_phone_hashes)
     if len(plain.addresses) >= 2:
         # Several places on one site: do not pick the first that matches.
         return make("no_comparable", "multi_address_ambiguous", None, None, hashes, canonical,
@@ -513,7 +550,9 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                     observed_phone_count=len(plain.phones),
                     observed_states=plain.states,
                     observed_foreign_postcode=plain.foreign_postcode,
-                    name_bound=True)
+                    name_bound=True,
+                    observed_address_keys=plain_address_keys,
+                    observed_phone_hashes=plain_phone_hashes)
     expected = _expected_address(reference)
     address = _plain_address_matches(expected, plain.addresses[0]) if expected and plain.addresses else None
     expected_phone = _phone(reference.get("phone"))
@@ -535,7 +574,9 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                 observed_phone_count=len(plain.phones),
                 observed_states=plain.states,
                 observed_foreign_postcode=plain.foreign_postcode,
-                name_bound=True)
+                name_bound=True,
+                observed_address_keys=plain_address_keys,
+                observed_phone_hashes=plain_phone_hashes)
 
 
 def check_identity(raw_html: bytes, reference: dict, *, source_url: str,
