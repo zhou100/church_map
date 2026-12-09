@@ -18,6 +18,18 @@ Usage:
     # Offline: score from a saved cache (no LLM, CI-safe)
     python -m evals.website_extraction.run --judge --from-cache cache.json
 
+    # Fill a cache incrementally: reuse saved entries, call the model only for
+    # examples that have none (e.g. ones just added with - Cache: pending)
+    python -m evals.website_extraction.run --judge \
+        --from-cache old.cache.json --fill-missing \
+        --save-cache new.cache.json --save baselines/<today>.json
+
+    # Re-judge every example with the current judge model (after a judge
+    # change; cached extractions are reused, cached verdicts are ignored)
+    python -m evals.website_extraction.run --judge \
+        --from-cache old.cache.json --fill-missing --rejudge-all \
+        --save-cache new.cache.json --save baselines/<today>.json
+
     # Save a baseline report (after a known-good run)
     python -m evals.website_extraction.run --judge --save baselines/2026-07-16.v3.json
 
@@ -27,9 +39,11 @@ Usage:
         --baseline baselines/2026-07-16.v3.json \
         --threshold 0.10
 
-Cache format (v2): {name: {"extraction": <normalize dict>, "judge": <verdicts|null>}}.
-v1 caches ({name: <normalize dict>}) still load; their judge verdicts are
-fetched live if --judge is set.
+Cache format (v2): {name: {"extraction": <normalize dict>, "judge": <verdicts|null>,
+"judge_model": <model id|null>}}. `judge_model` records which judge produced the
+verdicts so `--rejudge-all` can resume a partial run without re-spending on
+entries the current judge already graded. v1 caches ({name: <normalize dict>})
+still load; their judge verdicts are fetched live if --judge is set.
 """
 from __future__ import annotations
 
@@ -211,18 +225,54 @@ async def _run(
     save_cache_to: Path | None,
     use_judge: bool,
     model: str = MODEL,
+    fill_missing: bool = False,
+    rejudge: bool = False,
 ) -> dict:
     examples = _load_golden(GOLDEN)
     per_example: list[dict] = []
     field_totals: dict[str, list[bool]] = {}
-    new_cache: dict[str, dict] = {}
+    # A filled cache starts from the seed, so --save-cache writes a complete
+    # file instead of one that silently forgets the reused entries.
+    new_cache: dict[str, dict] = (
+        dict(cache) if (cache is not None and save_cache_to is not None) else {}
+    )
     skipped_pending: list[str] = []
+    filled: list[str] = []
+    rejudged: list[str] = []
+
+    def _write_cache() -> None:
+        # Checkpoint after every example. A paid run that dies halfway (an
+        # expired balance, a network blip) must not throw away the verdicts
+        # it already bought; re-running the same command resumes by reusing
+        # entries this judge has already graded.
+        if save_cache_to is None:
+            return
+        new_cache["_meta"] = {
+            "prompt_version": PROMPT_VERSION,
+            "prompt_fingerprint": prompt_fingerprint(model),
+            "model": model,
+            "judge_model": JUDGE_MODEL if use_judge else None,
+            "judge_version": JUDGE_VERSION if use_judge else None,
+        }
+        save_cache_to.write_text(json.dumps(new_cache, indent=2))
+
+    def _verdict_is_current(entry: dict) -> bool:
+        """True when this entry's verdicts came from the judge in this checkout."""
+        return entry.get("judge") is not None and entry.get("judge_model") == JUDGE_MODEL
+
+    if rejudge and new_cache:
+        # Drop verdicts that a different judge produced, so the checkpoint
+        # never mixes two judges under one _meta.judge_model.
+        for entry in new_cache.values():
+            if entry.get("judge") is not None and not _verdict_is_current(entry):
+                entry["judge"] = None
+                entry["judge_model"] = None
 
     for ex in examples:
         name = ex["name"]
         cached = cache.get(name) if cache is not None else None
 
-        if cached is None and cache is not None and ex.get("cache_pending"):
+        if cached is None and cache is not None and ex.get("cache_pending") and not fill_missing:
             # Added to the golden set before a live --save-cache produced its
             # extraction. Scoring it from cache is impossible without calling
             # the model, which a CI run must never do; skip it and say so.
@@ -233,16 +283,25 @@ async def _run(
             norm = cached["extraction"]
         else:
             norm = await _extract_live(ex["input_text"], model)
+            if fill_missing:
+                filled.append(name)
 
         fields = norm["fields"]
         scores = score_one(ex["expected"], fields)
 
         verdicts: dict[str, dict] | None = None
         if use_judge:
-            if cached is not None and cached.get("judge") is not None:
+            reuse = cached is not None and cached.get("judge") is not None
+            if rejudge:
+                # Re-judging is resumable: an entry this judge already graded
+                # is reused, so a partial run continues instead of re-spending.
+                reuse = reuse and _verdict_is_current(cached)
+            if reuse:
                 verdicts = cached["judge"]
             else:
                 verdicts = await judge_example(ex["input_text"], fields)
+                if rejudge:
+                    rejudged.append(name)
             scores = merge_judge_scores(scores, verdicts, fields, ex["input_text"])
 
         entry = {"name": name, "scores": scores, "fields": fields}
@@ -253,20 +312,15 @@ async def _run(
             field_totals.setdefault(f, []).append(ok)
 
         if save_cache_to is not None:
-            new_cache[name] = {"extraction": norm, "judge": verdicts}
+            new_cache[name] = {
+                "extraction": norm,
+                "judge": verdicts,
+                "judge_model": JUDGE_MODEL if verdicts is not None else None,
+            }
+            _write_cache()
 
     if save_cache_to is not None:
-        # Stamp the prompt these extractions came from. Without it, a cache
-        # that outlives a prompt edit looks indistinguishable from a fresh
-        # one and the CI gate would score the new prompt against old output.
-        new_cache["_meta"] = {
-            "prompt_version": PROMPT_VERSION,
-            "prompt_fingerprint": prompt_fingerprint(model),
-            "model": model,
-            "judge_model": JUDGE_MODEL if use_judge else None,
-            "judge_version": JUDGE_VERSION if use_judge else None,
-        }
-        save_cache_to.write_text(json.dumps(new_cache, indent=2))
+        _write_cache()
         print(f"cache → {save_cache_to}")
 
     summary = {
@@ -283,6 +337,10 @@ async def _run(
     }
     if skipped_pending:
         report["skipped_pending"] = skipped_pending
+    if filled:
+        report["filled_from_model"] = filled
+    if rejudged:
+        report["rejudged_from_model"] = rejudged
     if use_judge:
         report["judge_model"] = JUDGE_MODEL
         report["judge_version"] = JUDGE_VERSION
@@ -299,6 +357,15 @@ def main(argv: list[str]) -> int:
                         help="Same, for LLM-judged prose fields, which are noisier (default 0.15)")
     parser.add_argument("--from-cache", type=Path,
                         help="Score from cached extractions instead of calling the LLM (CI-safe)")
+    parser.add_argument("--fill-missing", action="store_true",
+                        help="With --from-cache: call the model for examples that have no cached "
+                             "entry (e.g. ones added with - Cache: pending) and save the merged cache. "
+                             "Cached entries are reused, so a cache can be grown without re-spending "
+                             "on examples that already have one.")
+    parser.add_argument("--rejudge-all", action="store_true",
+                        help="With --judge: ignore cached judge verdicts and judge every example "
+                             "again with the current judge model. Use after a judge-model change so "
+                             "the cache holds one instrument's verdicts throughout.")
     parser.add_argument("--save-cache", type=Path,
                         help="Persist live extractions (and judge verdicts) so future runs can use --from-cache")
     parser.add_argument("--judge", action="store_true",
@@ -309,6 +376,11 @@ def main(argv: list[str]) -> int:
                              "another model's baseline by accident.")
     args = parser.parse_args(argv)
 
+    if args.fill_missing and not args.from_cache:
+        parser.error("--fill-missing needs --from-cache (the cache to grow)")
+    if args.rejudge_all and not args.judge:
+        parser.error("--rejudge-all needs --judge")
+
     cache: dict | None = None
     if args.from_cache:
         if not args.from_cache.exists():
@@ -317,9 +389,28 @@ def main(argv: list[str]) -> int:
         cache = load_cache(args.from_cache)
 
     report = asyncio.run(
-        _run(cache=cache, save_cache_to=args.save_cache, use_judge=args.judge, model=args.model)
+        _run(
+            cache=cache,
+            save_cache_to=args.save_cache,
+            use_judge=args.judge,
+            model=args.model,
+            fill_missing=args.fill_missing,
+            rejudge=args.rejudge_all,
+        )
     )
     print(json.dumps(report["summary"], indent=2))
+    if report.get("filled_from_model"):
+        print(
+            f"filled from the model ({len(report['filled_from_model'])}): "
+            f"{', '.join(report['filled_from_model'])}",
+            file=sys.stderr,
+        )
+    if report.get("rejudged_from_model"):
+        print(
+            f"re-judged from the model ({len(report['rejudged_from_model'])}): "
+            f"{', '.join(report['rejudged_from_model'])}",
+            file=sys.stderr,
+        )
     if report.get("skipped_pending"):
         print(
             f"not scored (awaiting a cached extraction): {', '.join(report['skipped_pending'])}",

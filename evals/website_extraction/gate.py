@@ -17,7 +17,10 @@ measured nothing. This module's job is to make that impossible:
    the model and the gate names it rather than scoring it. A cache-only run
    that would score nothing is still refused.
 3. The baseline's `prompt_fingerprint` must equal the current prompt's
-   (someone edited the prompt; the cached extractions predate the edit).
+   (someone edited the prompt; the cached extractions predate the edit), and
+   its `judge_model` must equal the current judge's. A judge swap changes
+   every judged score exactly as a prompt edit does, so verdicts from the
+   retired judge cannot grade a run under a new one.
 
 Only then does it hand off to `run.py`'s regression comparison.
 
@@ -58,6 +61,7 @@ from pathlib import Path
 
 from backend.scrapers_v2.prompts.website_v3 import MODEL
 from evals.website_extraction.compile import MD, compile_md
+from evals.website_extraction.judge import JUDGE_MODEL
 from evals.website_extraction.run import GOLDEN, cache_meta, load_cache, prompt_fingerprint
 from evals.website_extraction.run import main as run_main
 
@@ -163,6 +167,32 @@ def check_prompt_fresh(baseline: dict, cache_meta: dict | None = None) -> list[s
     return problems
 
 
+def check_judge_fresh(baseline: dict, cache_meta: dict | None = None) -> list[str]:
+    """The cached verdicts must come from the judge model in this checkout.
+
+    A judge swap changes every judged score the way a prompt edit changes
+    every extraction, so scoring a cache built by an older judge would look
+    like a regression (or hide one) for reasons that have nothing to do with
+    the prompt. Files written before judge models were stamped are skipped;
+    `check_prompt_fresh` already rejects those older caches.
+    """
+    problems: list[str] = []
+    for label, got in (
+        ("cache", (cache_meta or {}).get("judge_model")),
+        ("baseline", baseline.get("judge_model")),
+    ):
+        if got is None:
+            continue
+        if got != JUDGE_MODEL:
+            problems.append(
+                f"judge model changed since the {label} was saved "
+                f"({label} {got}, working tree {JUDGE_MODEL}). Cached verdicts came "
+                "from a different judge, so judged fields are not comparable. "
+                "Re-run with --judge --rejudge-all --save-cache/--save and update CURRENT."
+            )
+    return problems
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--baseline-stem", help="Override baselines/CURRENT")
@@ -191,6 +221,7 @@ def main(argv: list[str]) -> int:
     problems += check_golden_in_sync()
     problems += check_cache_covers_golden(cache, golden)
     problems += check_prompt_fresh(baseline, cache_meta(cache_path))
+    problems += check_judge_fresh(baseline, cache_meta(cache_path))
     if problems:
         _report(problems)
         return 2
@@ -206,6 +237,7 @@ def main(argv: list[str]) -> int:
     print(
         f"gate: baseline {stem}, {len(golden)} examples, "
         f"prompt {baseline['prompt_version']} ({baseline['prompt_fingerprint']}), "
+        f"judge {JUDGE_MODEL}, "
         f"threshold {args.threshold:.2f} deterministic / {args.judge_threshold:.2f} judged "
         "— scoring from cache, no LLM calls"
     )

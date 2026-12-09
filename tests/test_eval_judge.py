@@ -62,6 +62,24 @@ def test_build_judge_input_contains_text_and_extraction():
     assert "PCA" not in body
 
 
+def test_judge_example_caps_the_completion(monkeypatch):
+    """Uncapped requests reserve the whole output window and get HTTP 402."""
+    import asyncio
+
+    from evals.website_extraction import judge as judge_mod
+
+    seen: dict = {}
+
+    async def fake_call(text, **kw):
+        seen.update(kw)
+        return {}
+
+    monkeypatch.setattr(judge_mod, "call_llm", fake_call)
+    asyncio.run(judge_mod.judge_example("text", {}))
+    assert seen["max_tokens"] == judge_mod.JUDGE_MAX_TOKENS
+    assert seen["model"] == judge_mod.JUDGE_MODEL
+
+
 def test_merge_judge_fills_unscored_fields():
     det = {"denomination": True}
     verdicts = {"programs": {"ok": True, "reason": ""}, "vibe_tags": {"ok": False, "reason": ""}}

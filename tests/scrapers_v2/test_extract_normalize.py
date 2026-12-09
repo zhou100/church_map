@@ -1,5 +1,6 @@
 """Normalization + schema validation for the v3 extraction prompt."""
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -80,6 +81,21 @@ def test_call_llm_gives_up_on_persistent_empty_content():
 
     with pytest.raises(TransientExtractionError, match="empty-content"):
         _call_llm_against(handler)
+
+
+def test_call_llm_sends_a_max_tokens_cap_only_when_given():
+    """The cap bounds OpenRouter's up-front reservation; omission is unchanged."""
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": 1}'}}]})
+
+    assert _call_llm_against(handler) == {"ok": 1}
+    assert "max_tokens" not in seen
+
+    assert _call_llm_against(handler, max_tokens=1500) == {"ok": 1}
+    assert seen["max_tokens"] == 1500
 
 
 def test_parse_json_object_strips_codefence():

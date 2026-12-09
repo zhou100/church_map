@@ -1028,7 +1028,6 @@ KCPC DC는 복음 전도와 지역사회 봉사의 유산을 가진 교회로서
 
 - URL: http://www.nccphilly.org/
 - Church ID: 115193
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Sampled from: /api/churches?city=Philadelphia&state=PA on 2026-12-08 (a website was required; API order)
 - Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
 
@@ -1068,7 +1067,6 @@ We believe this is true unity in Christ!
 
 - URL: https://churchofchrist.info/nepcoc.churchofchrist.info/
 - Church ID: 113419
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Sampled from: /api/churches?city=Philadelphia&state=PA on 2026-12-08 (a website was required; API order)
 - Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
 
@@ -1127,7 +1125,6 @@ Confused by various religious teachings? Get clarity with a pure and simple pers
 
 - URL: http://www.christchurchcathedral.org/
 - Church ID: 9974
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
 - Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
 
@@ -1164,7 +1161,6 @@ Questions about worship, events, or joining a program? Whether you’re looking 
 
 - URL: http://www.beringchurch.org/
 - Church ID: 9409
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
 - Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
 
@@ -1214,7 +1210,6 @@ Everyone needs a safe place to be their authentic selves. Church was meant to be
 
 - URL: https://airwaybaptist.org/
 - Church ID: 9990
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
 - Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
 
@@ -1315,7 +1310,6 @@ Sunday mornings are time to connect with a community! Our Sunday School classes,
 
 - URL: https://goodhope.org/
 - Church ID: 8760
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
 - Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
 
@@ -1445,7 +1439,6 @@ Contact: Deborah Archie at [email protected]
 
 - URL: http://www.calvaryreformeducc.org/
 - Church ID: 114897
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Sampled from: /api/churches?city=Philadelphia&state=PA on 2026-12-08 (a website was required; API order)
 - Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
 - Note: the directory's city field is Philadelphia; the page describes a Reading, PA congregation. City is not scored.
@@ -1487,7 +1480,6 @@ We are connected to regional, national, and worldwide outreach through the Readi
 
 - URL: synthetic
 - Church ID: null
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
 - Note: no real Spanish-language page in the sampled corpus; this covers service-language inference from the page's own language.
 
@@ -1519,7 +1511,6 @@ Ven como estás. Te esperamos.
 
 - URL: synthetic
 - Church ID: null
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
 - Note: the real corpus has no page written in a third non-English language; this checks the English-values rule at the other end of it.
 
@@ -1549,7 +1540,6 @@ Mời bạn đến thờ phượng cùng chúng tôi.
 
 - URL: synthetic
 - Church ID: null
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
 - Note: the issue asks for program/age-range coverage; no sampled real page states ages and grades this explicitly.
 
@@ -1589,7 +1579,6 @@ We meet at the Round Rock Performing Arts Center.
 
 - URL: synthetic
 - Church ID: null
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
 - Note: tests that a long statement of faith does not force a denomination the page never states.
 
@@ -1620,7 +1609,6 @@ What We Believe
 
 - URL: synthetic
 - Church ID: null
-- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
 - Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
 - Note: the set's only junk-page negative: a page that is not a church at all must extract to nothing.
 

@@ -147,6 +147,7 @@ async def call_llm(
     client: httpx.AsyncClient | None = None,
     model: str = MODEL,
     system_prompt: str = SYSTEM_PROMPT,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     api_key = api_key or os.environ.get("OPENROUTER_API_KEY", "")
     if not api_key:
@@ -162,6 +163,13 @@ async def call_llm(
         "response_format": {"type": "json_object"},
         "temperature": 0.1,
     }
+    if max_tokens is not None:
+        # OpenRouter reserves max_tokens against the account balance before
+        # the call, so an uncapped request asks for the model's whole output
+        # window (65536 tokens for Gemini) and is refused with HTTP 402 on a
+        # small balance even though the JSON answer is a few hundred tokens.
+        # Callers with a known-small response (the eval judge) cap it.
+        payload["max_tokens"] = max_tokens
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
