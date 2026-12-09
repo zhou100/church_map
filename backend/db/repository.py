@@ -12,12 +12,12 @@ to lowercase, so passing `Churches` would silently return zero rows.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Mapping
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
-from backend.demand_priority import priority_json
+from backend.demand_priority import city_key_sql, priority_json, state_key_sql
 
 
 # ----- Churches ------------------------------------------------------------
@@ -685,7 +685,11 @@ _DUE_LATEST_CTES = """
 # The ranked metro seed is bound as ONE JSON parameter (backend/data/
 # metro_demand.json via demand_priority.priority_json); no city name lives in
 # this SQL. A church with no metro keeps metro_rank NULL and sorts after every
-# priority metro.
+# priority metro. The join normalises city and state with the SAME rule as
+# demand_priority.normalize_city/normalize_state (whitespace runs collapsed,
+# ends trimmed, case folded) so "St.  Charles\t" may still match its metro.
+# The selected rows carry metro_rank, which the fetch batch counts as
+# priority_metro_count — a count only, no church_id or URL leaves the query.
 _DUE_DEMAND_CTE = """,
             demand_metro AS (
                 SELECT (m->>'state')     AS state,
@@ -694,10 +698,10 @@ _DUE_DEMAND_CTE = """,
                   FROM jsonb_array_elements(%s::jsonb) AS m
             )"""
 
-_DUE_DEMAND_JOIN = """
+_DUE_DEMAND_JOIN = f"""
               LEFT JOIN demand_metro d
-                     ON d.state    = UPPER(BTRIM(c.state))
-                    AND d.city_key = LOWER(BTRIM(c.city))"""
+                     ON d.state    = {state_key_sql("c.state")}
+                    AND d.city_key = {city_key_sql("c.city")}"""
 
 # Demand ordering, in tiers so a known-failing site cannot crowd out first-time
 # fetches or 30-day refreshes:
@@ -737,16 +741,18 @@ def _due_fetch_sql(
     demand_cte = ""
     demand_join = ""
     order_by = _DUE_LEGACY_ORDER
+    metro_rank = "NULL::int"
     if by_demand:
         demand_cte = _DUE_DEMAND_CTE
         demand_join = _DUE_DEMAND_JOIN
         order_by = _DUE_DEMAND_ORDER
+        metro_rank = "d.metro_rank"
         params.insert(0, priority_json())
     sql = (
         _DUE_LATEST_CTES
         + demand_cte
-        + """
-            SELECT c.church_id, c.website
+        + f"""
+            SELECT c.church_id, c.website, {metro_rank} AS metro_rank
               FROM churches c
               LEFT JOIN latest_ok      l ON l.church_id = c.church_id
               LEFT JOIN latest_attempt a ON a.church_id = c.church_id"""
@@ -801,7 +807,11 @@ class CrawlRepository:
         rows_ok: int,
         rows_error: int,
         error: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
     ) -> None:
+        # metadata holds counts only (e.g. the fetch stage's batch_total and
+        # priority_metro_count); no church_id, URL or other per-row detail. It
+        # merges into whatever the run already has instead of replacing it.
         sql = """
             UPDATE crawl_runs
                SET finished_at    = NOW(),
@@ -809,20 +819,29 @@ class CrawlRepository:
                    rows_processed = %s,
                    rows_ok        = %s,
                    rows_error     = %s,
-                   error          = %s
+                   error          = %s,
+                   metadata       = COALESCE(metadata, '{}'::jsonb) || %s::jsonb
              WHERE id = %s
         """
         async with self.con.cursor() as cur:
             await cur.execute(
                 sql,
-                (status, rows_processed, rows_ok, rows_error, error, run_id),
+                (
+                    status,
+                    rows_processed,
+                    rows_ok,
+                    rows_error,
+                    error,
+                    json.dumps(dict(metadata or {}), sort_keys=True),
+                    run_id,
+                ),
             )
 
     async def recent_runs(self, limit: int = 20) -> list[dict]:
         sql = """
             SELECT id, stage, started_at, finished_at, status,
                    batch_size, rows_processed, rows_ok, rows_error,
-                   triggered_by, error
+                   triggered_by, error, metadata
               FROM crawl_runs
              ORDER BY started_at DESC
              LIMIT %s

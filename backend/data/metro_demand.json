@@ -12,7 +12,7 @@
           "New York", "New York City", "NYC", "Brooklyn", "Queens", "Bronx",
           "Staten Island", "Manhattan", "Long Island City", "Astoria",
           "Flushing", "Jamaica", "Forest Hills", "Jackson Heights", "Elmhurst",
-          "Bayside", "Ridgewood", "Yonkers", "Mount Vernon", "New Rochelle",
+          "Bayside", "Ridgewood", "Yonkers", "Mount Vernon", "Mt. Vernon", "Mt Vernon", "New Rochelle",
           "White Plains", "Port Chester", "Mamaroneck", "Larchmont",
           "Scarsdale", "Tarrytown", "Ossining", "Peekskill", "New City",
           "Nanuet", "Spring Valley", "Suffern", "Hempstead", "Freeport",
@@ -30,7 +30,7 @@
           "Plainfield", "Perth Amboy", "New Brunswick", "Piscataway",
           "Sayreville", "Old Bridge", "Freehold", "Howell", "Brick",
           "Middletown", "Red Bank", "Long Branch", "Asbury Park", "Neptune",
-          "Hackensack", "Teaneck", "Paramus", "Fort Lee", "Englewood",
+          "Hackensack", "Teaneck", "Paramus", "Fort Lee", "Ft. Lee", "Ft Lee", "Englewood",
           "Bergenfield", "Wayne", "Totowa", "Dover", "Morristown",
           "Randolph", "Newton"
         ],
@@ -76,12 +76,12 @@
           "Chicago", "Naperville", "Elgin", "Aurora", "Joliet", "Waukegan",
           "Cicero", "Evanston", "Skokie", "Oak Park", "Berwyn",
           "Arlington Heights", "Palatine", "Schaumburg", "Bolingbrook",
-          "Downers Grove", "Wheaton", "Des Plaines", "Mount Prospect",
+          "Downers Grove", "Wheaton", "Des Plaines", "Mount Prospect", "Mt. Prospect", "Mt Prospect",
           "Hoffman Estates", "Oak Lawn", "Orland Park", "Tinley Park",
           "Calumet City", "Chicago Heights", "Park Ridge", "Niles",
           "Morton Grove", "Glenview", "Northbrook", "Buffalo Grove",
           "Lake Forest", "Lake Zurich", "Barrington", "Crystal Lake",
-          "McHenry", "Woodstock", "Carpentersville", "St. Charles", "Geneva",
+          "McHenry", "Woodstock", "Carpentersville", "St. Charles", "St Charles", "Saint Charles", "Geneva",
           "Batavia", "Elmhurst", "Lombard", "Villa Park", "Addison",
           "Franklin Park", "La Grange", "Hinsdale", "Woodridge", "Lisle",
           "Westmont", "Hickory Hills", "Bridgeview", "Evergreen Park",
@@ -101,7 +101,7 @@
         "IN": [
           "Gary", "Hammond", "Merrillville", "East Chicago", "Schererville",
           "Crown Point", "Valparaiso", "Portage", "Hobart", "Highland",
-          "Munster", "Dyer", "St. John", "Cedar Lake", "Lowell", "Griffith",
+          "Munster", "Dyer", "St. John", "St John", "Saint John", "Cedar Lake", "Lowell", "Griffith",
           "Whiting", "Lake Station"
         ],
         "WI": [
@@ -115,7 +115,7 @@
       "rank": 4,
       "cities_by_state": {
         "TX": [
-          "Dallas", "Fort Worth", "Arlington", "Plano", "Irving", "Garland",
+          "Dallas", "Fort Worth", "Ft. Worth", "Ft Worth", "Arlington", "Plano", "Irving", "Garland",
           "Frisco", "McKinney", "Grand Prairie", "Mesquite", "Carrollton",
           "Denton", "Richardson", "Lewisville", "Allen", "Flower Mound",
           "Mansfield", "Rowlett", "Euless", "Bedford", "Grapevine",
@@ -167,7 +167,7 @@
           "Herndon", "Vienna", "McLean", "Tysons", "Manassas",
           "Manassas Park", "Woodbridge", "Dale City", "Dumfries", "Stafford",
           "Leesburg", "Ashburn", "Sterling", "Chantilly", "Centreville",
-          "Burke", "Springfield", "Annandale", "Lorton", "Mount Vernon",
+          "Burke", "Springfield", "Annandale", "Lorton", "Mount Vernon", "Mt. Vernon", "Mt Vernon",
           "Kingstowne", "Clarendon", "Ballston", "Rosslyn", "Crystal City",
           "Pentagon City"
         ],
@@ -176,7 +176,7 @@
           "College Park", "Greenbelt", "Hyattsville", "Bowie", "Laurel",
           "Frederick", "Germantown", "Potomac", "Chevy Chase",
           "Takoma Park", "Upper Marlboro", "Waldorf", "La Plata",
-          "Fort Washington", "Oxon Hill", "Clinton", "Temple Hills",
+          "Fort Washington", "Ft. Washington", "Ft Washington", "Oxon Hill", "Clinton", "Temple Hills",
           "Suitland", "District Heights", "Lanham", "Beltsville", "Adelphi",
           "Langley Park", "Wheaton", "Aspen Hill", "Olney", "Damascus",
           "Middletown"
@@ -207,7 +207,7 @@
         ],
         "NJ": [
           "Camden", "Cherry Hill", "Pennsauken", "Voorhees", "Marlton",
-          "Mount Laurel", "Moorestown", "Gloucester City", "Collingswood",
+          "Mount Laurel", "Mt. Laurel", "Mt Laurel", "Moorestown", "Gloucester City", "Collingswood",
           "Haddonfield", "Deptford", "Sicklerville", "Williamstown",
           "Glassboro", "Woodbury", "Pitman", "Sewell", "Mullica Hill"
         ],
@@ -225,7 +225,7 @@
       "rank": 8,
       "cities_by_state": {
         "FL": [
-          "Miami", "Hialeah", "Fort Lauderdale", "Hollywood", "Pembroke Pines",
+          "Miami", "Hialeah", "Fort Lauderdale", "Ft. Lauderdale", "Ft Lauderdale", "Hollywood", "Pembroke Pines",
           "Miramar", "Coral Springs", "Pompano Beach", "Davie", "Plantation",
           "Sunrise", "Boca Raton", "Delray Beach", "Boynton Beach",
           "West Palm Beach", "Wellington", "Homestead", "Miami Gardens",
@@ -365,13 +365,13 @@
           "Detroit", "Warren", "Dearborn", "Sterling Heights", "Troy",
           "Farmington Hills", "Westland", "Livonia", "Novi", "Southfield",
           "Rochester Hills", "Royal Oak", "Taylor", "Pontiac",
-          "St. Clair Shores", "Dearborn Heights", "Roseville", "Eastpointe",
+          "St. Clair Shores", "St Clair Shores", "Saint Clair Shores", "Dearborn Heights", "Roseville", "Eastpointe",
           "Lincoln Park", "Southgate", "Wyandotte", "Allen Park", "Inkster",
           "Garden City", "Wayne", "West Bloomfield", "Bloomfield Hills",
           "Birmingham", "Beverly Hills", "Ferndale", "Hazel Park",
           "Madison Heights", "Berkley", "Clawson", "Auburn Hills",
           "Rochester", "Shelby Township", "Macomb", "Clinton Township",
-          "Mount Clemens", "Chesterfield", "New Baltimore", "Grosse Pointe",
+          "Mount Clemens", "Mt. Clemens", "Mt Clemens", "Chesterfield", "New Baltimore", "Grosse Pointe",
           "Grosse Pointe Woods", "Harper Woods", "Hamtramck",
           "Highland Park", "Melvindale", "Romulus", "Belleville", "Canton",
           "Plymouth", "Northville", "Walled Lake", "Wixom", "Milford",
@@ -408,7 +408,7 @@
           "Minneapolis", "Saint Paul", "St. Paul", "St Paul", "Bloomington",
           "Brooklyn Park", "Plymouth", "Maple Grove", "Woodbury", "Eagan",
           "Eden Prairie", "Coon Rapids", "Burnsville", "Blaine", "Lakeville",
-          "Minnetonka", "Apple Valley", "Edina", "St. Louis Park", "Richfield",
+          "Minnetonka", "Apple Valley", "Edina", "St. Louis Park", "St Louis Park", "Saint Louis Park", "Richfield",
           "Roseville", "Cottage Grove", "Inver Grove Heights", "Shakopee",
           "Chaska", "Chanhassen", "Prior Lake", "Savage", "Maplewood",
           "Oakdale", "White Bear Lake", "Stillwater", "Forest Lake", "Anoka",
@@ -450,7 +450,7 @@
           "Tarpon Springs", "New Port Richey", "Port Richey", "Hudson",
           "Zephyrhills", "Dade City", "Apollo Beach", "Ruskin",
           "Sun City Center", "Valrico", "Seffner", "Dover", "Thonotosassa",
-          "South Pasadena", "St. Pete Beach", "Treasure Island",
+          "South Pasadena", "St. Pete Beach", "St Pete Beach", "Saint Pete Beach", "Treasure Island",
           "Madeira Beach", "Indian Rocks Beach", "Belleair",
           "Kenneth City", "Gulfport"
         ]
@@ -467,7 +467,7 @@
           "Broomfield", "Parker", "Littleton", "Brighton", "Englewood",
           "Wheat Ridge", "Greenwood Village", "Golden", "Castle Rock",
           "Lone Tree", "Lafayette", "Louisville", "Superior", "Erie",
-          "Johnstown", "Frederick", "Firestone", "Dacono", "Fort Lupton",
+          "Johnstown", "Frederick", "Firestone", "Dacono", "Fort Lupton", "Ft. Lupton", "Ft Lupton",
           "Hudson", "Lochbuie", "Elizabeth", "Kiowa", "Bennett",
           "Strasburg", "Watkins", "Sedalia", "Castle Pines", "Morrison",
           "Evergreen", "Conifer", "Bailey"
@@ -489,7 +489,7 @@
           "Severn", "Severna Park", "Annapolis", "Odenton", "Crofton",
           "Arnold", "Millersville", "Brooklyn Park", "Linthicum", "Hanover",
           "Jessup", "Elkridge", "Ellicott City", "Sykesville", "Westminster",
-          "Hampstead", "Manchester", "Taneytown", "Eldersburg", "Mount Airy"
+          "Hampstead", "Manchester", "Taneytown", "Eldersburg", "Mount Airy", "Mt. Airy", "Mt Airy"
         ]
       }
     }

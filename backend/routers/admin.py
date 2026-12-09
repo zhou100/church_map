@@ -29,6 +29,11 @@ router = APIRouter(prefix="/admin/crawl", tags=["admin-crawl"])
 
 DEFAULT_FETCH_FRESH_DAYS = 30
 
+# Per-stage counts that belong in crawl_runs.metadata. The fetch stage records
+# how much of its batch came from the priority metros (#113); counts only, no
+# church_id or URL, so the column stays safe to read in an ops surface.
+_RUN_METADATA_KEYS = ("batch_total", "priority_metro_count")
+
 
 def require_crawl_token(x_crawl_token: str = Header(default="")) -> None:
     expected = os.environ.get("CRAWL_TOKEN", "")
@@ -71,12 +76,18 @@ async def _run_stage(stage: str, batch_size: int, runner) -> dict:
             try:
                 counts = await runner(repo, run_id)
                 status = "ok" if counts["rows_error"] == 0 else "partial"
+                metadata = {
+                    key: counts[key]
+                    for key in _RUN_METADATA_KEYS
+                    if key in counts
+                }
                 await repo.finish_run(
                     run_id,
                     status=status,
                     rows_processed=counts["rows_processed"],
                     rows_ok=counts["rows_ok"],
                     rows_error=counts["rows_error"],
+                    metadata=metadata or None,
                 )
                 await con.commit()
                 return {"run_id": run_id, "stage": stage, "status": status, **counts}

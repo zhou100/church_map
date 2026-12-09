@@ -54,11 +54,13 @@ from backend.demand_priority import (
     DEFAULT_BACKOFF_HOURS,
     DEFAULT_FRESH_DAYS,
     Metro,
+    city_key_sql,
     load_metros,
     normalize_city,
     normalize_state,
     order_for_due,
     priority_index,
+    state_key_sql,
 )
 
 DEFAULT_BATCH = 50
@@ -280,14 +282,14 @@ def build_fixture_report(
 
 # ----- database mode ---------------------------------------------------------
 
-_COVERAGE_SQL = """
+_COVERAGE_SQL = f"""
     WITH latest_ok AS (
         SELECT church_id, MAX(fetched_at) AS last_ok
           FROM raw_crawl_artifacts
          WHERE kind = 'homepage' AND http_status = 200
          GROUP BY church_id
     )
-    SELECT UPPER(BTRIM(c.state)), LOWER(BTRIM(c.city)),
+    SELECT {state_key_sql("c.state")}, {city_key_sql("c.city")},
            COUNT(*), COUNT(l.last_ok),
            COUNT(*) FILTER (
                WHERE l.last_ok >= NOW() - (%s || ' days')::interval

@@ -322,6 +322,14 @@ async def run_fetch_batch(
     clock=time.monotonic,
 ) -> dict:
     targets = await repo.churches_due_for_fetch(limit=batch_size, fresh_days=fresh_days)
+    # How much of the SELECTED batch came from a priority metro (#113). The
+    # order is the thing under test, so count the targets the query returned,
+    # not just the ones that finished before a deadline. Counts only: the
+    # summary and crawl_runs.metadata carry no church_id or URL for this.
+    batch_total = len(targets)
+    priority_metro_count = sum(
+        1 for t in targets if t.get("metro_rank") is not None
+    )
     started = clock()
     rows_processed = 0
     rows_ok = 0
@@ -371,6 +379,20 @@ async def run_fetch_batch(
                     )
                 except Exception:
                     log.exception("could not record the failed fetch church=%s", t["church_id"])
+    log.info(
+        "fetch batch: %d of %d selected churches are in a priority metro "
+        "(%d deferred)",
+        priority_metro_count,
+        batch_total,
+        len(targets) - rows_processed,
+    )
     # The ids land in the workflow log, so a `partial` run names its churches.
-    return {"rows_processed": rows_processed, "rows_ok": rows_ok, "rows_error": rows_error,
-            "errors": errors[:20], "deferred": len(targets) - rows_processed}
+    return {
+        "rows_processed": rows_processed,
+        "rows_ok": rows_ok,
+        "rows_error": rows_error,
+        "errors": errors[:20],
+        "deferred": len(targets) - rows_processed,
+        "batch_total": batch_total,
+        "priority_metro_count": priority_metro_count,
+    }

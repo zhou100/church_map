@@ -28,6 +28,16 @@ both in the SQL and in :func:`is_due` here. The two are kept in step by
 ``tests/scrapers_v2/test_fetch_demand_order.py``, which compares this module's
 ordering against a real Postgres selection.
 
+City and state are matched after one normalisation rule, on BOTH sides:
+:func:`normalize_city` / :func:`normalize_state` here and the SQL expressions
+:func:`city_key_sql` / :func:`state_key_sql` return. The rule collapses runs of
+whitespace (space, tab, newline, carriage return, form feed, vertical tab and
+NBSP) to one space, then trims the ends, then folds case. Without that, a row
+whose city is ``"St.  Charles\\t"`` or ``"St.\\u00a0Charles"`` misses the metro
+it belongs to. ``churches_due_for_fetch`` builds its join from these expressions
+and ``tests/scrapers_v2/test_fetch_demand_order.py`` checks the two agree on
+real Postgres rows.
+
 The repository passes the seed to Postgres as ONE JSON parameter
 (:func:`priority_json`); no city name is written into SQL. When a search-traffic
 table exists, rank the metros from it and keep this file as the fallback — the
@@ -36,6 +46,7 @@ query does not care where the seed comes from.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -74,14 +85,50 @@ class Metro:
         )
 
 
+# The characters the SQL and Python rules both treat as whitespace. It is named
+# explicitly instead of using \s: Python's \s is Unicode-wide (e.g. it also
+# matches em space), while the SQL class below is ASCII plus NBSP, and the two
+# sides must fold exactly the same strings.
+_WHITESPACE_RUN = re.compile("[ \t\n\r\f\v\u00a0]+")
+
+# The same class as a Postgres pattern. [[:space:]] covers ASCII whitespace;
+# chr(160) adds no-break space, which not every locale's class includes.
+_CITY_STATE_WS_SQL = "'[[:space:]' || chr(160) || ']+'"
+
+
+def _collapse_whitespace(value: Any) -> str:
+    """Collapse runs of whitespace to one space and trim the ends.
+
+    ``strip(" ")``, not ``strip()``: Python's default strip also removes
+    Unicode spaces the SQL class does not match (em space, ideographic space),
+    which would make the two sides disagree on those strings.
+    """
+    return _WHITESPACE_RUN.sub(" ", str(value or "")).strip(" ")
+
+
 def normalize_city(value: Any) -> str:
-    """Match ``LOWER(BTRIM(c.city))`` in the SQL (trim, no other collapsing)."""
-    return str(value or "").strip().lower()
+    """Match :func:`city_key_sql` (collapse whitespace, trim, lowercase)."""
+    return _collapse_whitespace(value).lower()
 
 
 def normalize_state(value: Any) -> str:
-    """Match ``UPPER(BTRIM(c.state))`` in the SQL (trim, no other collapsing)."""
-    return str(value or "").strip().upper()
+    """Match :func:`state_key_sql` (collapse whitespace, trim, uppercase)."""
+    return _collapse_whitespace(value).upper()
+
+
+def city_key_sql(column: str) -> str:
+    """SQL expression that :func:`normalize_city` reproduces.
+
+    ``regexp_replace`` collapses every whitespace run to one space and
+    ``BTRIM`` removes the space it leaves at the ends. ``column`` is a trusted
+    identifier (``"c.city"``), never user input.
+    """
+    return f"LOWER(BTRIM(regexp_replace({column}, {_CITY_STATE_WS_SQL}, ' ', 'g')))"
+
+
+def state_key_sql(column: str) -> str:
+    """SQL expression that :func:`normalize_state` reproduces."""
+    return f"UPPER(BTRIM(regexp_replace({column}, {_CITY_STATE_WS_SQL}, ' ', 'g')))"
 
 
 def _parse(payload: Any) -> tuple[Metro, ...]:
