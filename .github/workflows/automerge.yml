@@ -1,23 +1,38 @@
 name: automerge-gate
 
-# Judges each PR against .github/automerge-policy.yml, asks Claude for a
-# review (via OpenRouter), and either arms GitHub auto-merge (squash, after required CI) or
-# labels the PR needs-review with the reasons in a sticky comment.
+# DISABLED (2026-12-09): this file is a deliberate no-op.
 #
-# pull_request_target, not pull_request: the workflow and the gate scripts
-# come from the BASE branch, so a PR cannot edit the rules it is judged by
-# (editing them is a needs_human hit anyway). The PR's code is never checked
-# out or run here; only its diff is read through the API and sent to Claude.
-# Do not add a checkout of the PR head to this job.
+# The gate judged each PR against .github/automerge-policy.yml, asked Claude for
+# a review (via OpenRouter), and either armed GitHub auto-merge or labelled the
+# PR needs-review. It ran on pull_request_target so that the workflow and the
+# gate scripts came from the BASE branch, letting a write token and the
+# OPENROUTER_API_KEY secret be used without a PR being able to edit the rules
+# it is judged by.
+#
+# GitHub now blocks pull_request_target on public repositories by default
+# (enforced from 2026-12-02). Every run ended in startup_failure before any job
+# started ("GitHub restricts `pull_request_target` on public repositories by
+# default. To allow the event trigger, configure an Actions policy."), and each
+# one emailed the owner. A job-level `if:` cannot help: the trigger itself is
+# rejected.
+#
+# Running the old job under plain pull_request is not a safe substitute: the
+# workflow file would then come from the PR head, so a PR could rewrite the gate
+# and arm auto-merge on itself. Until the owner chooses a path, this workflow
+# only records that the gate is off, with no token permissions and no secrets.
+#
+# To restore the gate, either
+#   1. add a repository Actions event policy that explicitly allows
+#      pull_request_target (https://gh.io/securely-using-pull_request_target),
+#      then restore this file from commit 58a8006; or
+#   2. redesign it on a base-controlled trigger such as workflow_run.
+# The scripts in .github/scripts/ and the policy file are kept unchanged.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
-permissions:
-  contents: write        # gh pr merge --auto
-  pull-requests: write   # comment, labels, auto-merge
-  issues: write          # create the needs-review label
+permissions: {}
 
 concurrency:
   group: automerge-gate-${{ github.event.pull_request.number }}
@@ -26,23 +41,11 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install gate dependencies
-        run: pip install PyYAML==6.0.3
-
-      - name: Judge PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python .github/scripts/automerge_gate.py --pr "$PR_NUMBER"
+      - name: Automerge gate disabled
+        run: >-
+          echo "::notice title=automerge-gate disabled::GitHub blocks
+          pull_request_target on public repositories by default. Auto-merge is
+          not armed; review and merge this PR manually. See the header of
+          .github/workflows/automerge.yml."
