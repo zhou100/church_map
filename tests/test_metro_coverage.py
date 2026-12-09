@@ -25,11 +25,13 @@ def test_fixture_report_moves_the_batch_into_priority_metros():
 
     # Old last_try order reaches the never-tried, non-metro rows first.
     assert rep["before_priority"] == 0
-    # New demand order fills the batch from the top metro, then the next.
+    # New demand order fills the batch with first-time fetches in priority
+    # metros: 33 never-tried in New York, then 17 of Los Angeles's 25 (the
+    # stale refreshes wait behind every first-time fetch, in every metro).
     assert rep["after_priority"] == rep["after_total"] == 50
     assert rep["metros"][0]["rank"] == 1
-    assert rep["metros"][0]["after"] == 40
-    assert rep["metros"][1]["after"] == 10
+    assert rep["metros"][0]["after"] == 33
+    assert rep["metros"][1]["after"] == 17
     assert rep["other"]["after"] == 0
 
 
@@ -44,7 +46,14 @@ def test_fixture_coverage_excludes_fresh_rows_and_reports_unmatched_cities():
     assert new_york["fresh"] == 5
     # The fixture's non-priority cities are listed instead of hidden in a total.
     assert rep["unmatched_cities"]
-    assert all(row["state"] not in ("", None) for row in rep["unmatched_cities"])
+    assert all(row["place"] for row in rep["unmatched_cities"])
+
+
+def test_missing_city_or_state_is_labelled_not_blank():
+    assert report._place_label(None, "NY") == "(missing city/state)"
+    assert report._place_label("Brooklyn", "") == "(missing city/state)"
+    assert report._place_label("  ", None) == "(missing city/state)"
+    assert report._place_label(" brooklyn ", "ny") == "Brooklyn, NY"
 
 
 def test_render_shows_the_before_and_after_shares():

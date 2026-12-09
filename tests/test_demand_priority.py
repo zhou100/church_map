@@ -78,6 +78,16 @@ def test_ranks_must_be_1_to_n(tmp_path):
         dp.load_metros(path)
 
 
+def test_one_metro_cannot_list_the_same_state_key_twice_in_different_case(tmp_path):
+    path = tmp_path / "state-case.json"
+    path.write_text(json.dumps(_payload([
+        {"slug": "a", "name": "A", "rank": 1,
+         "cities_by_state": {"NY": ["Brooklyn"], "ny": ["Queens"]}},
+    ])))
+    with pytest.raises(dp.MetroDataError, match="duplicate state key"):
+        dp.load_metros(path)
+
+
 # ----- the due query (SQL text itself lives in backend/db/repository.py) ----
 
 
@@ -108,9 +118,29 @@ def test_demand_order_puts_priority_metros_first_then_never_tried():
 
     ordered = dp.order_for_due(rows, NOW)
 
-    # New York first (never-tried, then oldest attempt), then Seattle, then the
-    # non-priority city. The old order reached Amarillo first instead.
-    assert [row["church_id"] for row in ordered] == [5, 3, 4, 2, 1]
+    # All five are failure retries except the two never-tried rows, which come
+    # first (New York, then Seattle). Among retries, metro rank still wins.
+    # The old order reached Amarillo first instead.
+    assert [row["church_id"] for row in ordered] == [5, 4, 3, 2, 1]
+
+
+def test_demand_order_defers_failure_retries_after_first_time_and_refresh():
+    rows = [
+        _row(1, "Brooklyn", "NY", last_try=NOW - timedelta(hours=49)),
+        _row(2, "Amarillo", "TX", last_ok=NOW - timedelta(days=60),
+             last_try=NOW - timedelta(days=60)),
+        _row(3, "Seattle", "WA"),
+        _row(4, "Brooklyn", "NY", last_ok=NOW - timedelta(days=60),
+             last_try=NOW - timedelta(days=60)),
+        _row(5, "Amarillo", "TX"),
+    ]
+
+    ordered = dp.order_for_due(rows, NOW)
+
+    # priority never-tried -> priority stale refresh -> non-priority
+    # never-tried -> non-priority stale refresh -> failure retry. A known-dead
+    # rank-1 site (1) must not displace any first-time fetch or refresh.
+    assert [row["church_id"] for row in ordered] == [3, 4, 5, 2, 1]
 
 
 def test_legacy_order_is_still_last_try_first():

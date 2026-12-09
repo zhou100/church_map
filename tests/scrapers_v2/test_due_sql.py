@@ -65,10 +65,19 @@ def test_demand_order_binds_the_seed_as_one_json_parameter():
     assert "Seattle" not in cursor.sql
 
 
-def test_demand_order_sorts_metros_before_last_try():
+def test_demand_order_defers_failure_retries_then_sorts_by_metro_rank():
     cursor = _due_cursor()
 
     order_by = cursor.sql.split("ORDER BY", 1)[1]
+    # Failure retries are their own last tier: attempted, but no homepage 200.
+    assert "WHEN a.last_try IS NOT NULL AND l.last_ok IS NULL THEN 2" in order_by
+    assert "WHEN d.metro_rank IS NOT NULL THEN 0" in order_by
+    # ... then never-tried before refresh inside the first two tiers.
+    assert "CASE WHEN a.last_try IS NULL THEN 0 ELSE 1 END" in order_by
+    assert order_by.index("THEN 2") < order_by.index("d.metro_rank ASC NULLS LAST")
+    assert order_by.index("THEN 0 ELSE 1 END") < order_by.index(
+        "d.metro_rank ASC NULLS LAST"
+    )
     assert order_by.index("d.metro_rank ASC NULLS LAST") < order_by.index(
         "a.last_try ASC NULLS FIRST"
     )

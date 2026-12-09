@@ -88,6 +88,15 @@ def _redact_dsn(dsn: str) -> str:
     return re.sub(r"(://[^:/@]+:)[^@]*@", r"\1***@", dsn)
 
 
+def _place_label(city: Any, state: Any) -> str:
+    """Readable city/state, with missing values called out instead of ', '."""
+    city_key = normalize_city(city)
+    state_key = normalize_state(state)
+    if not city_key or not state_key:
+        return "(missing city/state)"
+    return f"{city_key.title()}, {state_key}"
+
+
 def _eligible_rows(rows: Iterable[Mapping[str, Any]]) -> Iterable[Mapping[str, Any]]:
     return [row for row in rows if (row.get("website") or "").strip()]
 
@@ -127,7 +136,7 @@ def _coverage_by_metro(
     }
     other = {"rank": None, "name": "(outside the priority metros)", "eligible": 0,
              "covered": 0, "fresh": 0}
-    unmatched: dict[tuple[str, str], int] = {}
+    unmatched: dict[str, int] = {}
     for group in aggregates:
         state = normalize_state(group.get("state"))
         city = normalize_city(group.get("city"))
@@ -136,12 +145,12 @@ def _coverage_by_metro(
         for field in ("eligible", "covered", "fresh"):
             target[field] += int(group.get(field) or 0)
         if rank is None:
-            key = (city, state)
-            unmatched[key] = unmatched.get(key, 0) + int(group.get("eligible") or 0)
+            place = _place_label(city, state)
+            unmatched[place] = unmatched.get(place, 0) + int(group.get("eligible") or 0)
     ordered = [stats[metro.rank] for metro in metros]
     top_unmatched = [
-        {"city": city, "state": state, "eligible": count}
-        for (city, state), count in sorted(
+        {"place": place, "eligible": count}
+        for place, count in sorted(
             unmatched.items(), key=lambda item: (-item[1], item[0])
         )[:TOP_UNMATCHED]
     ]
@@ -320,9 +329,13 @@ async def _collect_database(dsn: str, *, limit: int, fresh_days: int, backoff_ho
 
     con = await AsyncConnection.connect(dsn, prepare_threshold=None)
     try:
-        # Read-only: this report must never write to whatever DATABASE_URL names.
-        await con.execute("BEGIN")
-        await con.execute("SET TRANSACTION READ ONLY")
+        # psycopg3 has already started a transaction by the first statement, so
+        # BEGIN here would only make Postgres warn. REPEATABLE READ makes the
+        # four queries below read one snapshot; READ ONLY keeps the report from
+        # writing to whatever DATABASE_URL names.
+        await con.execute(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+        )
         repo = CrawlRepository(con)
         before = await repo.churches_due_for_fetch(
             limit, fresh_days, failure_backoff_hours=backoff_hours, by_demand=False
@@ -365,9 +378,10 @@ def build_database_report(
     limit: int = DEFAULT_BATCH,
     fresh_days: int = DEFAULT_FRESH_DAYS,
     backoff_hours: int = DEFAULT_BACKOFF_HOURS,
-    metros: Sequence[Metro] | None = None,
 ) -> dict[str, Any]:
-    metros = tuple(metros) if metros is not None else load_metros()
+    # The query and the report columns must use the same seed, so both come
+    # from load_metros() rather than an overridable argument.
+    metros = load_metros()
     now, due_total, before, after, aggregates = asyncio.run(
         _collect_database(
             dsn, limit=limit, fresh_days=fresh_days, backoff_hours=backoff_hours
@@ -455,7 +469,7 @@ def render(report: Mapping[str, Any]) -> str:
             "(the seed's recall gap, by eligible churches):"
         )
         for row in report["unmatched_cities"]:
-            add(f"  {row['city'].title()}, {row['state']}: {row['eligible']}")
+            add(f"  {row['place']}: {row['eligible']}")
     else:
         add("No crawl-eligible church sits outside the priority list in this data.")
     return "\n".join(lines)

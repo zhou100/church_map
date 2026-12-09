@@ -9,11 +9,19 @@ This module holds the demand seed — a ranked list of US metropolitan areas and
 the principal cities a visitor might type, in ``backend/data/metro_demand.json``
 — and the rules the fetch query applies:
 
-* a church in a priority metro sorts before a church outside the list;
-* priority metros sort by their rank (New York first, then Los Angeles, ...);
+* first-time fetches come before 30-day refreshes, which come before retries of
+  failed sites, so a small set of known-failing sites cannot crowd out coverage;
+* within a tier, a church in a priority metro sorts before a church outside the
+  list, and priority metros sort by their rank (New York first, ...);
 * inside a rank, never-tried first, then oldest attempt (the old rule);
 * ``church_id`` breaks remaining ties, because the old query had no tiebreaker
   and Postgres was free to return a different order for the same rows.
+
+The full order is priority never-tried -> priority stale refresh -> non-priority
+never-tried -> non-priority stale refresh -> failure retries, with metro rank,
+last_try and church_id after the tier. A "stale refresh" is a church with a
+homepage 200 older than the freshness window; a "failure retry" is one with an
+attempt but no successful homepage yet.
 
 The 48-hour failure backoff and 30-day freshness rules are unchanged and live
 both in the SQL and in :func:`is_due` here. The two are kept in step by
@@ -38,6 +46,9 @@ DATA_PATH = Path(__file__).resolve().parent / "data" / "metro_demand.json"
 
 DEFAULT_FRESH_DAYS = 30
 DEFAULT_BACKOFF_HOURS = 48
+
+# Rank substitute for a church outside every priority metro; larger than any rank.
+_NO_METRO_RANK = 10**9
 
 
 class MetroDataError(ValueError):
@@ -105,6 +116,11 @@ def _parse(payload: Any) -> tuple[Metro, ...]:
             state = normalize_state(raw_state)
             if len(state) != 2 or not state.isalpha():
                 raise MetroDataError(f"{slug}: {raw_state!r} is not a 2-letter state")
+            if state in cities_by_state:
+                raise MetroDataError(
+                    f"{slug}: duplicate state key {raw_state!r} "
+                    f"(states are case-insensitive; {state} already listed)"
+                )
             if not isinstance(raw_names, list) or not raw_names:
                 raise MetroDataError(f"{slug}/{state}: city list must be non-empty")
             cities: list[str] = []
@@ -230,16 +246,30 @@ def due_sort_key(
     by_demand: bool,
     index: Mapping[tuple[str, str], int],
 ) -> tuple:
+    """Mirror the demand ORDER BY. Failure retries sort after every fresh path.
+
+    Tiers: priority never-tried (0, 0), priority stale refresh (0, 1),
+    non-priority never-tried (1, 0), non-priority stale refresh (1, 1),
+    failure retries (2, 1) -- then metro rank, last_try and church_id.
+    """
     attempt = _attempt_key(row)
     church_id = row.get("church_id")
     church_id = 0 if church_id is None else int(church_id)
     if not by_demand:
         return (*attempt, church_id)
+    last_try = row.get("last_try")
     rank = index.get(
         (normalize_state(row.get("state")), normalize_city(row.get("city")))
     )
-    demand = (0, rank) if rank is not None else (1, 0)
-    return (*demand, *attempt, church_id)
+    if last_try is not None and row.get("last_ok") is None:
+        tier = 2  # attempted but no homepage 200 yet: retry after fresh work
+    elif rank is not None:
+        tier = 0  # priority metro
+    else:
+        tier = 1  # outside the priority metros
+    phase = 0 if last_try is None else 1
+    rank_key = rank if rank is not None else _NO_METRO_RANK
+    return (tier, phase, rank_key, *attempt, church_id)
 
 
 def order_for_due(

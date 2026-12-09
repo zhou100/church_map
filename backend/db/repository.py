@@ -699,11 +699,25 @@ _DUE_DEMAND_JOIN = """
                      ON d.state    = UPPER(BTRIM(c.state))
                     AND d.city_key = LOWER(BTRIM(c.city))"""
 
-# Priority metros first by rank, then the old never-tried/oldest-attempt rule.
-# church_id is the deterministic final tiebreaker the old query lacked.
-_DUE_DEMAND_ORDER = (
-    "d.metro_rank ASC NULLS LAST, a.last_try ASC NULLS FIRST, c.church_id"
-)
+# Demand ordering, in tiers so a known-failing site cannot crowd out first-time
+# fetches or 30-day refreshes:
+#   priority never-tried -> priority stale refresh
+#   -> non-priority never-tried -> non-priority stale refresh
+#   -> failure retries (attempted, but no homepage 200 yet, and past the 48h
+#      backoff; ~22% of sites fail, and the top metro alone could otherwise eat
+#      a whole day's quota every 48 hours).
+# Inside a tier: metro rank, never-tried/oldest attempt, then church_id (the
+# deterministic tiebreaker the old query lacked). The WHERE predicates above
+# are unchanged.
+_DUE_DEMAND_ORDER = """CASE
+                  WHEN a.last_try IS NOT NULL AND l.last_ok IS NULL THEN 2
+                  WHEN d.metro_rank IS NOT NULL THEN 0
+                  ELSE 1
+                END,
+                CASE WHEN a.last_try IS NULL THEN 0 ELSE 1 END,
+                d.metro_rank ASC NULLS LAST,
+                a.last_try ASC NULLS FIRST,
+                c.church_id"""
 _DUE_LEGACY_ORDER = "a.last_try ASC NULLS FIRST, c.church_id"
 
 
@@ -851,11 +865,12 @@ class CrawlRepository:
         failure_backoff_hours: int = 48,
         by_demand: bool = True,
     ) -> list[dict]:
-        # The SQL, its two eligibility rules (30-day freshness, 48-hour
-        # failure backoff) and the demand ordering live in
-        # backend/demand_priority.py so they can be tested without a live
-        # connection. `by_demand` is the pre-#104 order, used only by the
-        # before/after coverage report (scripts/metro_coverage.py).
+        # The SQL and its two eligibility rules (30-day freshness, 48-hour
+        # failure backoff) live here; the ranked seed and the pure mirror of
+        # this ordering live in backend/demand_priority.py so they can be
+        # tested without a live connection. `by_demand=False` is the pre-#104
+        # order, used only by the before/after coverage report
+        # (scripts/metro_coverage.py).
         sql, params = _due_fetch_sql(
             fresh_days=fresh_days,
             backoff_hours=failure_backoff_hours,
