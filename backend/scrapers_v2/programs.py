@@ -50,17 +50,30 @@ import asyncio
 import hashlib
 import logging
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlsplit
 
 import httpx
-from lxml import html as lxml_html
 
 from backend.db.repository import ProgramRepository
 from backend.scrapers_v2 import r2 as r2mod
+from backend.scrapers_v2.html_text import (
+    AU_POSTCODE as _AU_POSTCODE,
+    CA_POSTCODE as _POSTCODE_CA,
+    COMMON_NAME_WORDS as _COMMON_NAME_WORDS,
+    DIRECTIONS as _DIRECTIONS,
+    POSTCODE as _POSTCODE,
+    SHORT_FORM as _SHORT_FORM,
+    US_POSTCODE as _US_POSTCODE,
+    US_STATES as _US_STATES,
+    fold as _fold,
+    host_path as _host_path,
+    identity_words as _identity_words,
+    normalize_text,
+    page_text,
+    stem as _stem,
+)
 from backend.scrapers_v2.extract import (
     HTTP_TIMEOUT_S,
     ExtractionError,
@@ -91,50 +104,9 @@ MAX_PROGRAMS = 25
 
 # ----- page text --------------------------------------------------------------
 
-_DROP_TAGS = ("script", "style", "noscript", "template", "svg", "head", "iframe")
-_BLOCK_TAGS = {
-    "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt",
-    "fieldset", "figcaption", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
-    "header", "hr", "li", "main", "nav", "ol", "option", "p", "section", "table",
-    "td", "th", "tr", "ul",
-}
-_CHAR_MAP = str.maketrans({
-    "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'",
-    "“": '"', "”": '"', "„": '"', "″": '"',
-    "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "−": "-",
-    "​": None, "‌": None, "‍": None, "﻿": None, "­": None,
-})
-_SPACES = re.compile(r"[^\S\n]+")
-# Characters XML forbids. lxml parses HTML containing them but refuses to set
-# them as element text, so one such page (a stray form feed or NUL) would stop
-# the whole batch. They carry no words; a space keeps the words apart.
-_NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
-
-
-def normalize_text(text: str) -> str:
-    """NFKC, straight quotes and hyphens, one space between words, one line
-    per block. The same rules apply to the page and to the model's excerpt."""
-    text = unicodedata.normalize("NFKC", text).translate(_CHAR_MAP)
-    lines = (_SPACES.sub(" ", line).strip() for line in text.splitlines())
-    return "\n".join(line for line in lines if line)
-
-
-def page_text(raw: bytes) -> str:
-    """Every visible word of the archived HTML, footer and navigation included
-    (an address or "Nursery available" often sits there), not trafilatura's
-    article text. Program offsets refer to this string."""
-    try:
-        doc = lxml_html.document_fromstring(_NOT_XML.sub(" ", raw.decode("utf-8", errors="replace")))
-    except Exception:
-        return ""
-    for el in [e for e in doc.iter(*_DROP_TAGS)]:
-        el.drop_tree()
-    for el in doc.iter():
-        if isinstance(el.tag, str) and el.tag.lower() in _BLOCK_TAGS:
-            el.tail = "\n" + (el.tail or "")
-            if el.tag.lower() != "br":
-                el.text = "\n" + (el.text or "")
-    return normalize_text(doc.text_content())
+# Visible-text extraction, word folding and the postcode patterns are shared
+# with identity.py through html_text.py; imported above so one parser serves
+# both and a footer address is read the same way in either check.
 
 
 def locate(excerpt: str, text: str) -> tuple[int, int] | None | str:
@@ -456,15 +428,6 @@ def own_clause(name: str | None, excerpt: str) -> str:
     return excerpt[a:b]
 
 
-# A postal code after a US state or an Australian state: "NY 10030", "QLD, 4305".
-# Named states only, so "VBS 2026" is not an address.
-_US_STATES = ("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ "
-              "NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR").split()
-_US_POSTCODE = re.compile(rf"\b({'|'.join(_US_STATES)}),?\s+\d{{5}}(?:-\d{{4}})?\b")
-_AU_POSTCODE = re.compile(r"\b(?:NSW|QLD|VIC|TAS|ACT|NT|SA|WA),?\s+\d{4}\b")
-_POSTCODE = re.compile(f"{_US_POSTCODE.pattern}|{_AU_POSTCODE.pattern}")
-# A Canadian postal code: "M1S 3K7".
-_POSTCODE_CA = re.compile(r"\b[ABCEGHJ-NPRSTVXY]\d[A-Z]\s?\d[A-Z]\d\b")
 # A page with this many addresses lists several places (citipointechurch.com
 # lists every location, each with its own service note, 2026-11-24 sample).
 DIRECTORY_ADDRESSES = 3
@@ -543,52 +506,8 @@ def _tokens(*values: str | None) -> set[str]:
 # A website listed by this many church records or more is a denomination's or a
 # directory's (jw.org, lds.org: 2026-11-23 pilot), not one congregation's.
 SHARED_SITE_LIMIT = 10
-# Name words that do not tell one congregation from another: church types,
-# denominations (often abbreviated on the site: AME, SDA, UMC) and fillers.
-_NAME_GENERIC = frozenset("""
-    church churches the and saint saints iglesia parish parroquia congregation ministries
-    ministry inc community fellowship chapel center centre temple assembly assemblies mission
-    capilla baptist lutheran methodist episcopal african presbyterian pentecostal adventist
-    seventh catholic roman christian apostolic evangelical orthodox greek congregational united
-    reformed nazarene gospel full bible holy christ jesus lord lords first second third kingdom
-    hall jehovah jehovahs witnesses latter missionary independent memorial evangelistic
-    interdenominational nondenominational international worship family house street avenue
-    road drive boulevard lane highway our his her new san los las del des god sts
-    ame sda umc cogic pca lcms elca ucc coc upc fwb freewill brethren mennonite wesleyan
-""".split())
-# The 80 most frequent distinctive name words (as _identity_words returns
-# them), each in at least 0.25% of the 134,377 church records on 2026-11-23.
-# A name made only of these ("Mount Zion", "Grace") is shared by many
-# congregations, so finding it on a site does not say which one the site is.
-_COMMON_NAME_WORDS = frozenset("""
-    mount grove hill zion pleasant creek bethel faith day hope john grace calvary trinity union
-    paul spring life valley oak tabernacle mary free olive greater salem holiness rock ridge west
-    antioch pine park bethlehem peter liberty jame north friendship view lake central little east
-    primitive good old city bethany joseph shiloh lady macedonia south mark star pilgrim luke
-    branch living emmanuel mountain river cedar covenant victory height ebenezer immanuel carmel
-    heart home white light fairview providence andrew point prayer shepherd
-""".split())
-_DIRECTIONS = frozenset("north south east west calle court place parkway way suite".split())
-# A word on the site may be the short form: "Mt. Zion", "St. John's", "Ft. Myers".
-_SHORT_FORM = {"mount": "mt", "saint": "st", "fort": "ft"}
-
-
-_SPELLING = re.compile(r"(savi|neighb)our")
-
-
-def _fold(text: str | None) -> str:
-    """ASCII, lower case, one spelling ("Saviour's" on a "Savior's" record)."""
-    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
-    return _SPELLING.sub(r"\1or", text)
-
-
-def _stem(word: str) -> str:
-    return word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss") else word
-
-
-def _identity_words(text: str | None) -> set[str]:
-    return {_stem(w) for w in re.findall(r"[a-z]{3,}", _fold(text))
-            if w not in _NAME_GENERIC and _stem(w) not in _NAME_GENERIC}
+# Name folding, the generic/common-word lists and postcode patterns are shared
+# with identity.py through html_text.py (imported above).
 
 
 def site_is_this_church(church: dict, texts: list[str]) -> bool:
@@ -647,12 +566,6 @@ def site_is_this_church(church: dict, texts: list[str]) -> bool:
             return not name <= _COMMON_NAME_WORDS or city_ok or street_ok
         return bool(found) and street_ok
     return city_ok
-
-
-def _host_path(url: str | None) -> tuple[str, str]:
-    u = urlsplit(url if url and "://" in url else f"http://{url or ''}")
-    segs = [x for x in u.path.split("/") if x]
-    return (u.hostname or "").removeprefix("www."), "/".join(segs).lower()
 
 
 def in_site_scope(church: dict, url: str) -> bool:
