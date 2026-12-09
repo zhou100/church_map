@@ -130,6 +130,10 @@ def _page_spec(row: dict) -> dict:
     page = {key: _get(row, key) for key in ("html_path", "source_url", "fetched_at")}
     if not page["html_path"] or not page["source_url"] or not page["fetched_at"]:
         raise SafeError("archive index page lacks html_path/source_url/fetched_at")
+    # Optional: the URL originally requested when source_url is the final URL
+    # after redirects; lets the checker treat a recorded redirect's pages as the site.
+    if _get(row, "requested_url"):
+        page["requested_url"] = _get(row, "requested_url")
     return page
 
 
@@ -203,8 +207,11 @@ def _pages_for(candidate_id: str, index: dict[str, list[dict]],
             return [], [{**spec, "reason": "missing_archive_page"}]
         if not raw:
             return [], [{**spec, "reason": "empty_archive"}]
-        pages.append({"raw_html": raw, "source_url": spec["source_url"],
-                      "fetched_at": spec["fetched_at"]})
+        page = {"raw_html": raw, "source_url": spec["source_url"],
+                "fetched_at": spec["fetched_at"]}
+        if spec.get("requested_url"):
+            page["requested_url"] = spec["requested_url"]
+        pages.append(page)
         provenance.append(dict(spec))
     return pages, provenance
 
@@ -337,7 +344,7 @@ def run(args) -> dict:
             "use --allow-partial-corpus only for a smoke test")
 
     candidate_refs = [
-        {"subject_id": _get(row, "candidate_id"), **_reference(row)}
+        {"subject_id": _get(row, "candidate_id"), "subject_type": "candidate", **_reference(row)}
         for row in with_website]
     corpus = _corpus(directory_refs, candidate_refs)
     corpus_index = corpus["index"]

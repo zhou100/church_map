@@ -382,9 +382,11 @@ def _aggregate_raw_sha(hashes: list[str]) -> str:
 def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
     """Compare 1..N archived pages of one site with one input reference.
 
-    Each page is `{"raw_html": bytes, "source_url": str, "fetched_at": str}`.
-    Pages whose host is not the reference's website, or whose path is a sibling
-    of a campus path named by that website, are ignored. The reference is the
+    Each page is `{"raw_html": bytes, "source_url": str, "fetched_at": str}`,
+    optionally with `requested_url` when `source_url` is the final URL after
+    redirects. Pages whose host is not the reference's website (or the final
+    host of a page requested on that website), or whose path is a sibling of a
+    campus path named by that website, are ignored. The reference is the
     intended congregation/campus: name, website, address (schema.org
     PostalAddress) and phone. Missing comparable evidence is nonblocking.
     """
@@ -434,8 +436,19 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
     expected_host = _host(reference.get("website"))
     if not expected_host:
         return make("no_comparable", "source_not_bound_to_reference", None, None, all_hashes, entries[0])
+    # A recorded redirect (`requested_url` on the reference host, `source_url`
+    # = final URL elsewhere) makes the destination host this site's pages too.
+    # Binding is still decided below from the destination pages themselves;
+    # an off-host page without such a record stays ignored.
+    site_hosts = {expected_host}
+    for page in pages:
+        requested = page.get("requested_url") if isinstance(page, dict) else None
+        if isinstance(requested, str) and _host(requested) == expected_host:
+            final_host = _host(page["source_url"])
+            if final_host:
+                site_hosts.add(final_host)
     kept = [entry for entry in entries
-            if _host(entry[1]) == expected_host and _in_site_scope(reference, entry[1])]
+            if _host(entry[1]) in site_hosts and _in_site_scope(reference, entry[1])]
     if not kept:
         return make("no_comparable", "source_not_bound_to_reference", None, None, all_hashes, entries[0])
     hashes = [entry[3] for entry in kept]
@@ -467,7 +480,12 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                     continue
                 if any(kind in _CHURCH_TYPES for kind in kinds if isinstance(kind, str)):
                     churches.append(node)
-    plain = _plain_evidence(kept, reference)
+    binding_reference = reference
+    if _host(canonical[1]) != expected_host:
+        # Redirected: the old domain naming this church says nothing about the
+        # destination page, so name binding must come from the destination.
+        binding_reference = {**reference, "website": canonical[1]}
+    plain = _plain_evidence(kept, binding_reference)
     plain_address_keys = tuple(address["key"] for address in plain.addresses)
     plain_phone_hashes = tuple(phone_key(value) for value in plain.phones)
     if unreadable == len(kept) and not plain.addresses and not plain.phones:
@@ -494,7 +512,7 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
     if len(churches) == 1:
         church = churches[0]
         name = _words(reference.get("name"))
-        if not name or _words(church.get("name")) != name or _host(church.get("url")) != expected_host:
+        if not name or _words(church.get("name")) != name or _host(church.get("url")) not in site_hosts:
             return make("no_comparable", "entity_not_bound_to_reference", None, None, hashes, canonical,
                         observed_address_count=len(plain.addresses),
                         observed_phone_count=len(plain.phones),
