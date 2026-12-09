@@ -28,11 +28,11 @@ stored here; corpus and site phones are compared through identity.phone_key.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from typing import Iterable, Mapping
 
-from backend.scrapers_v2.html_text import US_STATES, fold, host_path, identity_words
+from backend.scrapers_v2.html_text import US_STATES, campus_base_name, fold, host_path, identity_words
 from backend.scrapers_v2.identity import VERSION, IdentityResult, phone_key
 from muse_handoff.validate_returns import DIRECTORY_HOSTS, street_key
 
@@ -54,6 +54,7 @@ _C6_REASONS = {
     "no_page_contact_evidence",
     "unreadable_html",
     "malformed_jsonld_no_html_fallback",
+    "non_html_document",
 }
 _SUBJECT_TYPES = ("church", "candidate")
 
@@ -132,6 +133,14 @@ class CorpusIndex:
     subject_states: Mapping[str, str]
     subject_hosts: Mapping[str, str]
     subject_count: int
+    host_org_keys: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+def _org_key(reference: Mapping) -> str:
+    """Organisation key: the name without a campus suffix or trailing own city."""
+    base = campus_base_name(reference.get("name"), _address_dict(reference).get("addressLocality"))
+    words = identity_words(base) or set(re.findall(r"[a-z0-9]+", base))
+    return " ".join(sorted(words))
 
 
 def _name_key(reference: Mapping) -> str:
@@ -176,6 +185,7 @@ def build_corpus_index(references: Iterable[Mapping]) -> CorpusIndex:
     address_subjects: dict[tuple, set[str]] = {}
     phone_subjects: dict[str, set[str]] = {}
     subject_states: dict[str, str] = {}
+    host_orgs: dict[str, set[str]] = {}
     subject_hosts: dict[str, str] = {}
     seen: set[str] = set()
     for reference in references:
@@ -188,6 +198,7 @@ def build_corpus_index(references: Iterable[Mapping]) -> CorpusIndex:
         host = _host(reference.get("website"))
         if host:
             subject_hosts[subject_id] = host
+            host_orgs.setdefault(host, set()).add(_org_key(reference))
             if reference.get("subject_type") == "candidate":
                 contacts = frozenset(item for item in (("street", _street_key(reference)),
                                                        ("phone", phone_key(reference.get("phone"))))
@@ -213,6 +224,7 @@ def build_corpus_index(references: Iterable[Mapping]) -> CorpusIndex:
         subject_states=subject_states,
         subject_hosts=subject_hosts,
         subject_count=len(seen),
+        host_org_keys={key: frozenset(values) for key, values in host_orgs.items()},
     )
 
 
@@ -419,7 +431,8 @@ def classify_identity(subject_id: str, subject_type: str, result: IdentityResult
         # bind to this congregation or one contact channel contradicts it.
         page_host = _host(result.source_url)
         contradicts = result.address_matches is False or result.phone_matches is False
-        if page_host and page_host != host and (not result.name_bound or contradicts):
+        if page_host and page_host != host and result.reason != "non_html_document" \
+                and (not result.name_bound or contradicts):
             return make("conflict", CROSS_STATE_OR_COUNTRY_MISMATCH, "muse_review", "P2", False,
                         "cross_host_unrelated_redirect")
 
@@ -432,6 +445,14 @@ def classify_identity(subject_id: str, subject_type: str, result: IdentityResult
                                                  or result.phone_matches is True
                                                  or street_match)
         if not uniquely_bound:
+            # Every record on this host is the same organisation (campuses of
+            # one church, or a parish and its mission): that is a campus
+            # binding question (C5b), not a collision between churches.
+            # The page must name the organisation; an unbound page stays C4a.
+            orgs = corpus.host_org_keys.get(host) if corpus is not None else None
+            if result.name_bound and orgs and orgs == {_org_key(reference)}:
+                return make("conflict", MIXED_OR_SELF_CONTRADICTORY, "muse_review", "P3", False,
+                            "multi_campus_ambiguous", needs_campus_binding=True)
             return make("conflict", MULTI_CHURCH_COLLISION, "muse_review", "P2", False,
                         "shared_site_small_cluster", collision_kind="shared_site_small_cluster")
 

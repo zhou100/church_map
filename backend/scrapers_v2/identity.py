@@ -35,6 +35,7 @@ from backend.scrapers_v2.html_text import (
     SHORT_FORM,
     US_POSTCODE,
     US_STATES,
+    campus_base_name,
     fold,
     host_path,
     identity_words,
@@ -44,7 +45,7 @@ from backend.scrapers_v2.html_text import (
 )
 from muse_handoff.validate_returns import street_key
 
-VERSION = "identity.v2"
+VERSION = "identity.v3"
 
 _CHURCH_TYPES = {"Church", "https://schema.org/Church", "http://schema.org/Church"}
 _STREET_SUFFIXES = (
@@ -62,7 +63,7 @@ _UNIT_WORDS = "(?:suite|ste|unit|apt|bldg|building|floor|fl|room|rm|#)"
 # validate_returns.street_key; directions and full suffixes are kept, so
 # "23 E Main St" never equals "23 W Main Ave" or "123 Main St".
 _ADDRESS_RE = re.compile(
-    r"(?<![\w])(?P<num>\d{1,6}[a-z]?)\s+"
+    r"(?<![\w])(?<!\d[:.\-/])(?P<num>\d{1,6}[a-z]?)\s+"
     r"(?P<street>[a-z0-9][a-z0-9.'-]*(?:\s+[a-z0-9][a-z0-9.'-]*){0,4}?)\s+"
     r"(?P<suffix>" + _STREET_SUFFIX + r")\b\.?"
     r"(?:\s*,?\s*" + _UNIT_WORDS + r"\s*[a-z0-9-]+)?"
@@ -76,6 +77,43 @@ _ADDRESS_RE = re.compile(
 # codes and shorter runs do not have this shape.
 _PHONE_TEXT = re.compile(
     r"(?<!\d)(?:\+?1[\s.\-]?)?\(?(\d{3})\)?[\s.\-]?(\d{3})[\s.\-]?(\d{4})(?!\d)")
+
+NON_HTML_DOCUMENT = "non_html_document"
+_NON_HTML_SUFFIX = re.compile(r"\.(?:pdf|jpe?g|png|gif|webp|docx?|pptx?|xlsx?|mp3|mp4)$", re.I)
+_NON_HTML_MAGIC = (b"%PDF", b"\xff\xd8\xff", b"\x89PNG", b"GIF8", b"PK\x03\x04", b"RIFF")
+
+
+def _is_non_html(raw: bytes, url: str) -> bool:
+    """A PDF, image or office file (by leading bytes or URL suffix)."""
+    from urllib.parse import urlsplit
+
+    head = raw.lstrip()[:8]
+    if any(head.startswith(magic) for magic in _NON_HTML_MAGIC):
+        return True
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        return False
+    return bool(_NON_HTML_SUFFIX.search(path)) and b"<html" not in raw[:2048].lower()
+
+
+_HOUSE_NUMBER = re.compile(r"\d{1,6}[a-z]?")
+
+
+def _house_number_start(num: str, street: str) -> str:
+    """`num street` starting at the last house-number token.
+
+    Visible text runs times and phone tails into addresses ("9:30a Irvine
+    5001 Newport Coast Dr", "334-1332 267 N. Mills Ave"): the number nearest
+    the street name is the house number. Ordinals ("15th") are street words.
+    """
+    tokens = [num, *street.split()]
+    start = 0
+    for index, token in enumerate(tokens[:-1]):
+        if _HOUSE_NUMBER.fullmatch(token):
+            start = index
+    return " ".join(tokens[start:])
+
 
 def _words(value: object) -> str:
     return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
@@ -231,6 +269,36 @@ def _in_site_scope(reference: dict, url: str) -> bool:
     return page_host != host or page_path == path or page_path.startswith(path + "/")
 
 
+_DOMAIN_MENTION = re.compile(r"(?<![a-z0-9.-])([a-z0-9][a-z0-9-]{3,})\.(?:org|com|net|church|us|info|co|tv)\b")
+_ACRONYM_SKIP = frozenset("of the and de la el at in".split())
+
+
+def _native_name_on_page(native: object, texts: list[str]) -> bool:
+    """A non-Latin native name (e.g. Korean, Chinese) stated on the page."""
+    if not isinstance(native, str):
+        return False
+    compact = "".join(native.split())
+    if sum(1 for ch in compact if ord(ch) > 0x2E7F and ch.isalpha()) < 2:
+        return False
+    return any(compact in "".join(text.split()) for text in texts)
+
+
+def _acronym_on_site(raw_name: list[str], website: object) -> bool:
+    """Initials of the name (>= 4 letters) as a whole host label or path segment.
+
+    "Ventura County Korean Presbyterian Church" -> vckpc.example.net, or
+    "/sbpc/" on a hosting service. Only the page's own URL counts, never the
+    old domain of a redirect.
+    """
+    host, path = host_path(website if isinstance(website, str) else None)
+    labels = set(host.split(".")) | set(path.split("/"))
+    for words in (raw_name, [w for w in raw_name if w not in _ACRONYM_SKIP]):
+        acronym = "".join(w[0] for w in words if w)
+        if len(acronym) >= 4 and acronym in labels:
+            return True
+    return False
+
+
 def _name_bound(reference: dict, texts: list[str]) -> bool:
     """Whether this site is tied to the reference by name, city or street.
 
@@ -240,32 +308,49 @@ def _name_bound(reference: dict, texts: list[str]) -> bool:
     government-site rejection are card 2's C1 job, not this binding check.
     """
     website = reference.get("website")
-    words = {stem(w) for t in texts for w in re.findall(r"[a-z]{2,}", fold(t))}
+    address = reference.get("address") if isinstance(reference.get("address"), dict) else {}
+    folded_texts = [fold(t) for t in texts]
+    words = {stem(w) for t in folded_texts for w in re.findall(r"[a-z]{2,}", t)}
     site = re.sub(r"[^a-z0-9]", "", re.sub(r"^[a-z]+://(www\.)?", "", fold(website).strip()))
+    # Domains written in the page text ("STOCKTONBANSUKCHURCH.ORG" on a hosted
+    # page) carry the name as one joined word.
+    mentioned = {m.replace("-", "") for t in folded_texts for m in _DOMAIN_MENTION.findall(t)}
 
     def on_site(word: str) -> bool:
         short = SHORT_FORM.get(word)
         return (word in words or (len(word) >= 4 and word in site) or site.startswith(word)
+                or (len(word) >= 4 and any(word in label for label in mentioned))
                 or (short is not None and (short in words or short in site)))
 
-    raw_name = re.findall(r"[a-z0-9]+", fold(reference.get("name")))
-    joined = {a + b for a, b in zip(raw_name, raw_name[1:]) if len(a + b) >= 6 and a + b in site}
+    # The full name, and the name without a campus suffix ("- Dublin Campus")
+    # or trailing own city: either one binding is enough.
+    full = reference.get("name")
+    base = campus_base_name(full, address.get("addressLocality"))
+    raw_names = [re.findall(r"[a-z0-9]+", fold(full)), re.findall(r"[a-z0-9]+", base)]
+    joined = {a + b for raw in raw_names for a, b in zip(raw, raw[1:])
+              if len(a + b) >= 6 and (a + b in site or any(a + b in label for label in mentioned))}
 
     def named(word: str) -> bool:
         return on_site(word) or any(word in j for j in joined)
 
-    name = identity_words(reference.get("name"))
-    address = reference.get("address") if isinstance(reference.get("address"), dict) else {}
+    if _native_name_on_page(reference.get("native_name"), texts) \
+            or any(_acronym_on_site(raw, website) for raw in raw_names):
+        return True
     street = identity_words(address.get("streetAddress")) - DIRECTIONS
     city = identity_words(address.get("addressLocality"))
     city_joined = "".join(re.findall(r"[a-z0-9]+", fold(address.get("addressLocality"))))
     street_ok = bool(street) and all(map(on_site, street))
     city_ok = (bool(city) and all(map(on_site, city))) or (len(city_joined) >= 5 and city_joined in site)
-    if name:
+
+    def bound(name: set[str]) -> bool:
         found = [w for w in name if named(w)]
         if len(found) == len(name):
             return not name <= COMMON_NAME_WORDS or city_ok or street_ok
         return bool(found) and street_ok
+
+    names = [n for n in (identity_words(full), identity_words(base)) if n]
+    if names:
+        return any(bound(name) for name in names)
     return city_ok
 
 
@@ -290,7 +375,7 @@ def _page_contacts(raw: bytes, text: str) -> tuple[list[dict], set[str], set[str
     lower = flat.lower()
     addresses: dict[tuple[str, tuple[str, ...]], dict] = {}
     for match in _ADDRESS_RE.finditer(lower):
-        street = f"{match.group('num')} {match.group('street')} {match.group('suffix')}"
+        street = f"{_house_number_start(match.group('num'), match.group('street'))} {match.group('suffix')}"
         key = street_key(street)
         if not key or key in addresses:
             continue
@@ -451,6 +536,13 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
             if _host(entry[1]) in site_hosts and _in_site_scope(reference, entry[1])]
     if not kept:
         return make("no_comparable", "source_not_bound_to_reference", None, None, all_hashes, entries[0])
+    # PDFs and images are not comparable pages: drop them, and when nothing
+    # else is left say so instead of reading binary bytes as a mismatch.
+    documents = [entry for entry in kept if not _is_non_html(entry[0], entry[1])]
+    if not documents:
+        return make("no_comparable", NON_HTML_DOCUMENT, None, None,
+                    [entry[3] for entry in kept], kept[0])
+    kept = documents
     hashes = [entry[3] for entry in kept]
     canonical = kept[0]
 
@@ -562,7 +654,11 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
                     observed_phone_hashes=plain_phone_hashes)
     if len(plain.addresses) >= 2:
         # Several places on one site: do not pick the first that matches.
-        return make("no_comparable", "multi_address_ambiguous", None, None, hashes, canonical,
+        # The record's own phone among the site's phones still binds it; no
+        # address is chosen, so the verdict stays no_comparable.
+        listed_phone = _phone(reference.get("phone"))
+        multi_phone = True if listed_phone and listed_phone in plain.phones else None
+        return make("no_comparable", "multi_address_ambiguous", None, multi_phone, hashes, canonical,
                     evidence_source="plain_html",
                     observed_address_count=len(plain.addresses),
                     observed_phone_count=len(plain.phones),
@@ -574,7 +670,14 @@ def check_identity_pages(pages: list[dict], reference: dict) -> IdentityResult:
     expected = _expected_address(reference)
     address = _plain_address_matches(expected, plain.addresses[0]) if expected and plain.addresses else None
     expected_phone = _phone(reference.get("phone"))
-    phone = (plain.phones[0] == expected_phone) if expected_phone and len(plain.phones) == 1 else None
+    # The record's phone among several on a bound site confirms it (office,
+    # school and pastor lines are common); a lone different phone contradicts.
+    if expected_phone and expected_phone in plain.phones:
+        phone = True
+    elif expected_phone and len(plain.phones) == 1:
+        phone = False
+    else:
+        phone = None
     if address is False and phone is False:
         verdict, reason = "conflict", "address_and_phone_contradict"
     elif address is False or phone is False:

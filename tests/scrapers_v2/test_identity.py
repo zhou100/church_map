@@ -443,3 +443,122 @@ def test_recorded_redirect_jsonld_url_on_destination_host_binds():
     raw = f'<html><script type="application/ld+json">{json.dumps(node)}</script></html>'
     result = check_identity_pages([_redirected(raw)], REFERENCE)
     assert result.verdict == "match" and result.evidence_source == "jsonld"
+
+
+# ----- campus names, hosted pages, documents, times, several phones (identity.v3) --
+
+def test_campus_suffix_is_stripped_before_name_binding():
+    reference = {**copy.deepcopy(REFERENCE), "name": "Sunrise Church - Chino Campus",
+                 "website": "https://sunrise-network.test/chino"}
+    page = _page(_footer(name="Sunrise Church", tel=""), url="https://sunrise-network.test/chino")
+    result = check_identity_pages([page], reference)
+    assert result.name_bound is True
+    assert result.address_matches is True
+
+
+def test_campus_base_name_rules():
+    from backend.scrapers_v2.html_text import campus_base_name
+
+    assert campus_base_name("Brave Church - Dublin Campus", "Dublin") == "brave church"
+    assert campus_base_name("Mariners Church — Irvine Campus", "Irvine") == "mariners church"
+    assert campus_base_name("Saddleback Church Anaheim", "Anaheim") == "saddleback church"
+    assert campus_base_name("Grace Church - Iglesia Gracia", "Fresno") == "grace church iglesia gracia"
+    assert campus_base_name("Anaheim", "Anaheim") == "anaheim"
+
+
+def test_joined_domain_written_on_hosted_page_binds():
+    reference = {**copy.deepcopy(REFERENCE), "name": "Riverbend Harbor Church",
+                 "website": "https://hosting.test/rhc-site"}
+    raw = "<html><body><h1>Welcome</h1><p>RIVERBENDHARBORCHURCH.ORG</p></body></html>"
+    result = check_identity_pages([_page(raw, url="https://hosting.test/rhc-site")], reference)
+    assert result.name_bound is True
+
+
+def test_acronym_host_label_on_hosted_page_binds_but_old_domain_does_not():
+    reference = {**copy.deepcopy(REFERENCE), "name": "Valley County Korean Presbyterian Church",
+                 "website": "https://www.vckpc.test/"}
+    raw = "<html><body><h1>환영합니다</h1></body></html>"
+    hosted = _page(raw, url="https://vckpc.blog-host.test/")
+    hosted["requested_url"] = "https://www.vckpc.test/"
+    assert check_identity_pages([hosted], reference).name_bound is True
+    unrelated = _page(raw, url="https://shop.test/")
+    unrelated["requested_url"] = "https://www.vckpc.test/"
+    assert check_identity_pages([unrelated], reference).name_bound is False
+
+
+def test_native_name_on_page_binds():
+    reference = {**copy.deepcopy(REFERENCE), "name": "Harbor Light Korean Church",
+                 "native_name": "항구 빛 교회", "website": "https://hl.test/"}
+    raw = "<html><body><h1>항구빛교회</h1></body></html>"
+    assert check_identity_pages([_page(raw, url="https://hl.test/")], reference).name_bound is True
+    reference["native_name"] = "Harbor"  # Latin native names do not use this path
+    assert check_identity_pages([_page(raw, url="https://hl.test/")], reference).name_bound is False
+
+
+def test_pdf_page_is_not_comparable_not_a_mismatch():
+    pdf = _page(b"%PDF-1.6 binary stream Example Church", url="https://cdn.newname.test/file.pdf")
+    pdf["requested_url"] = "https://example.org/s/newsletter.pdf"
+    result = check_identity_pages([pdf], REFERENCE)
+    assert result.reason == "non_html_document"
+    assert result.verdict == "no_comparable" and result.allow_extraction
+
+
+def test_image_page_is_dropped_and_html_pages_still_count():
+    image = _page(b"\xff\xd8\xff\xe0 jfif", url="https://example.org/wp-content/slide.jpeg")
+    result = check_identity_pages([_page(_footer()), image], REFERENCE)
+    assert result.verdict == "match"
+    assert len(result.raw_sha256_list) == 1
+
+
+@pytest.mark.parametrize("prefix", ["Sundays 9:30a Example City", "Worship 10:30 am",
+                                    "Call (650) 555-1332", "Doors 6:00 pm location"])
+def test_time_or_phone_prefix_is_not_a_house_number(prefix):
+    raw = (f"<html><body><h1>Example Church</h1><footer>{prefix} 23 Main Street, "
+           f"Example City CA</footer></body></html>")
+    result = _plain(raw)
+    assert result.address_matches is True
+    assert result.observed_address_count == 1
+
+
+def test_ordinal_street_is_kept_after_a_house_number():
+    reference = {**copy.deepcopy(REFERENCE),
+                 "address": {"streetAddress": "1004 W 15th Street", "addressLocality": "Example City",
+                             "addressRegion": "CA"}}
+    raw = ("<html><body><h1>Example Church</h1><footer>11:00 am 1004 W. 15th Street, "
+           "Example City CA</footer></body></html>")
+    assert _plain(raw, reference=reference).address_matches is True
+
+
+def test_matching_phone_among_several_binds():
+    extra = '<p>School <a href="tel:+16505550188">x</a> Pastor <a href="tel:+16505550177">y</a></p>'
+    result = _plain(_footer(extra=extra))
+    assert result.phone_matches is True
+    assert result.verdict == "match"
+
+
+def test_several_phones_without_the_record_phone_stay_unknown():
+    extra = '<p>School <a href="tel:+16505550188">x</a></p>'
+    result = _plain(_footer(tel="+1 650-555-0199", extra=extra))
+    assert result.phone_matches is None
+
+
+def test_matching_phone_on_multi_address_site_is_recorded():
+    result = _plain(_footer(extra="<p>Also meeting at 45 Oak Avenue, Other Town, CA</p>"))
+    assert result.reason == "multi_address_ambiguous"
+    assert result.address_matches is None and result.phone_matches is True
+    assert result.verdict == "no_comparable"
+
+
+def test_labelled_address_after_a_colon_is_still_read():
+    raw = ("<html><body><h1>Example Church</h1><p>地址:23 Main Street, Example City CA</p>"
+           "<p>Address: 23 Main Street, Example City CA</p></body></html>")
+    result = _plain(raw)
+    assert result.address_matches is True
+
+
+def test_name_with_trailing_city_still_binds():
+    reference = {**copy.deepcopy(REFERENCE), "name": "Victory Outreach Church Example City",
+                 "website": "https://vo-site.test/"}
+    raw = "<html><body><h1>VICTORY OUTREACH</h1><p>EXAMPLE CITY</p></body></html>"
+    assert check_identity_pages([_page(raw, url="https://vo-site.test/")],
+                                reference).name_bound is True

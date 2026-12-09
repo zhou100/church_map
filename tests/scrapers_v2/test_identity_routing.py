@@ -515,3 +515,56 @@ def test_c4a_multi_address_site_without_this_street_stays_c4a():
                         reference(website="https://multi.example"), corpus,
                         subject_type="candidate", subject_id="campus-1")
     assert decision.collision_kind == "shared_site_small_cluster"
+
+
+# ----- campus clusters and non-HTML documents (identity.v3) ----------------------
+
+def test_campus_cluster_routes_to_c5b_not_c4a():
+    corpus = build_corpus_index([
+        {**ref("dublin", name="Brave Church - Dublin Campus", website="https://brave.test/",
+               address={"addressLocality": "Dublin"}), "subject_type": "candidate"},
+        {**ref("ramon", name="Brave Church - San Ramon Campus", website="https://brave.test/",
+               address={"streetAddress": "500 5th Avenue", "addressLocality": "San Ramon"},
+               phone="+1 (650) 555-0199"), "subject_type": "candidate"},
+    ])
+    campus = reference(name="Brave Church - Dublin Campus", website="https://brave.test/",
+                       address={"addressLocality": "Dublin"})
+    decision = classify(result(source_url="https://brave.test/", name_bound=True), campus, corpus,
+                        subject_type="candidate", subject_id="dublin")
+    assert decision.conflict_class == MIXED_OR_SELF_CONTRADICTORY
+    assert decision.reason == "multi_campus_ambiguous"
+    assert decision.needs_campus_binding is True
+    assert decision.muse_priority == "P3"
+
+
+def test_different_organisations_on_one_host_stay_c4a():
+    corpus = build_corpus_index([
+        {**ref("a", name="Brave Church - Dublin Campus", website="https://brave.test/",
+               address={"addressLocality": "Dublin"}), "subject_type": "candidate"},
+        ref("dir-1", name="Harbor Fellowship", website="https://brave.test/",
+            address={"streetAddress": "500 5th Avenue"}),
+    ])
+    campus = reference(name="Brave Church - Dublin Campus", website="https://brave.test/",
+                       address={"addressLocality": "Dublin"})
+    decision = classify(result(source_url="https://brave.test/", name_bound=True), campus, corpus,
+                        subject_type="candidate", subject_id="a")
+    assert decision.collision_kind == "shared_site_small_cluster"
+
+
+def test_corpus_records_organisation_keys_per_host():
+    corpus = build_corpus_index([
+        ref("a", name="Saddleback Church Anaheim", website="https://sb.test/a",
+            address={"addressLocality": "Anaheim"}),
+        ref("b", name="Saddleback Church — Irvine South Campus", website="https://sb.test/b",
+            address={"addressLocality": "Irvine"}),
+    ])
+    assert len(corpus.host_org_keys["sb.test"]) == 1
+
+
+def test_non_html_document_redirect_is_c6_not_c3():
+    decision = classify(result(source_url="https://cdn.other.test/file.pdf", name_bound=False,
+                               reason="non_html_document", verdict="no_comparable",
+                               evidence_source="none"))
+    assert decision.conflict_class == NO_COMPARABLE
+    assert decision.reason == "non_html_document"
+    assert decision.disposition == "discard"
