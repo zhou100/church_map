@@ -12,7 +12,7 @@ import asyncio
 import json
 
 from backend.db.repository import CrawlRepository
-from backend.demand_priority import priority_rows
+from backend.demand_priority import city_key_sql, priority_rows, state_key_sql
 
 
 class _FakeCursor:
@@ -105,3 +105,34 @@ def test_legacy_order_is_available_for_the_before_after_report():
     order_by = cursor.sql.split("ORDER BY", 1)[1].strip()
     assert order_by.startswith("a.last_try ASC NULLS FIRST")
     assert cursor.params == ("30", "48", 50)
+
+
+def test_the_join_uses_the_same_city_state_normalization_as_python():
+    """#113: tab/newline/NBSP and inner runs are folded on both sides."""
+    cursor = _due_cursor()
+
+    assert city_key_sql("c.city") in cursor.sql
+    assert state_key_sql("c.state") in cursor.sql
+    # The old, narrower rule (ASCII spaces only, no inner collapsing) is gone.
+    assert "BTRIM(c.city)" not in cursor.sql
+    assert "BTRIM(c.state)" not in cursor.sql
+    # Still one bound seed, still no city name pasted into the SQL.
+    assert "Brooklyn" not in cursor.sql
+
+
+def test_selected_rows_carry_the_metro_rank_for_the_batch_count():
+    """The fetch summary counts priority metros from these rows, counts only."""
+    cursor = _due_cursor()
+
+    select = cursor.sql.split("SELECT c.church_id", 1)[1].split("FROM churches", 1)[0]
+    assert "d.metro_rank AS metro_rank" in select
+    # Only the id, the website and the rank: no city/state escapes per row.
+    assert "city" not in select.lower()
+    assert "state" not in select.lower()
+
+
+def test_the_legacy_select_still_exposes_a_metro_rank_column():
+    """Stable column set for callers; the pre-#104 order has no metro."""
+    cursor = _due_cursor(by_demand=False)
+
+    assert "NULL::int AS metro_rank" in cursor.sql

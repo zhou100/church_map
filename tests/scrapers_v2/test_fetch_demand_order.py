@@ -170,6 +170,64 @@ def test_demand_order_prefers_priority_metros_and_keeps_backoff_and_freshness():
     asyncio.run(main())
 
 
+def test_whitespace_and_abbreviation_variants_still_find_their_metro():
+    """#113: a tab, NBSP, inner runs or a St./Saint spelling must not lose a metro.
+
+    The Python side folds the same characters (``demand_priority.normalize_*``);
+    before #113 ``BTRIM`` only removed ASCII spaces, so these rows fell outside
+    their metro and the coverage report counted them as a seed gap.
+    """
+    async def main():
+        con = await AsyncConnection.connect(
+            os.environ["DATABASE_URL"], prepare_threshold=None
+        )
+        try:
+            ids = {
+                # Rank 1 (New York): tab and NBSP respellings.
+                "tab_nyc": await _new_church(con, "variant tab nyc", "\tbrooklyn ", "ny"),
+                "nbsp_mount": await _new_church(
+                    con, "variant nbsp mount", "Mt.\u00a0 Vernon", "NY"
+                ),
+                # Rank 3 (Chicago): St./Saint spellings and inner runs.
+                "saint_charles": await _new_church(
+                    con, "variant saint charles", "Saint   Charles", "IL"
+                ),
+                "st_charles": await _new_church(con, "variant st charles", "St Charles", "il"),
+                "mt_prospect": await _new_church(
+                    con, "variant mt prospect", "Mt.  Prospect", "IL"
+                ),
+                # Rank 4 (Dallas): Ft. and a whitespace-wrapped Fort.
+                "ft_worth": await _new_church(con, "variant ft worth", "Ft. Worth", "TX"),
+                "fort_worth": await _new_church(
+                    con, "variant fort worth", "\u00a0Fort\t Worth\n", "TX"
+                ),
+                # Outside every priority metro, with the same noise.
+                "orderville": await _new_church(
+                    con, "variant orderville", "  Orderville\t", "ZZ"
+                ),
+            }
+
+            repo = _MineRepo(con, ids.values())
+            due = await repo.churches_due_for_fetch(100, 30)
+
+            # Same tier order as #104: priority first by rank and church_id,
+            # then the non-metro row. Only the normalized match changed.
+            assert [t["church_id"] for t in due] == [
+                ids["tab_nyc"], ids["nbsp_mount"],
+                ids["saint_charles"], ids["st_charles"], ids["mt_prospect"],
+                ids["ft_worth"], ids["fort_worth"],
+                ids["orderville"],
+            ]
+            # The same rows carry the rank the fetch batch counts, which is
+            # what makes priority_metro_count meaningful.
+            assert [t["metro_rank"] for t in due] == [1, 1, 3, 3, 3, 4, 4, None]
+        finally:
+            await con.rollback()
+            await con.close()
+
+    asyncio.run(main())
+
+
 def test_failure_retry_in_rank_1_does_not_take_the_batch_from_never_tried_metros():
     """Regression: a dead rank-1 site must not jump never-tried rank-2/15 sites.
 
