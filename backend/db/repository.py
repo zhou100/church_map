@@ -738,16 +738,34 @@ def _due_fetch_sql(
     ``by_demand=False`` is the pre-#104 order; only the before/after coverage
     report (scripts/metro_coverage.py) asks for it.
 
-    ``claim=True`` appends ``FOR UPDATE OF c SKIP LOCKED``, so two fetch batches
-    that overlap in time cannot select the same church (#113). The locks are held
-    until the connection's transaction ends, which for a fetch batch is the one
-    ``_run_stage`` commits after ``run_fetch_batch``; the ORDER BY, WHERE and
-    LIMIT are unchanged, so the first batch still gets the highest-priority
+    ``claim=True`` appends ``FOR NO KEY UPDATE OF c SKIP LOCKED``, so two fetch
+    batches that overlap in time cannot select the same church (#113). The locks
+    are held until the connection's transaction ends, which for a fetch batch is
+    the one ``_run_stage`` commits after ``run_fetch_batch``; the ORDER BY, WHERE
+    and LIMIT are unchanged, so the first batch still gets the highest-priority
     rows and the second gets the next ones. Only ``churches`` is locked, not the
     aggregate CTEs or ``demand_metro``, which are not lockable source rows.
     Read-only callers (the coverage report) pass ``claim=False``: Postgres
-    rejects ``FOR UPDATE`` inside a READ ONLY transaction, and a report must not
+    rejects row locks inside a READ ONLY transaction, and a report must not
     compete with a running fetch for claims.
+
+    ``NO KEY UPDATE``, not plain ``UPDATE``: the lock still excludes another
+    fetch batch's claim (the two modes conflict with each other) but does not
+    conflict with the ``FOR KEY SHARE`` lock a foreign-key check takes. Inserts
+    that reference a claimed church -- a review, ``church_embeddings``,
+    ``raw_crawl_artifacts`` from another connection, verified facts, programs --
+    therefore proceed instead of blocking for the whole batch. Plain
+    ``FOR UPDATE`` blocks those FK inserts for minutes, which is why this uses
+    the weaker mode.
+
+    Two limits remain. An ``UPDATE`` of a claimed ``churches`` row (extract,
+    tag, enrichment, publisher) still waits for the batch, because those take
+    ``FOR NO KEY UPDATE`` themselves. And a batch can be re-claimed in a narrow
+    race: if batch A commits between batch B's statement snapshot and B's lock
+    attempt, B's CTEs still compute from the pre-commit artifacts, so the church
+    still looks due and is now unlocked; B selects it again. That window is
+    milliseconds, a later batch's failure backoff bounds the repeated work, and
+    closing it would need a claim table or a stricter isolation level.
     """
     params: list[Any] = [str(fresh_days), str(backoff_hours), limit]
     demand_cte = ""
@@ -760,7 +778,7 @@ def _due_fetch_sql(
         order_by = _DUE_DEMAND_ORDER
         metro_rank = "d.metro_rank"
         params.insert(0, priority_json())
-    claim_sql = "\n             FOR UPDATE OF c SKIP LOCKED" if claim else ""
+    claim_sql = "\n             FOR NO KEY UPDATE OF c SKIP LOCKED" if claim else ""
     sql = (
         _DUE_LATEST_CTES
         + demand_cte
@@ -905,8 +923,10 @@ class CrawlRepository:
         # `by_demand=False` is the pre-#104 order, used only by the
         # before/after coverage report (scripts/metro_coverage.py), which also
         # passes `claim=False` because it reads in a READ ONLY transaction.
-        # `claim=True` is the concurrent-batch guard (#113): the selected
-        # churches stay row-locked until this connection's transaction ends.
+        # `claim=True` is the concurrent-batch guard (#113): FOR NO KEY UPDATE
+        # keeps the selected churches row-locked until this connection's
+        # transaction ends, without blocking the FOR KEY SHARE lock an FK-checked
+        # insert (review, artifact, embedding, fact, program) takes on them.
         sql, params = _due_fetch_sql(
             fresh_days=fresh_days,
             backoff_hours=failure_backoff_hours,

@@ -4,14 +4,18 @@ Two crawl runs that overlap in time must never select the same church: without a
 claim both would fetch it, and two failed fetches would each write a
 ``content_hash IS NULL`` error row, which the unique index does not deduplicate
 (NULLs are distinct). ``churches_due_for_fetch`` now ends in
-``FOR UPDATE OF c SKIP LOCKED``, so the first uncommitted batch owns its rows and
-the second skips them and takes the next ones in the same (unchanged) priority
-order.
+``FOR NO KEY UPDATE OF c SKIP LOCKED``, so the first uncommitted batch owns its
+rows and the second skips them and takes the next ones in the same (unchanged)
+priority order. ``NO KEY UPDATE`` rather than plain ``UPDATE`` keeps that claim
+while letting an FK check's ``FOR KEY SHARE`` through, so a review or an artifact
+written by another connection is not held for the whole batch.
 
 These tests need a real Postgres (``DATABASE_URL``, migrations applied) because
-the behavior is a database lock, not application logic. They assume the test
-database has no other crawl-due church, which is true of CI's fresh database;
-rows are committed here (two connections must see the seed) and removed again.
+the behavior is a database lock, not application logic. They seed their own
+churches in a priority city and keep only those ids in the result (the same
+``_MineRepo`` pattern as ``test_fetch_demand_order.py``), so a row left behind by
+another test cannot make the assertions ambiguous. Rows are committed here (two
+connections must see the seed) and removed again.
 """
 from __future__ import annotations
 
@@ -30,6 +34,20 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+class _MineRepo(CrawlRepository):
+    """Run the real claim query, then keep only this test's seeded rows."""
+
+    def __init__(self, con, church_ids):
+        super().__init__(con)
+        self.church_ids = set(church_ids)
+
+    async def churches_due_for_fetch(self, limit, fresh_days, **kwargs):
+        # The SQL LIMIT and lock are the ones under test; filtering happens
+        # afterwards so unrelated rows cannot change which ones this test reads.
+        targets = await super().churches_due_for_fetch(limit, fresh_days, **kwargs)
+        return [t for t in targets if t["church_id"] in self.church_ids]
+
+
 async def _connect() -> AsyncConnection:
     return await AsyncConnection.connect(
         os.environ["DATABASE_URL"], prepare_threshold=None
@@ -37,7 +55,11 @@ async def _connect() -> AsyncConnection:
 
 
 async def _seed(n: int) -> list[int]:
-    """Insert n never-tried churches and commit so both connections see them."""
+    """Insert n never-tried Brooklyn churches and commit so both see them.
+
+    Brooklyn is rank 1, so these never-tried rows sort before any leftover that
+    is outside the priority metros; ``_MineRepo`` then drops other rows.
+    """
     con = await _connect()
     try:
         ids = []
@@ -45,7 +67,7 @@ async def _seed(n: int) -> list[int]:
             cur = await con.execute(
                 """
                 INSERT INTO churches (name, city, state, website)
-                VALUES (%s, 'Claimville', 'ZZ', %s)
+                VALUES (%s, 'Brooklyn', 'NY', %s)
                 RETURNING church_id
                 """,
                 (f"claim concurrent {i}", f"https://claim-{i}.test/"),
@@ -93,9 +115,9 @@ def test_two_overlapping_claims_return_disjoint_churches():
         con_b = await _connect()
         con_c = await _connect()
         try:
-            repo_a = CrawlRepository(con_a)
-            repo_b = CrawlRepository(con_b)
-            repo_c = CrawlRepository(con_c)
+            repo_a = _MineRepo(con_a, ids)
+            repo_b = _MineRepo(con_b, ids)
+            repo_c = _MineRepo(con_c, ids)
 
             first = await repo_a.churches_due_for_fetch(2, 30)
             second = await repo_b.churches_due_for_fetch(2, 30)
@@ -150,12 +172,12 @@ def test_two_overlapping_run_fetch_batches_never_fetch_the_same_church(monkeypat
         try:
             monkeypatch.setattr(fetch_mod, "fetch_church", _fetch(seen_a))
             out_a = await fetch_mod.run_fetch_batch(
-                CrawlRepository(con_a), None,
+                _MineRepo(con_a, ids), None,
                 batch_size=2, fresh_days=30, crawl_run_id=None,
             )
             monkeypatch.setattr(fetch_mod, "fetch_church", _fetch(seen_b))
             out_b = await fetch_mod.run_fetch_batch(
-                CrawlRepository(con_b), None,
+                _MineRepo(con_b, ids), None,
                 batch_size=2, fresh_days=30, crawl_run_id=None,
             )
 
@@ -185,10 +207,10 @@ def test_without_the_claim_overlapping_selections_see_the_same_churches():
         con_a = await _connect()
         con_b = await _connect()
         try:
-            first = await CrawlRepository(con_a).churches_due_for_fetch(
+            first = await _MineRepo(con_a, ids).churches_due_for_fetch(
                 2, 30, claim=False
             )
-            second = await CrawlRepository(con_b).churches_due_for_fetch(
+            second = await _MineRepo(con_b, ids).churches_due_for_fetch(
                 2, 30, claim=False
             )
             assert [t["church_id"] for t in first] == ids[:2]
@@ -210,8 +232,8 @@ def test_disjoint_claims_write_no_duplicate_error_rows():
         con_a = await _connect()
         con_b = await _connect()
         try:
-            repo_a = CrawlRepository(con_a)
-            repo_b = CrawlRepository(con_b)
+            repo_a = _MineRepo(con_a, ids)
+            repo_b = _MineRepo(con_b, ids)
             first = await repo_a.churches_due_for_fetch(2, 30)
             second = await repo_b.churches_due_for_fetch(2, 30)
             claimed = [t["church_id"] for t in first] + [
@@ -250,6 +272,54 @@ def test_disjoint_claims_write_no_duplicate_error_rows():
             await con_b.rollback()
             await con_a.close()
             await con_b.close()
+            await _cleanup(ids)
+
+    asyncio.run(main())
+
+
+def test_fk_insert_for_a_claimed_church_is_not_blocked():
+    """FOR NO KEY UPDATE lets the FK check's FOR KEY SHARE through (#113 review).
+
+    A review POST, or an artifact written by another connection, references a
+    claimed church and so takes ``FOR KEY SHARE`` on that ``churches`` row. Plain
+    ``FOR UPDATE`` conflicts with that lock and held the insert for the whole
+    batch; under ``lock_timeout`` the wait becomes an error, so completing the
+    insert proves the claim no longer blocks FK-checked writes.
+    """
+    async def main():
+        ids = await _seed(2)
+        con_a = await _connect()
+        con_other = await _connect()
+        try:
+            claimed = await _MineRepo(con_a, ids).churches_due_for_fetch(1, 30)
+            assert len(claimed) == 1
+            church_id = claimed[0]["church_id"]
+
+            # The other connection is the one that must not wait.
+            await con_other.execute("SET LOCAL lock_timeout = '2s'")
+            await CrawlRepository(con_other).insert_artifact(
+                church_id=church_id,
+                url="https://fk-insert.test/",
+                kind="homepage",
+                http_status=200,
+                fetch_error=None,
+                robots_allowed=True,
+                content_hash="fk-insert-hash",
+                r2_key="raw/fk-insert.html",
+                bytes_raw=1,
+                bytes_text=1,
+                crawl_run_id=None,
+            )
+            cur = await con_other.execute(
+                "SELECT COUNT(*) FROM raw_crawl_artifacts WHERE church_id = %s",
+                (church_id,),
+            )
+            assert (await cur.fetchone())[0] == 1
+        finally:
+            await con_a.rollback()
+            await con_other.rollback()
+            await con_a.close()
+            await con_other.close()
             await _cleanup(ids)
 
     asyncio.run(main())

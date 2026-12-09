@@ -48,14 +48,20 @@ on:
 permissions:
   contents: read
 
-# Queue crawl runs, never cancel one that is already running (#113). The fetch
-# job holds row locks on the batch it selected until the backend commits, so a
-# second run waits for it instead of selecting the same churches. This is the
-# workflow half of the concurrent-fetch guard; `churches_due_for_fetch` adds the
-# row-level SKIP LOCKED half. A cancelled run would also lose its crawl_runs
-# completion, which is worse than finishing late.
+# Keep same-stage crawl runs from overlapping, without cancelling a run that is
+# already executing (`cancel-in-progress: false`). GitHub keeps only one PENDING
+# run per concurrency group and cancels the older pending one, so a single
+# `crawl` group let a fetch run cancel a pending extract/tag run — and its
+# `alert` job never ran. Keying the group by stage means different stages never
+# cancel each other.
+#
+# This is workflow queueing, not the fetch claim: a queued run does not lock
+# anything, and two fetch runs that do overlap are made safe by
+# `churches_due_for_fetch`'s FOR NO KEY UPDATE ... SKIP LOCKED. The stage key
+# follows the dispatch input or the scheduled cron, so `stage=all` gets its own
+# group and a manual run never cancels a scheduled stage.
 concurrency:
-  group: crawl
+  group: "crawl-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.stage || (github.event.schedule == '17 */4 * * *' && 'fetch' || github.event.schedule == '37 2,10,18 * * *' && 'extract' || 'tag') }}"
   cancel-in-progress: false
 
 jobs:

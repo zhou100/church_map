@@ -138,29 +138,34 @@ def test_the_legacy_select_still_exposes_a_metro_rank_column():
     assert "NULL::int AS metro_rank" in cursor.sql
 
 
-def test_due_select_claims_the_batch_with_for_update_skip_locked():
+def test_due_select_claims_the_batch_with_for_no_key_update_skip_locked():
     """#113: a second concurrent batch must skip rows the first one owns.
 
     The clause is appended after ORDER BY and LIMIT, so which rows a batch
     claims is still decided by the unchanged demand order; only the rows already
-    locked by another uncommitted batch are skipped.
+    locked by another uncommitted batch are skipped. ``NO KEY UPDATE`` still
+    conflicts with another claim, but not with the ``FOR KEY SHARE`` lock an FK
+    check takes, so inserts for a claimed church are not blocked for the batch.
     """
     cursor = _due_cursor()
 
-    assert "FOR UPDATE OF c SKIP LOCKED" in cursor.sql
+    assert "FOR NO KEY UPDATE OF c SKIP LOCKED" in cursor.sql
+    # Plain FOR UPDATE would make FK-checked inserts on claimed churches wait.
+    assert "FOR UPDATE OF c" not in cursor.sql
     assert (
         cursor.sql.index("ORDER BY")
         < cursor.sql.index("LIMIT %s")
-        < cursor.sql.index("FOR UPDATE OF c SKIP LOCKED")
+        < cursor.sql.index("FOR NO KEY UPDATE OF c SKIP LOCKED")
     )
     # Only the selected church rows are locked; the seed CTE is plain data.
-    assert "FOR UPDATE OF d" not in cursor.sql
+    assert "FOR NO KEY UPDATE OF d" not in cursor.sql
 
 
 def test_read_only_coverage_selection_does_not_take_row_locks():
-    """The coverage report reads in a READ ONLY transaction: no FOR UPDATE."""
+    """The coverage report reads in a READ ONLY transaction: no row locks."""
     cursor = _due_cursor(claim=False)
 
     assert "FOR UPDATE" not in cursor.sql
+    assert "NO KEY UPDATE" not in cursor.sql
     assert "SKIP LOCKED" not in cursor.sql
     assert cursor.params[1:] == ("30", "48", 50)
