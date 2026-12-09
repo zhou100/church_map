@@ -1,4 +1,10 @@
-# ChurchMap — Status Report (2026-07-16, updated 2026-07-27)
+# ChurchMap — Status Report (2026-07-16 → 2026-07-27, historical)
+
+> **This is a historical document, frozen at 2026-07-27.** It records what was
+> verified in the 2026-07-16 audit and the 2026-07-24/27 follow-ups, in the
+> order it was learned. Do not read its counts as current. Current priorities
+> are in [TODOS.md](TODOS.md); live counts are on `/status` and
+> `GET /api/stats`.
 
 Written after a repo + live-system audit on 2026-07-16. Previous activity: last commit
 2026-05-08 (`f428db2`), crawl pipeline ran unattended since then.
@@ -8,9 +14,10 @@ harness) merged 2026-07-16. Two more commits landed on `main` the same window:
 `c46a56f` (fixes a real fetch-queue bug — malformed-URL churches were burning entire
 batches on instant fast-fails because their attempts never got recorded) and `ecac87b`
 (frontend cleanup). The crawl workflow has run cleanly for 8 straight days since
-re-enabling — see [§5](#5-2026-07-24-follow-up) for current numbers and the updated
-next-steps list. Sections 1–4 below are left as originally written (2026-07-16) for
-the historical record; later numbered updates supersede them, with §10 current.
+re-enabling — see [§5](#5-2026-07-24-follow-up) for the numbers as of that date and
+the next-steps list. Sections 1–4 below are left as originally written (2026-07-16) for
+the historical record; later numbered updates supersede them, and §10 (2026-07-27) is
+where this record stops.
 
 **2026-07-27 product update:** website-derived content now reaches the primary
 search experience, enriched cards identify themselves, church-name search is
@@ -698,7 +705,19 @@ So the current product truth is:
    produces confident-looking empty results. Coverage and honest unknown states
    have higher product value first.
 
-The active execution order and runbook now live in [TODOS.md](TODOS.md).
+The active execution order and runbook live in [TODOS.md](TODOS.md).
+
+### After this report (2026-07-28 → 2026-11-29)
+
+Main kept moving after §10, and none of it is described above. Three CI commits
+(keepalive, cancelled-run alerting) landed on 2026-08-07, then PRs #39–#102
+through 2026-11-29: queue-advance fixes, the Muse directory sweep and private
+state snapshots in R2, analytics Census geocoding plus the cloud snapshot,
+verified-facts publishing with a read-only gate and the publisher role/RLS,
+kids/youth/childcare programs, restoration of the directory denominations, and
+Muse verification packages. Read `git log` and [TODOS.md](TODOS.md) for the
+current state; §10's numbers are as of 2026-07-27 and are not current.
+
 
 ---
 
