@@ -19,6 +19,15 @@ def _golden_names() -> list[str]:
     return [json.loads(l)["name"] for l in GOLDEN.read_text().splitlines() if l.strip()]
 
 
+def _pending_names() -> set[str]:
+    """Examples marked `- Cache: pending` (no cached extraction yet)."""
+    return {
+        rec["name"]
+        for rec in (json.loads(l) for l in GOLDEN.read_text().splitlines() if l.strip())
+        if rec.get("cache_pending")
+    }
+
+
 # --- CURRENT pointer -------------------------------------------------------
 
 
@@ -59,7 +68,7 @@ def test_golden_out_of_sync_is_reported(tmp_path: Path):
 def test_cache_covers_every_golden_example():
     stem = gate.read_current()
     cache = json.loads((gate.BASELINE_DIR / f"{stem}.cache.json").read_text())
-    golden = [{"name": n} for n in _golden_names()]
+    golden = [json.loads(l) for l in GOLDEN.read_text().splitlines() if l.strip()]
     assert gate.check_cache_covers_golden(cache, golden) == []
 
 
@@ -74,6 +83,28 @@ def test_missing_cache_entries_are_truncated_in_the_message():
     golden = [{"name": f"Example: {i}"} for i in range(15)]
     problems = gate.check_cache_covers_golden({}, golden)
     assert "and 5 more" in problems[0]
+
+
+def test_pending_example_without_cache_is_allowed():
+    """An example added before a live --save-cache run can't be scored offline."""
+    golden = [
+        {"name": "Example: scored"},
+        {"name": "Example: new", "cache_pending": True},
+    ]
+    assert gate.check_cache_covers_golden({"Example: scored": {}}, golden) == []
+    assert gate.pending_without_cache({"Example: scored": {}}, golden) == ["Example: new"]
+
+
+def test_pending_example_with_a_cache_entry_is_scored():
+    golden = [{"name": "Example: new", "cache_pending": True}]
+    assert gate.pending_without_cache({"Example: new": {}}, golden) == []
+
+
+def test_all_pending_is_refused_instead_of_scoring_nothing():
+    golden = [{"name": "Example: a", "cache_pending": True}]
+    problems = gate.check_cache_covers_golden({}, golden)
+    assert len(problems) == 1
+    assert "score nothing" in problems[0]
 
 
 def test_current_baseline_matches_the_current_prompt():
@@ -114,8 +145,11 @@ def test_cache_meta_is_absent_from_loaded_examples():
     """`_meta` is bookkeeping — it must never be scored as an example."""
     stem = gate.read_current()
     cache = load_cache(gate.BASELINE_DIR / f"{stem}.cache.json")
+    golden = _golden_names()
     assert "_meta" not in cache
-    assert set(cache) == set(_golden_names())
+    assert set(cache) <= set(golden)
+    # Every example not marked pending must have a cached extraction.
+    assert set(golden) - _pending_names() <= set(cache)
 
 
 def test_fingerprint_is_stable_and_short():

@@ -123,6 +123,7 @@ def render_section(
         "",
         f"- URL: {url}",
         f"- Church ID: {church_id if church_id is not None else 'null'}",
+        "- Cache: pending — added before a live --save-cache run produced its extraction",
         f"- Labeled by: {ref_model} on {today.isoformat()} (bootstrap)",
     ]
     if disagreements:

@@ -103,3 +103,36 @@ def test_normalize_case_insensitive():
     fields = {"vibe_tags": ["AFFIRMING"]}
     expected = {"vibe_tags_must_include_any": ["affirming"]}
     assert score_one(expected, fields)["vibe_tags"] is True
+
+
+def test_from_cache_skips_a_pending_example_without_calling_the_model(tmp_path, monkeypatch):
+    """Examples added ahead of a live cache run must not trigger LLM calls."""
+    import asyncio
+    import json
+
+    from evals.website_extraction import run as run_mod
+
+    golden = tmp_path / "golden.jsonl"
+    golden.write_text(
+        "\n".join(
+            json.dumps(rec)
+            for rec in (
+                {"name": "Example: new", "input_text": "x", "expected": {}, "cache_pending": True},
+                {
+                    "name": "Example: scored",
+                    "input_text": "y",
+                    "expected": {"service_languages": ["English"]},
+                },
+            )
+        )
+        + "\n"
+    )
+    monkeypatch.setattr(run_mod, "GOLDEN", golden)
+    cache = {"Example: scored": {"extraction": {"fields": {"service_languages": ["English"]}}, "judge": None}}
+
+    report = asyncio.run(run_mod._run(cache=cache, save_cache_to=None, use_judge=False))
+
+    assert report["summary"]["n"] == 2
+    assert report["summary"]["n_scored"] == 1
+    assert report["skipped_pending"] == ["Example: new"]
+    assert report["summary"]["fields"]["service_languages"] == 1.0

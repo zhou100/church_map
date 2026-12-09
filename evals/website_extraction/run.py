@@ -216,10 +216,18 @@ async def _run(
     per_example: list[dict] = []
     field_totals: dict[str, list[bool]] = {}
     new_cache: dict[str, dict] = {}
+    skipped_pending: list[str] = []
 
     for ex in examples:
         name = ex["name"]
         cached = cache.get(name) if cache is not None else None
+
+        if cached is None and cache is not None and ex.get("cache_pending"):
+            # Added to the golden set before a live --save-cache produced its
+            # extraction. Scoring it from cache is impossible without calling
+            # the model, which a CI run must never do; skip it and say so.
+            skipped_pending.append(name)
+            continue
 
         if cached is not None:
             norm = cached["extraction"]
@@ -263,6 +271,7 @@ async def _run(
 
     summary = {
         "n": len(examples),
+        "n_scored": len(per_example),
         "fields": {f: sum(xs) / len(xs) for f, xs in field_totals.items()},
     }
     report = {
@@ -272,6 +281,8 @@ async def _run(
         "prompt_fingerprint": prompt_fingerprint(model),
         "model": model,
     }
+    if skipped_pending:
+        report["skipped_pending"] = skipped_pending
     if use_judge:
         report["judge_model"] = JUDGE_MODEL
         report["judge_version"] = JUDGE_VERSION
@@ -309,6 +320,11 @@ def main(argv: list[str]) -> int:
         _run(cache=cache, save_cache_to=args.save_cache, use_judge=args.judge, model=args.model)
     )
     print(json.dumps(report["summary"], indent=2))
+    if report.get("skipped_pending"):
+        print(
+            f"not scored (awaiting a cached extraction): {', '.join(report['skipped_pending'])}",
+            file=sys.stderr,
+        )
 
     if args.save:
         args.save.write_text(json.dumps(report, indent=2))
