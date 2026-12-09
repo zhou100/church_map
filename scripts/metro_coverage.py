@@ -13,30 +13,18 @@ This report makes the difference visible on the SAME due set:
 * the cities outside the priority list, so the seed's gaps are visible instead
   of hidden inside a total.
 
-Two modes:
+The report originally also had an offline ``--fixture`` replay. That replay
+needed a second Python copy of the fetch WHERE/ORDER BY in
+``backend/demand_priority.py``; #113 removed the mirror and the synthetic
+fixture it read, so the report now has one source of truth: the database.
 
     DATABASE_URL read-only:  DATABASE_URL=postgresql://... python -m scripts.metro_coverage
-    fixture replay:          python -m scripts.metro_coverage \\
-                                 --fixture tests/fixtures/metro_demand_sample.json
 
 The database mode opens a READ ONLY transaction and only SELECTs; it never
-writes, never runs the crawler, and never calls a paid service. The fixture mode
-applies the same rules from ``backend.demand_priority`` to a JSON snapshot, so
-the comparison can be reviewed without a database. Option ``--json`` prints the
-report as JSON; ``--limit`` defaults to the production fetch batch (50).
-
-Fixture format::
-
-    {
-      "now": "2026-12-10T00:00:00Z",
-      "_note": "where this snapshot came from (shown in the report)",
-      "churches": [
-        {"church_id": 1, "city": "Brooklyn", "state": "NY",
-         "website": "https://example.test/",
-         "last_ok": "2026-11-01T00:00:00Z" | null,   // latest homepage 200
-         "last_try": "2026-12-09T00:00:00Z" | null}   // latest attempt, any status
-      ]
-    }
+writes, never runs the crawler, and never calls a paid service. It passes
+``claim=False`` to the due selection, so it cannot take a row lock that a real
+fetch batch would have to wait for. Option ``--json`` prints the report as JSON;
+``--limit`` defaults to the production fetch batch (50).
 """
 from __future__ import annotations
 
@@ -47,7 +35,6 @@ import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from backend.demand_priority import (
@@ -58,7 +45,6 @@ from backend.demand_priority import (
     load_metros,
     normalize_city,
     normalize_state,
-    order_for_due,
     priority_index,
     state_key_sql,
 )
@@ -230,56 +216,6 @@ def _report(
     }
 
 
-# ----- fixture mode ----------------------------------------------------------
-
-
-def build_fixture_report(
-    path: str | Path,
-    *,
-    limit: int = DEFAULT_BATCH,
-    fresh_days: int = DEFAULT_FRESH_DAYS,
-    backoff_hours: int = DEFAULT_BACKOFF_HOURS,
-    metros: Sequence[Metro] | None = None,
-) -> dict[str, Any]:
-    """Replay the fetch rules on a JSON snapshot (no database)."""
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(payload, dict) or not isinstance(payload.get("churches"), list):
-        raise ValueError(f"{path}: expected an object with a 'churches' list")
-    now = _parse_time(payload.get("now"))
-    if now is None:
-        raise ValueError(f"{path}: 'now' is required so the replay is deterministic")
-    metros = tuple(metros) if metros is not None else load_metros()
-    rows = [
-        {**row,
-         "last_ok": _parse_time(row.get("last_ok")),
-         "last_try": _parse_time(row.get("last_try"))}
-        for row in payload["churches"]
-    ]
-    due = order_for_due(
-        rows, now, fresh_days=fresh_days, backoff_hours=backoff_hours, metros=metros
-    )
-    before = order_for_due(
-        rows, now, fresh_days=fresh_days, backoff_hours=backoff_hours,
-        by_demand=False, limit=limit, metros=metros,
-    )
-    source = f"fixture {Path(path).as_posix()}"
-    note = payload.get("_note")
-    if note:
-        source += f" ({note})"
-    return _report(
-        source=source,
-        now=now,
-        limit=limit,
-        fresh_days=fresh_days,
-        backoff_hours=backoff_hours,
-        due_total=len(due),
-        before=before,
-        after=due[:limit],
-        aggregates=_aggregate(rows, now, fresh_days),
-        metros=metros,
-    )
-
-
 # ----- database mode ---------------------------------------------------------
 
 _COVERAGE_SQL = f"""
@@ -339,11 +275,14 @@ async def _collect_database(dsn: str, *, limit: int, fresh_days: int, backoff_ho
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
         )
         repo = CrawlRepository(con)
+        # claim=False: FOR UPDATE is illegal in a READ ONLY transaction, and a
+        # report must not make a real fetch batch wait on its row locks.
         before = await repo.churches_due_for_fetch(
-            limit, fresh_days, failure_backoff_hours=backoff_hours, by_demand=False
+            limit, fresh_days, failure_backoff_hours=backoff_hours,
+            by_demand=False, claim=False,
         )
         after = await repo.churches_due_for_fetch(
-            limit, fresh_days, failure_backoff_hours=backoff_hours
+            limit, fresh_days, failure_backoff_hours=backoff_hours, claim=False
         )
         ids = sorted({int(t["church_id"]) for t in (*before, *after)})
         places: dict[int, tuple[str | None, str | None]] = {}
@@ -485,10 +424,6 @@ def _parser() -> argparse.ArgumentParser:
         description="Per-metro crawl coverage before/after demand ordering (#104)."
     )
     parser.add_argument(
-        "--fixture", type=Path,
-        help="Replay a JSON snapshot instead of reading DATABASE_URL (see module docstring).",
-    )
-    parser.add_argument(
         "--database-url", default=None,
         help="Postgres URL to read (default: DATABASE_URL). Opened READ ONLY.",
     )
@@ -502,28 +437,19 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.fixture:
-        report = build_fixture_report(
-            args.fixture,
-            limit=args.limit,
-            fresh_days=args.fresh_days,
-            backoff_hours=args.backoff_hours,
+    dsn = args.database_url or os.environ.get("DATABASE_URL")
+    if not dsn:
+        print(
+            "No DATABASE_URL: set it or pass --database-url (read-only).",
+            file=sys.stderr,
         )
-    else:
-        dsn = args.database_url or os.environ.get("DATABASE_URL")
-        if not dsn:
-            print(
-                "No DATABASE_URL: set it, pass --database-url, or use "
-                "--fixture tests/fixtures/metro_demand_sample.json",
-                file=sys.stderr,
-            )
-            return 2
-        report = build_database_report(
-            dsn,
-            limit=args.limit,
-            fresh_days=args.fresh_days,
-            backoff_hours=args.backoff_hours,
-        )
+        return 2
+    report = build_database_report(
+        dsn,
+        limit=args.limit,
+        fresh_days=args.fresh_days,
+        backoff_hours=args.backoff_hours,
+    )
     print(json.dumps(report, indent=2) if args.json else render(report))
     return 0
 

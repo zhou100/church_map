@@ -18,7 +18,6 @@ import pytest
 from psycopg import AsyncConnection
 
 from backend.db.repository import CrawlRepository
-from backend.demand_priority import order_for_due
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("DATABASE_URL"),
@@ -69,7 +68,7 @@ async def _now(con):
 
 
 async def _seed(con):
-    """One church per rule under test. Returns (now, ids, plain rows)."""
+    """One church per rule under test. Returns the inserted church ids."""
     now = await _now(con)
     ids = {
         # Inserted first so the old nulls-first order starts outside the metros.
@@ -93,36 +92,7 @@ async def _seed(con):
     await _artifact(con, ids["backoff_sea"], 500, now - timedelta(hours=2))
     await _artifact(con, ids["old_attempt_sea"], 500, now - timedelta(days=3))
     await _artifact(con, ids["stale_ord"], 200, now - timedelta(days=40))
-
-    place = {
-        "orderville": ("Orderville", "ZZ"),
-        "seattle": ("Seattle", "WA"),
-        "brooklyn": ("Brooklyn", "NY"),
-        "stale_nyc": ("Brooklyn", "NY"),
-        "fresh_nyc": ("Brooklyn", "NY"),
-        "backoff_sea": ("Seattle", "WA"),
-        "fresh_nyc2": ("Brooklyn", "NY"),
-        "old_attempt_sea": ("Seattle", "WA"),
-        "stale_ord": ("Orderville", "ZZ"),
-    }
-    attempts = {
-        "stale_nyc": (now - timedelta(days=60), now - timedelta(days=60)),
-        "fresh_nyc": (now - timedelta(days=5), now - timedelta(days=5)),
-        "fresh_nyc2": (now - timedelta(days=10), now - timedelta(days=10)),
-        "backoff_sea": (None, now - timedelta(hours=2)),
-        "old_attempt_sea": (None, now - timedelta(days=3)),
-        "stale_ord": (now - timedelta(days=40), now - timedelta(days=40)),
-    }
-    rows = []
-    for label, church_id in ids.items():
-        city, state = place[label]
-        last_ok, last_try = attempts.get(label, (None, None))
-        rows.append({
-            "church_id": church_id, "city": city, "state": state,
-            "website": f"https://demand-{church_id}.test/",
-            "last_ok": last_ok, "last_try": last_try,
-        })
-    return now, ids, rows
+    return ids
 
 
 def test_demand_order_prefers_priority_metros_and_keeps_backoff_and_freshness():
@@ -131,7 +101,7 @@ def test_demand_order_prefers_priority_metros_and_keeps_backoff_and_freshness():
             os.environ["DATABASE_URL"], prepare_threshold=None
         )
         try:
-            now, ids, rows = await _seed(con)
+            ids = await _seed(con)
             repo = _MineRepo(con, ids.values())
 
             due = await repo.churches_due_for_fetch(100, 30)
@@ -151,14 +121,6 @@ def test_demand_order_prefers_priority_metros_and_keeps_backoff_and_freshness():
             assert ids["fresh_nyc2"] not in ordered
             # The 48-hour failure backoff still excludes a recent failed attempt.
             assert ids["backoff_sea"] not in ordered
-
-            # The Python mirror of the rules agrees with the SQL, so the report's
-            # fixture mode is not proving a different rule.
-            expected = [
-                row["church_id"]
-                for row in order_for_due(rows, now, fresh_days=30, backoff_hours=48)
-            ]
-            assert ordered == expected
 
             # The single slot goes to the top metro's first-time fetch.
             first = await repo.churches_due_for_fetch(1, 30)
@@ -373,7 +335,7 @@ def test_legacy_order_still_reaches_non_metro_never_tried_churches_first():
             os.environ["DATABASE_URL"], prepare_threshold=None
         )
         try:
-            _, ids, _ = await _seed(con)
+            ids = await _seed(con)
             repo = _MineRepo(con, ids.values())
 
             due = await repo.churches_due_for_fetch(100, 30, by_demand=False)

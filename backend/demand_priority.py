@@ -7,7 +7,8 @@ id range, not by where people search (see TODOS.md, "Now — data coverage").
 
 This module holds the demand seed — a ranked list of US metropolitan areas and
 the principal cities a visitor might type, in ``backend/data/metro_demand.json``
-— and the rules the fetch query applies:
+— plus the rank lookup and the city/state normalisation the fetch query's join
+shares. The query in ``backend/db/repository.py`` applies these ordering rules:
 
 * first-time fetches come before 30-day refreshes, which come before retries of
   failed sites, so a small set of known-failing sites cannot crowd out coverage;
@@ -23,10 +24,12 @@ last_try and church_id after the tier. A "stale refresh" is a church with a
 homepage 200 older than the freshness window; a "failure retry" is one with an
 attempt but no successful homepage yet.
 
-The 48-hour failure backoff and 30-day freshness rules are unchanged and live
-both in the SQL and in :func:`is_due` here. The two are kept in step by
-``tests/scrapers_v2/test_fetch_demand_order.py``, which compares this module's
-ordering against a real Postgres selection.
+The 48-hour failure backoff and 30-day freshness rules are not duplicated
+here: they live only in the SQL. ``tests/scrapers_v2/test_fetch_demand_order.py``
+pins them against a real Postgres selection, so there is no second Python copy
+of the WHERE/ORDER BY to keep in step (#113 removed the old mirror). This module
+owns the seed, the ranking lookup the coverage report uses, and the city/state
+normalisation that the SQL join and the report share.
 
 City and state are matched after one normalisation rule, on BOTH sides:
 :func:`normalize_city` / :func:`normalize_state` here and the SQL expressions
@@ -48,7 +51,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -57,9 +59,6 @@ DATA_PATH = Path(__file__).resolve().parent / "data" / "metro_demand.json"
 
 DEFAULT_FRESH_DAYS = 30
 DEFAULT_BACKOFF_HOURS = 48
-
-# Rank substitute for a church outside every priority metro; larger than any rank.
-_NO_METRO_RANK = 10**9
 
 
 class MetroDataError(ValueError):
@@ -250,104 +249,3 @@ def metro_rank_for(
 ) -> int | None:
     """Rank of the priority metro that claims this city, or None."""
     return priority_index(metros).get((normalize_state(state), normalize_city(city)))
-
-
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-
-
-def is_due(
-    *,
-    last_ok: datetime | None,
-    last_try: datetime | None,
-    now: datetime,
-    fresh_days: int = DEFAULT_FRESH_DAYS,
-    backoff_hours: int = DEFAULT_BACKOFF_HOURS,
-) -> bool:
-    """Mirror the two WHERE clauses of ``churches_due_for_fetch``.
-
-    Due means: no homepage 200 within ``fresh_days`` (30 by default) AND no
-    homepage attempt of any status within ``backoff_hours`` (48 by default).
-    The SQL compares with ``<``, so a timestamp exactly on the cutoff is still
-    inside the window; this does the same with ``>=``.
-    """
-    now = _aware(now)
-    if last_ok is not None and _aware(last_ok) >= now - timedelta(days=fresh_days):
-        return False
-    if last_try is not None and _aware(last_try) >= now - timedelta(hours=backoff_hours):
-        return False
-    return True
-
-
-def _attempt_key(row: Mapping[str, Any]) -> tuple[int, float]:
-    """Never-tried first (``NULLS FIRST``), then oldest attempt."""
-    last_try = row.get("last_try")
-    if last_try is None:
-        return (0, 0.0)
-    return (1, _aware(last_try).timestamp())
-
-
-def due_sort_key(
-    row: Mapping[str, Any],
-    *,
-    by_demand: bool,
-    index: Mapping[tuple[str, str], int],
-) -> tuple:
-    """Mirror the demand ORDER BY. Failure retries sort after every fresh path.
-
-    Tiers: priority never-tried (0, 0), priority stale refresh (0, 1),
-    non-priority never-tried (1, 0), non-priority stale refresh (1, 1),
-    failure retries (2, 1) -- then metro rank, last_try and church_id.
-    """
-    attempt = _attempt_key(row)
-    church_id = row.get("church_id")
-    church_id = 0 if church_id is None else int(church_id)
-    if not by_demand:
-        return (*attempt, church_id)
-    last_try = row.get("last_try")
-    rank = index.get(
-        (normalize_state(row.get("state")), normalize_city(row.get("city")))
-    )
-    if last_try is not None and row.get("last_ok") is None:
-        tier = 2  # attempted but no homepage 200 yet: retry after fresh work
-    elif rank is not None:
-        tier = 0  # priority metro
-    else:
-        tier = 1  # outside the priority metros
-    phase = 0 if last_try is None else 1
-    rank_key = rank if rank is not None else _NO_METRO_RANK
-    return (tier, phase, rank_key, *attempt, church_id)
-
-
-def order_for_due(
-    rows: Iterable[Mapping[str, Any]],
-    now: datetime,
-    *,
-    fresh_days: int = DEFAULT_FRESH_DAYS,
-    backoff_hours: int = DEFAULT_BACKOFF_HOURS,
-    by_demand: bool = True,
-    limit: int | None = None,
-    metros: Iterable[Metro] | None = None,
-) -> list[Mapping[str, Any]]:
-    """Apply the fetch query's WHERE and ORDER BY to plain dict rows.
-
-    This is the offline mirror of ``CrawlRepository.churches_due_for_fetch``:
-    used by the coverage report's fixture mode and by the unit tests, and
-    checked against the real query by the DB-gated test. ``by_demand=False``
-    reproduces the pre-#104 order for before/after comparisons.
-    """
-    index = priority_index(metros) if by_demand else {}
-    due = [
-        row
-        for row in rows
-        if (row.get("website") or "").strip()
-        and is_due(
-            last_ok=row.get("last_ok"),
-            last_try=row.get("last_try"),
-            now=now,
-            fresh_days=fresh_days,
-            backoff_hours=backoff_hours,
-        )
-    ]
-    due.sort(key=lambda row: due_sort_key(row, by_demand=by_demand, index=index))
-    return due[:limit] if limit is not None else due
