@@ -15,6 +15,17 @@ model agrees with the reference labels, and `DRAFT: <name> (auto)` when
 they disagree — DRAFTs are the only sections worth a human glance
 (disagreement mining). Re-running is idempotent; known URLs are skipped.
 
+### Adding examples without a paid run: `- Cache: pending`
+
+Labeling a page and caching its extraction both call a model, so they cost
+money. An example added before that run exists carries `- Cache: pending` in
+its metadata (bootstrap writes it automatically). The offline gate names such
+examples and skips them instead of calling the model; `run.py --from-cache`
+skips them too. They are scored from the moment a cache entry exists, so the
+marker is only a "no cache yet" allowance, not a permanent exclusion. Generate
+the cache and baseline with `run.py --judge --save-cache … --save …` (paid;
+see `gate.py`) and then drop the markers.
+
 ## Format
 
 Each `## <Name>` heading defines one example. Inside a section:
@@ -22,6 +33,7 @@ Each `## <Name>` heading defines one example. Inside a section:
 - A bulleted metadata block:
   - `URL:` source URL the text came from, or `synthetic` if hand-written
   - `Church ID:` integer or `null`
+  - `Cache:` `pending` when no cached extraction exists yet (see below)
 - The first fenced block (```` ```text ```` or plain ```` ``` ````) is the
   cleaned input text fed to the LLM.
 - The first fenced ```` ```json ```` block is the `expected` dict used by
@@ -83,7 +95,11 @@ the measurement behind that number.
   that hides its denomination). Real pages were fetched for these categories
   first; where the real page extracted to less signal than the canary tests,
   the canary stayed. Don't grow this group — new examples come from
-  `bootstrap.py`.
+  `bootstrap.py`. Issue #106 added five exceptions (Spanish- and
+  Vietnamese-language pages, an age-graded kids/students page, a
+  statement-of-faith page with no denomination, and a parked domain), each
+  with a `Note:` saying why the sampled real-page corpus did not cover it;
+  replace one with a real page when a suitable page is found.
 
 ---
 
@@ -1005,3 +1021,616 @@ KCPC DC는 복음 전도와 지역사회 봉사의 유산을 가진 교회로서
 ```
 
 ---
+
+---
+
+## Example: Northeast Community Church
+
+- URL: http://www.nccphilly.org/
+- Church ID: 115193
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Sampled from: /api/churches?city=Philadelphia&state=PA on 2026-12-08 (a website was required; API order)
+- Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
+
+```text
+NORTHEAST COMMUNITY CHURCH
+東北社區教會 Kisha Ungjillore Northist Philadelphia كنيسة المجتمع شمال شرق فيلادلفيا
+“… a house of prayer for all nations.”
+Reaching the nations by
+Reaching our neighborhood.
+Join us for our Sunday Morning Worship at 11:00 AM
+(Service held in English, Chinese and Albanian)
+Romans 5:1-5
+“Hope in Christ Is The Blessing of Justification”
+Welcome!
+Northeast Community Church is a Presbyterian (PCA) church in Northeast Philadelphia. We are a “come as you are” church that seeks to do God’s will, in His strength, for His glory, in Jesus’ name
+We are also a multi-congregational church, meaning we are neighbors worshiping God together in the same building, but in different languages. We worship together monthly in a multilingual Unified Communion service.
+We believe this is true unity in Christ!
+- 東北社區教會中文堂 東北社區教中文堂會位於美國賓州費城東北區，是美州長老會(PCA)所植的一個多元文化教會的一部份。 地址：3300 Tyson Ave., Philadelphia, PA 19149
+周日上午 11:00
+- English Language Congregation (讲英语的教会 / Kishë Anglisht-Folëse) Sundays in English at 11:00 AM. All are welcome!
+```
+
+```json
+{
+  "denomination": "Presbyterian (PCA)",
+  "service_languages": [
+    "English",
+    "Chinese",
+    "Albanian"
+  ]
+}
+```
+
+---
+
+## Example: Northeast Philadelphia church of Christ
+
+- URL: https://churchofchrist.info/nepcoc.churchofchrist.info/
+- Church ID: 113419
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Sampled from: /api/churches?city=Philadelphia&state=PA on 2026-12-08 (a website was required; API order)
+- Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
+
+```text
+Discover a loving family
+Northeast Philadelphia church of Christ
+Join us in a journey of faith and loving service to our Lord and Savior Jesus Christ. We welcome anyone to visit so we can get to know you. We offer prayer support, free transportation to services, counseling services, free Bible correspondence courses upon request, free in-home Bible studies upon request, and we send House to House newsletters to local area homes.
+Services & Location
+Worship Times
+Join us Sundays at 11:00 AM for a time of worship, teaching, and fellowship. We look forward to your visit!
+Bible Study
+Join us every Sunday at 10:00 AM and Wednesday at 7:00 PM (Zoom only) for an in-depth study of the Scriptures.
+Where We Meet
+3200 Primrose Road
+Philadelphia, PA 19114
+Google Maps Directions
+What We Believe
+Our Motivation
+We have a deep love for God and a sincere care for all people. Love is the mark of true followers and the foundation of all service.
+(Jn 13:33–34; 1 Cor 13:1–8)
+The Work
+The mission of Christ’s church is threefold: share the message of Jesus, support each other in faith, and serve others with love.
+(Mk 16:15–16; Rom 14:19; James 1:27)
+You Can Be Saved
+Salvation is found with faith in Jesus, repenting of sins, confession, baptism into Christ, and remaining faithful. (Jn 3:16; Mk 16:16; Acts 2:38; Rom 10:9–10; Rev 2:10).
+True Unity
+We embrace Biblical New Testament Christianity, which can unite all Christians as one Body in Christ.
+(1 Cor 1:10; Eph 4:4–6)
+Our Standard
+We believe the Bible is the only guide for our faith and actions. It is the foundation for everything we teach and do. (2 Tim 3:16–17; 1 Peter 4:11; Col 3:17; Rev 22:18–19)
+Our Worship
+Each Sunday, we gather to fellowship, share the Lord’s Supper, sing without instruments, and give cheerfully.
+(Eph 5:9; 1 Cor 16:2; Acts 20:7)
+Contact Us
+Biblical Resources
+Recent Articles
+Do you have questions related to the Bible, faith, or the church? Search at House to House.
+Editorial Archives
+Millions of households receive House to House to read thought-provoking articles and you can read them too.
+Personal Bible Study
+Confused by various religious teachings? Get clarity with a pure and simple personal Bible study.
+```
+
+```json
+{
+  "denomination": "Church of Christ",
+  "service_languages": [
+    "English"
+  ]
+}
+```
+
+---
+
+## Example: Christ Church Cathedral
+
+- URL: http://www.christchurchcathedral.org/
+- Church ID: 9974
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
+- Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
+
+```text
+Welcome to Christ Church Cathedral
+Join Us for Worship
+Sundays at 8am, 9am, 11am and 5pm in English
+Sundays at 1pm in Spanish
+A House of Prayer for All People
+In the heart of downtown Houston since 1839, Christ Church Cathedral is a vibrant, inclusive community where tradition meets a modern call to service. We believe that whoever you are, and whatever your story, you are welcome here to know God and one another. From our historic sacred walls to our life-changing outreach on the streets, we invite you to find your place.
+A Place for Every Voice and Every Heart
+Whether you prefer the solemn beauty of traditional liturgy, the warmth of a Spanish-language service, or the quiet reflection of a contemplative evening, there is a place for you here.
+Upcoming Events
+Our calendar is more than a list of dates—it is an invitation to belong. From seasonal festivals to casual neighborhood gatherings, there is always a way to connect, grow, and serve alongside your neighbors.
+From the Dean’s Desk
+Dean Katz has announced that the Rev. Andrew Doss, Alison Smith, and Joseph Causby have accepted calls to join Christ Church Cathedral’s staff and clergy family in new ministry roles.
+How Can We Help?
+Questions about worship, events, or joining a program? Whether you’re looking to register for an event, curious about an upcoming worship service, or just want to know more about life at the Cathedral, we are here to help you find your way. No question is too small—reach out and let’s start a conversation.
+```
+
+```json
+{
+  "service_languages": [
+    "English",
+    "Spanish"
+  ],
+  "worship_style": "liturgical"
+}
+```
+
+---
+
+## Example: Bering Memorial United Methodist Church
+
+- URL: http://www.beringchurch.org/
+- Church ID: 9409
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
+- Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
+
+```text
+All Are Welcome Here!
+All are celebrated here!
+sunday Worship
+8:30 AM – Small group casual
+communion service
+10:50 aM – sanctuary
+Traditional Service (with livestream)
+What’S GOING ON AT BERING?
+What We Believe
+If you are a first-time guest at Bering or a long-time member,
+You are not only welcome here, you are celebrated here!
+If you are black, brown, white, or anything in between,
+You are not only welcome here, you are celebrated here!
+If you are gay, straight, bisexual, lesbian, transgender,
+You are not only welcome here, you are celebrated here!
+If you are a Native American or an immigrant friend, whether or not you have documents,
+You are not only welcome here, you are celebrated here!
+If you are lay or clergy, male, female, or non-gender binary, young or old, abled or differently-abled, rich or poor, short or tall, wide or deep,
+You are not only welcome here, you are celebrated here!
+No matter what you believe or what you doubt . . .
+No matter what you count on, or what you question . . .
+You are not only welcome here, you are celebrated here!
+At Bering, we celebrate you as a gift of the Creator
+and an individual wonder of God’s creation.
+You are enough! You are a gift! God made us each unique and wants us to celebrate our identity and worth.
+We need God, and we need each other. With the help of Jesus and each other, we can become all that God created us to be. And that is a good thing!
+We were made for community. The church is a community that gathers to celebrate and help one another, and the world, obtain what we need to thrive and become all that God created us to be. We do this through worship, service, prayer, gathering, sharing our gifts, and sharing a meal. We would love for you to bring your gifts and come celebrate and serve with us!
+Everyone needs a safe place to be their authentic selves. Church was meant to be such a place. Whether you have a good, bad, or no history with church, Bering is a safe place for you, just as you are.
+```
+
+```json
+{
+  "theological_stance": "progressive",
+  "service_languages": [
+    "English"
+  ]
+}
+```
+
+---
+
+## Example: Airway Baptist Church
+
+- URL: https://airwaybaptist.org/
+- Church ID: 9990
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
+- Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
+
+```text
+Airway Baptist Church will be hosting Vacation Bible School in our facility every evening from 6:00 to 8:30 Sunday, July 23rd through Thursday, July 27th! Check back here for more details!
+Sunday School 9:45 am
+Sunday Morning Worship 11 am
+7806 Rowe Lane
+(Off Telephone near Almeda-Genoa)
+Houston, Texas 77075
+(713) 991-2346
+Sunday Evening Prayer Time, 6 pm
+Wednesday Evening Activities 6:30 pm
+Current Series
+Quisque velit nisi, pretium ut lacinia in, elementum id enim. Nulla porttitor accumsan tincidunt. Proin eget tortor risus. Proin eget tortor risus.
+Get Involved
+In a small church like Airway, every member is important! We need men and women committed to God and willing to serve! Remember, “The greatest among you shall be servant of all!”
+Step1 Class
+Quisque velit nisi, pretium ut lacinia in, elementum id enim. Nulla porttitor accumsan tincidunt. Proin eget tortor risus. Proin eget tortor risus.
+Visiting
+You are welcome at Airway! Join us for any of our regular services or special events! All we ask is that you show reverent respect for our faith and our God; we expect no gifts other than your presence. Come on the second Wednesday night of each (well, most) month and join our church family fellowship supper!
+Getting Here
+We admit it, we’re out of the way! But we’re easy to get to. About a mile south of Hobby Airport, off Telephone. Rowe Lane is between Almeda-Genoa West (south of us) and Orem/Almeda-Genoa East (just north). If you’re up for a 40 minute hike, the nearest METRO bus stop is at Telephone and Neuhaus, two miles away.
+Have Kids?
+Kids and Youth are welcome here! We have Sunday School classes for children and teens each Sunday morning, and a nursery staffed by volunteers on a rotating basis is available for the little ones. And join us for Vacation Bible School each summer!
+We do
+Get Connected
+Donec sollicitudin molestie malesuada. Vivamus magna justo, lacinia eget consectetur sed, convallis at tellus.
+Service Times
+Sunday Morning Worship 11 am
+Sunday Evening Prayer Time, 6 pm
+Wednesday Evening Activities 6:30 pm
+Special Events scheduled throughout the year
+Our Mission & Vision
+Bringing the Love and Message of Jesus to a lost and dying world
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Curabitur aliquet quam id dui posuere blandit. Curabitur arcu erat, accumsan id imperdiet et, porttitor at sem. Curabitur non nulla sit amet nisl tempus convallis quis ac lectus. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Curabitur aliquet quam id dui posuere blandit. Curabitur arcu er
+Latest Message
+Quisque velit nisi, pretium ut lacinia
+October 29, 2018: Pellentesque Ipsum Id Orci Dapibus.
+Creation . Redemption . Restoration .
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Mauris blandit aliquet elit, eget tincidunt nibh pulvinar a. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Vivamus magna
+Next Steps
+Lots of Ways to Get Involved.
+Step1
+Baptism
+Connect
+Pray
+Groups
+Missions
+Serving
+Give
+Salvation
+Get Involved
+Join Us At Any Event!
+Divi Road Trip
+Oct 31, 2018 @ 5:30pm
+1234 Divi St. San Francisco, CA 93513
+Donec rutrum congue leo eget malesuada. Sed porttitor lectus nibh. Pellentesque in ipsum id orci porta dapibus. Vivamus suscipit tortor eget felis porttitor volutpat.
+Winter Camp
+Nov 7-12, 2018
+San Francisco, CA 93513
+Donec rutrum congue leo eget malesuada. Sed porttitor lectus nibh. Pellentesque in ipsum id orci porta dapibus. Vivamus suscipit tortor eget felis porttitor volutpat.
+Prayer Night
+Nov 15, 2018 @ 8:00pm
+1234 Divi St. San Francisco, CA 93513
+Donec rutrum congue leo eget malesuada. Sed porttitor lectus nibh. Pellentesque in ipsum id orci porta dapibus. Vivamus suscipit tortor eget felis porttitor volutpat.
+SErvices
+We Meet Every Sunday & Wednesday
+Sunday School 9:45 am
+Sunday Worship 11am
+Sunday Prayer Time 6 pm
+Wednesday Evening 6:30 pm
+Wednesday Evenings
+Our Wednesday Evening meetings at 6:30 p.m. normally feature Bible study and prayer time for adults and special activities for youth and children. But do come on the second Wednesday of each month when we have our church family fellowship (potluck!) meals!
+Choose a Location
+We’re located at 7806 Rowe Lane, about a mile south of Hobby Airport, just east of Telephone Road between Almeda-Genoa West (south of us) and Orem Drive/Almeda-Genoa East (just north).
+Sunday School
+Sunday mornings are time to connect with a community! Our Sunday School classes, both for young and old, are small groups where you can get to know and be known by others as you pray and learn.
+```
+
+```json
+{
+  "service_languages": [
+    "English"
+  ],
+  "programs_must_include_any": [
+    "Vacation Bible School",
+    "nursery",
+    "Sunday School",
+    "youth"
+  ]
+}
+```
+
+---
+
+## Example: Good Hope Baptist Church
+
+- URL: https://goodhope.org/
+- Church ID: 8760
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Sampled from: /api/churches?city=Houston&state=TX on 2026-12-08 (a website was required; API order)
+- Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
+
+```text
+OUR VISION
+Good Hope will, through a small-group, celebration, hybrid model disciple 10,000 new people in our target zip codes (77004, 77021, 77033, 77051), the Houston metropolitan area and the world to believe, belong and become all God wants.
+How Can We Help?
+Church Calendar
+Plan of Salvation
+Take the time to pray the prayer of salvation to make Jesus Christ your Savior and Lord with Pastor Cofield today! Once done, we want to encourage you to do five (5) things to help you walk the Christian life in a successful way.
+- First, YOU NEED TO BECOME FAITHFULLY INVOLVED IN A CHURCH.
+- Second, YOU NEED TO STUDY THE BIBLE EVERYDAY.
+- Third, YOU NEED TO PRAY EVERYDAY.
+- Fourth, YOU NEED TO SHARE YOUR FAITH WITH OTHERS.
+- Fifth, YOU NEED TO SERVE OTHERS IN HIS NAME.
+Archived Sermons
+Our Ministries
+Children's Ministry T.E.A.M.
+Touching Tomorrow Today
+Children's Ministry T.E.A.M.
+- AWANA Bible Clubs
+- Children’s Church
+- Hearts of Hope Family Support
+- UPWARD Sports
+- Vacation Bible School
+Contact: Sis. Jelisa Boykin at [email protected] and Bro. Jeremy Williams at [email protected]
+Youth Ministry T.E.A.M.
+Taking Truth To Youth
+Youth Ministry T.E.A.M.
+- BRIDGE Builders
+- Hoops 4 Hope
+- T.R.U. Youth
+Contact: Rev. Cameron Jenkins at [email protected]
+Young Adult Ministry T.E.A.M.
+Teaching Young People To Reach Today's People
+Young Adult Ministry T.E.A.M.
+- The City
+- Young Adults Small Group
+- CrossOver
+- GHMBC Millennial Survey
+Contact: Rev. Cameron Jenkins at [email protected]
+Membership T.E.A.M.
+Helping People Feel Welcomed & Wanted
+Membership T.E.A.M.
+- Bereavement Ministry
+- Discovery
+- Golf Ministry
+- Men of Hope
+- Senior Adult Ministry
+- Small Group Ministry
+- Women of Hope
+Contact: Rev. Ronald Bell at [email protected]
+Maturity T.E.A.M.
+Helping People Grow In God's Grace
+Maturity T.E.A.M.
+- Biblical Counseling
+- Christian Education
+- Financial Management
+- Health and Wellness
+- Marriage Enrichment
+- Reconstruction of a Survivor
+Contact: Min. Darrell Rose at [email protected]
+Ministry Mobilization T.E.A.M.
+Helping People Put Their Faith Into Action
+Ministry Mobilization T.E.A.M.
+- Expressions of Hope
+- Greeters
+- Guest Relations
+- Ministry Development
+- Ministry of Defense
+- Parking Lot Ministry
+- Sons of Hope
+- Ushers
+Contact: Rev. Todd Strayhorn at [email protected]
+Missions T.E.A.M.
+Helping People Take Hope To The World
+Missions T.E.A.M.
+- Christian Workers
+- Community & Social Services
+- Community Empowerment Events
+- Legal Aid & Social Justice
+- Prayer Ministry
+- Prison Ministry
+Contact: Min. Chris Johnson at [email protected]
+Magnification T.E.A.M.
+Helping People Live A Lifestyle Of Worship
+Magnification T.E.A.M.
+- Angeles of Hope
+- Every 5th Sunday (E5S)
+- Adult Praise Dance
+- Monthly Calendar
+- Praise Team
+- Production Assistants
+- Signs of Hope
+- Singing Men of Hope
+- The Bells of Hope
+- Theater Under the Son
+- Voices of Hope
+Contact: Elder Mark Taylor at [email protected]
+Management T.E.A.M.
+Helping Ministry Function Efficiently and Effectively
+Management T.E.A.M.
+- Administration
+- Marketing
+- Media & Sound
+- Operations
+Contact: Deborah Archie at [email protected]
+```
+
+```json
+{
+  "service_languages": [
+    "English"
+  ],
+  "programs_must_include_any": [
+    "AWANA",
+    "Vacation Bible School",
+    "Children's Ministry",
+    "Youth Ministry"
+  ]
+}
+```
+
+---
+
+## Example: Calvary United Church of Christ
+
+- URL: http://www.calvaryreformeducc.org/
+- Church ID: 114897
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Sampled from: /api/churches?city=Philadelphia&state=PA on 2026-12-08 (a website was required; API order)
+- Labeled by: hand-labeled on 2026-12-08 from the page text below, fetched and cleaned with the same trafilatura path as bootstrap.py. No reference-model call was made.
+- Note: the directory's city field is Philadelphia; the page describes a Reading, PA congregation. City is not scored.
+
+```text
+For your convenience, Sunday Worship bulletins will be uploaded on our website by the end of the week. A PDF format of the bulletin will also be emailed to members.
+Connecting with God, each other, and the world as a place where all are welcome. Calvary United Church of Christ - an Open & Affirming Congregation
+Who is welcome at Calvary? When we say everyone, we mean everyone. There are plenty of congregations who define themselves by who they hate – we think there should be a church that defines itself by who we love.
+Our Open & Affirming Statement:
+Because Scripture makes it clear that God’s love, acceptance, and salvation are available to every person, Calvary United Church of Christ is open to everyone. We invite all who seek God in this place to participate fully in the life, leadership, Sacraments, and ministry of the church without regard to age, race, education, income, language, ethnic origin, disabilities, marital status, family structure, sex, sexual orientation, gender identity, or gender expression. We commit ourselves to making peace, justice, equality, and inclusion, a reality in our congregation and the world beyond through our attitudes, words, and actions.
+Adopted April 14, 2013
+Click HERE to watch a video on "What is the United Church of Christ?"
+Calvary UCC is an Open & Affirming (ONA) congregation in the Covenant Association of the Pennsylvania SE Conference.
+What that means is that we welcome all people – divorced, remarried, young, old, male, female, transgender, gay, straight, lesbian, questioning, Anglo, African American, Latino … we hope you get the picture. We believe that everyone not only needs God, but we all need to be part of a loving, supportive, and caring community. We think that Calvary is that kind of place. Give us a try!
+Mission
+Calvary is a progressive Christian community serving the needs of Reading, Berks County, and beyond...
+We are connected to local, regional, national, and worldwide outreach through the Covenant Association, the Pennsylvania SE Conference, and the National Church. We are also committed to feeding the hungry, housing the homeless, and clothing those in need. Our Food (and more!) Pantry is available as an emergency source of food for 2 to 3 days, and we assist people regularly with overdue bills. We participate as a site for Family Promise, and we work with Safe Berks, Mary’s Home, the Reading Berks Conference of Churches, Opportunity House, Ready.Set.Read!, and the Reading School District, just to name a few.
+We worship on Sundays at 8am & 10:30am
+(9:30 from Memorial Day Weekend to Labor Day Weekend). Multi-Generational Sunday School (Monthly lunch, education, and mission projects) and Adult Forum (Monthly at 9am) resumes on the Sunday after Labor Day with a welcome-back breakfast.
+8am Worship Service is in the Sanctuary (enter at the corner of Oley St. and Centre Ave OR use the ramp on 4th St). This service includes guitar-led singing, weekly Holy Communion, and is about 45 minutes long.
+10:30 (9:30 in Summer) Worship Service is in the Sanctuary (enter at the corner of Oley St. and Centre Ave OR use the ramp on 4th St). This service is a bit longer and includes musical offerings from different choirs or soloists.
+Calvary is committed to non-judgmental help to anyone who needs it.
+We are connected to regional, national, and worldwide outreach through the Reading Association, the Pennsylvania SE Conference, and the National Church. We are also committed to feeding the hungry, housing the homeless, and clothing those in need. Our food cupboard is available as an emergency source of food for 2 to 3 days, and we assist people regularly with overdue bills. We participate as a site for Family Promise, and we work with Safe Berks, Mary’s Home, the Reading Berks Conference of Churches, Opportunity House, Ready.Set.Read!, the Reading Public Schools, just to name a few.
+```
+
+```json
+{
+  "denomination": "United Church of Christ",
+  "theological_stance": "progressive",
+  "service_languages": [
+    "English"
+  ]
+}
+```
+
+---
+
+## Example: Spanish-language storefront church
+
+- URL: synthetic
+- Church ID: null
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
+- Note: no real Spanish-language page in the sampled corpus; this covers service-language inference from the page's own language.
+
+```text
+Iglesia Cristiana Casa de Restauración
+Una iglesia no denominacional en el corazón de Houston.
+Domingos: Escuela Bíblica 9:30 am, Culto de Adoración 11:00 am.
+Miércoles: Estudio Bíblico 7:00 pm.
+Tenemos ministerio de niños (3 a 11 años) y grupo de jóvenes (12 a 18 años).
+Ven como estás. Te esperamos.
+```
+
+```json
+{
+  "denomination": "Non-denominational",
+  "service_languages": [
+    "Spanish"
+  ],
+  "programs_must_include_any": [
+    "children",
+    "youth"
+  ]
+}
+```
+
+---
+
+## Example: Vietnamese evangelical congregation
+
+- URL: synthetic
+- Church ID: null
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
+- Note: the real corpus has no page written in a third non-English language; this checks the English-values rule at the other end of it.
+
+```text
+Hội Thánh Tin Lành Ân Điển
+Chúa Nhật: 9:00 sáng Lớp Kinh Thánh, 10:30 sáng Thờ Phượng.
+Thứ Tư: 7:00 tối Cầu Nguyện và Học Kinh Thánh.
+Có lớp thiếu nhi và nhóm thanh niên.
+Mời bạn đến thờ phượng cùng chúng tôi.
+```
+
+```json
+{
+  "service_languages": [
+    "Vietnamese"
+  ],
+  "programs_must_include_any": [
+    "children",
+    "youth"
+  ]
+}
+```
+
+---
+
+## Example: Age-graded kids and student ministry
+
+- URL: synthetic
+- Church ID: null
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
+- Note: the issue asks for program/age-range coverage; no sampled real page states ages and grades this explicitly.
+
+```text
+Cornerstone Community Church is a non-denominational church in Round Rock, Texas.
+Sunday gatherings at 9:00 and 10:45 am with a live worship band — drums, electric guitar, keys and vocals.
+Cornerstone Kids: nursery for birth through 3 years, preschool (ages 3–5), and elementary (kindergarten through 5th grade).
+Cornerstone Students: middle school and high school, grades 6–12, Wednesdays at 6:30 pm.
+Vacation Bible School runs one week each June.
+We meet at the Round Rock Performing Arts Center.
+```
+
+```json
+{
+  "denomination": "Non-denominational",
+  "service_languages": [
+    "English"
+  ],
+  "programs_must_include_any": [
+    "nursery",
+    "kids",
+    "students",
+    "Vacation Bible School"
+  ],
+  "worship_style": "contemporary",
+  "worship_style_detail_must_include_any": [
+    "band",
+    "drums",
+    "guitar"
+  ]
+}
+```
+
+---
+
+## Example: Statement of faith, no denomination
+
+- URL: synthetic
+- Church ID: null
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
+- Note: tests that a long statement of faith does not force a denomination the page never states.
+
+```text
+Grace Fellowship meets Sundays at 10:30 am in the community center at 400 Oak Street.
+What We Believe
+- The Bible is the inspired, inerrant Word of God.
+- Salvation is by grace alone, through faith alone, in Christ alone.
+- Jesus Christ is fully God and fully man, born of a virgin, died for our sins, and rose bodily.
+- The Holy Spirit indwells every believer and gives gifts for ministry.
+- Christ will return visibly and bodily to judge the living and the dead.
+- Marriage is the union of one man and one woman.
+```
+
+```json
+{
+  "statement_of_faith_min": 4,
+  "theological_stance": "traditional",
+  "service_languages": [
+    "English"
+  ]
+}
+```
+
+---
+
+## Example: Parked domain
+
+- URL: synthetic
+- Church ID: null
+- Cache: pending — added for issue #106 on 2026-12-08; no live --save-cache run yet
+- Labeled by: hand-written on 2026-12-08; this covers a case the real-page corpus does not.
+- Note: the set's only junk-page negative: a page that is not a church at all must extract to nothing.
+
+```text
+This domain is for sale.
+Buy this domain today. Inquire about pricing.
+Related searches: church, domain, parking.
+© DomainMarketplace. All rights reserved.
+```
+
+```json
+{}
+```

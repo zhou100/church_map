@@ -11,6 +11,7 @@ Format expected in golden.md (per example):
 
     - URL: <url or "synthetic">
     - Church ID: <int or "null">
+    - Cache: pending   # optional: no cached extraction yet (see gate.py)
 
     ```text
     <cleaned input text fed to the LLM>
@@ -46,10 +47,20 @@ def _is_placeholder(val: str) -> bool:
     return bool(_PLACEHOLDER_RE.match(val)) or val.lower() in {"null", "none", "n/a", "synthetic", ""}
 
 
-def _parse_meta(section: str) -> tuple[str | None, int | None]:
-    """Extract `- URL:` and `- Church ID:` from the bullet block."""
-    url, cid = None, None
+def _parse_meta(section: str) -> tuple[str | None, int | None, bool]:
+    """Extract `- URL:`, `- Church ID:` and `- Cache:` from the bullet block.
+
+    `- Cache: pending` marks an example that was added to the set before a live
+    `run.py --save-cache` produced its extraction. The offline gate may skip
+    scoring it; it is still part of the golden set and is scored as soon as a
+    cache entry exists (see gate.py).
+    """
+    url, cid, cache_pending = None, None, False
     for line in section.splitlines():
+        m = re.match(r"\s*-\s*Cache:\s*(.+)", line, re.IGNORECASE)
+        if m and m.group(1).strip().lower().startswith("pending"):
+            cache_pending = True
+            continue
         m = re.match(r"\s*-\s*URL:\s*(.+)", line, re.IGNORECASE)
         if m:
             val = m.group(1).strip().strip("_*` ")
@@ -64,7 +75,7 @@ def _parse_meta(section: str) -> tuple[str | None, int | None]:
                     cid = int(val)
                 except ValueError:
                     pass
-    return url, cid
+    return url, cid, cache_pending
 
 
 def _extract_blocks(section: str) -> tuple[str | None, dict | None]:
@@ -98,7 +109,7 @@ def compile_md(md_path: Path = MD, out_path: Path = OUT) -> int:
         # Everything else (e.g. `## Format`) is documentation.
         if not re.match(r"(?i)^(example|draft)\s*:", name):
             continue
-        url, cid = _parse_meta(body)
+        url, cid, cache_pending = _parse_meta(body)
         input_text, expected = _extract_blocks(body)
         if input_text is None:
             print(f"warn: '{name}' has no input-text fence — skipped", file=sys.stderr)
@@ -114,6 +125,8 @@ def compile_md(md_path: Path = MD, out_path: Path = OUT) -> int:
         }
         if url and url.lower() != "synthetic":
             record["url"] = url
+        if cache_pending:
+            record["cache_pending"] = True
         examples.append(record)
 
     lines = [json.dumps(rec, ensure_ascii=False) for rec in examples]

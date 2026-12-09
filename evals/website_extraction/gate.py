@@ -11,7 +11,11 @@ measured nothing. This module's job is to make that impossible:
    (someone edited the markdown and forgot to recompile).
 2. The cache must contain an entry for every golden example (someone added
    examples; without this, `run.py` silently falls back to live LLM calls
-   and CI dies on a missing API key instead of saying what's wrong).
+   and CI dies on a missing API key instead of saying what's wrong). The
+   exception is an example carrying `- Cache: pending` in `golden.md`: it was
+   added before a live run cached it, so `run.py` skips it instead of calling
+   the model and the gate names it rather than scoring it. A cache-only run
+   that would score nothing is still refused.
 3. The baseline's `prompt_fingerprint` must equal the current prompt's
    (someone edited the prompt; the cached extractions predate the edit).
 
@@ -86,8 +90,20 @@ def check_golden_in_sync(md: Path = MD, jsonl: Path = GOLDEN) -> list[str]:
 
 
 def check_cache_covers_golden(cache: dict, golden: list[dict]) -> list[str]:
-    """Every example needs a cached extraction, or the run goes live."""
-    missing = [ex["name"] for ex in golden if ex["name"] not in cache]
+    """Every scoreable example needs a cached extraction, or the run goes live.
+
+    An example carrying `cache_pending` (added before a live `--save-cache`
+    produced its extraction) is allowed to be missing: `run.py` skips it from
+    cache rather than calling the model. It is still scored as soon as it has
+    a cache entry, so the marker never hides an example that could be scored.
+    """
+    scoreable = [ex for ex in golden if not ex.get("cache_pending") or ex["name"] in cache]
+    if not scoreable:
+        return [
+            "every golden example is either awaiting a cached extraction or "
+            "missing one, so a cache-only run would score nothing"
+        ]
+    missing = [ex["name"] for ex in scoreable if ex["name"] not in cache]
     if not missing:
         return []
     listed = "\n".join(f"    - {n}" for n in missing[:10])
@@ -96,6 +112,15 @@ def check_cache_covers_golden(cache: dict, golden: list[dict]) -> list[str]:
         "cache is missing entries for these golden examples, so scoring them "
         f"would need live LLM calls:\n{listed}{more}\n"
         "  Regenerate with --save-cache (see the module docstring)."
+    ]
+
+
+def pending_without_cache(cache: dict, golden: list[dict]) -> list[str]:
+    """Examples marked `cache_pending` that still have no cached extraction."""
+    return [
+        ex["name"]
+        for ex in golden
+        if ex.get("cache_pending") and ex["name"] not in cache
     ]
 
 
@@ -169,6 +194,14 @@ def main(argv: list[str]) -> int:
     if problems:
         _report(problems)
         return 2
+
+    pending = pending_without_cache(cache, golden)
+    if pending:
+        listed = ", ".join(pending)
+        print(
+            f"gate: {len(pending)} of {len(golden)} examples await a cached extraction "
+            f"and are not scored: {listed}"
+        )
 
     print(
         f"gate: baseline {stem}, {len(golden)} examples, "
