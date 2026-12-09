@@ -119,6 +119,36 @@ def identity_words(text: str | None) -> set[str]:
             if w not in NAME_GENERIC and stem(w) not in NAME_GENERIC}
 
 
+_CAMPUS_WORDS = frozenset("campus campuses location site sitio sede".split())
+_NAME_SEPARATOR = re.compile(r"\s+[-–—|:]\s+|\s*\(")
+
+
+def campus_base_name(name: str | None, locality: str | None = None) -> str:
+    """The organisation part of a campus name, folded.
+
+    "Brave Church - Dublin Campus" -> "brave church"; "Saddleback Church
+    Anaheim" (locality Anaheim) -> "saddleback church". A separated tail is
+    dropped only when it names a campus/location or the record's own city, and
+    trailing campus/city words are removed; anything else is kept unchanged.
+    """
+    # fold() drops non-ASCII dashes, so turn them into "-" first.
+    folded = " ".join(fold(re.sub("[‐-―]", "-", name or "")).split())
+    city = [w for w in re.findall(r"[a-z0-9]+", fold(locality))]
+    parts = _NAME_SEPARATOR.split(folded, maxsplit=1)
+    if len(parts) == 2:
+        tail = set(re.findall(r"[a-z0-9]+", parts[1]))
+        if tail & _CAMPUS_WORDS or (city and set(city) <= tail):
+            folded = parts[0]
+    words = re.findall(r"[a-z0-9&']+", folded)
+    while words and words[-1] in _CAMPUS_WORDS:
+        words.pop()
+    if city and len(words) > len(city) and words[-len(city):] == city:
+        words = words[:-len(city)]
+    while words and words[-1] in _CAMPUS_WORDS:
+        words.pop()
+    return " ".join(words) or " ".join(fold(name).split())
+
+
 def host_path(url: str | None) -> tuple[str, str]:
     from urllib.parse import urlsplit
 

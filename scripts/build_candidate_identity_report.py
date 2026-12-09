@@ -80,6 +80,8 @@ def _reference(candidate: dict) -> dict:
         "name": _get(candidate, "candidate_name"),
         "website": _get(candidate, "official_url"),
         "phone": _get(candidate, "phone"),
+        # Non-Latin native name, used only for name binding on the page.
+        "native_name": _get(candidate, "current_name_native"),
         "address": {
             "streetAddress": _get(candidate, "street_address"),
             "addressLocality": _get(candidate, "city"),
