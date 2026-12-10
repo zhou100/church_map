@@ -1,0 +1,3 @@
+# Only for `python -m scripts.osm_min_profile extract` (#133): reads local
+# Geofabrik .osm.pbf extracts. Not needed by the API, crawler or other tests.
+osmium==4.4.0

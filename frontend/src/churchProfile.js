@@ -44,6 +44,63 @@ export function denominationLabel(church) {
   return null
 }
 
+// ── OpenStreetMap minimum profile (#133) ───────────────────────────────────
+// The detail API names each field an OSM fill supplied (`osm_sources`), only
+// while the field still holds what OSM gave. OSM data is ODbL, so wherever one
+// of these fields is shown the profile credits OpenStreetMap contributors.
+export const OSM_COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright'
+
+const OSM_FIELDS = [
+  { field: 'street', label: 'street address', value: church => church.address },
+  { field: 'service_times', label: 'service times', value: church => church.service_times },
+  { field: 'opening_hours', label: 'building hours', value: church => church.opening_hours },
+  { field: 'phone', label: 'phone', value: church => church.phone },
+  { field: 'website', label: 'website', value: church => church.website },
+  { field: 'denomination', label: 'denomination', value: church => church.denomination },
+  { field: 'wheelchair', label: 'wheelchair access', value: church => church.wheelchair },
+]
+
+function joinLabels(labels) {
+  if (labels.length <= 1) return labels.join('')
+  return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+}
+
+// Which shown fields came from OpenStreetMap, as one sentence and the element
+// to link; null when none did.
+export function osmAttribution(church) {
+  const sources = church?.osm_sources
+  if (!sources || typeof sources !== 'object') return null
+  const shown = OSM_FIELDS.filter(({ field, value }) => sources[field] && hasValue(value(church)))
+  if (!shown.length) return null
+  const labels = shown.map(entry => entry.label)
+  const text = joinLabels(labels)
+  return {
+    fields: shown.map(entry => entry.field),
+    text: text.charAt(0).toUpperCase() + text.slice(1),
+    elementUrl: sources[shown[0].field].osm_url || null,
+  }
+}
+
+const WHEELCHAIR_LABELS = {
+  yes: 'Wheelchair accessible',
+  limited: 'Partly wheelchair accessible',
+  no: 'Not wheelchair accessible',
+}
+
+export function wheelchairLabel(value) {
+  return WHEELCHAIR_LABELS[value] ?? null
+}
+
+// What the church's denomination generally holds (#133): inference from the
+// denomination, never the church's own statement, and never part of fit,
+// ranking or filters. Null when the tradition is unknown or has no entry.
+export function denominationDefaults(church) {
+  const block = church?.denomination_defaults
+  if (!block || !Array.isArray(block.traits)) return null
+  const traits = block.traits.filter(t => t && hasValue(t.topic) && hasValue(t.typical))
+  return traits.length ? { ...block, traits } : null
+}
+
 export function isChurch(church) {
   const denomination = (church.denomination || '').toLowerCase()
   return MESSIANIC.test(denomination) || !NOT_A_CHURCH_PATTERN.test(denomination)

@@ -1921,3 +1921,23 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 
 /* A denomination read from the church's own website, not the directory's. */
 .denom-source { color: var(--text-3); font-size: 0.85em; font-weight: normal; }
+
+/* OpenStreetMap minimum profile (#133): building hours, wheelchair access and
+   the ODbL credit for OSM-supplied fields. */
+.osm-facts { margin-top: 0.85rem; }
+.osm-hours { margin: 0; color: var(--text-2); font-size: 0.85rem; overflow-wrap: anywhere; }
+.osm-wheelchair { display: flex; align-items: center; gap: 0.3rem; margin: 0.6rem 0 0; color: var(--text-2); font-size: 0.85rem; }
+.osm-attribution { margin: 0.6rem 0 0; color: var(--text-3); font-size: 0.75rem; }
+.osm-attribution a { color: var(--text-3); text-decoration: underline; }
+.osm-attribution a:hover, .osm-attribution a:focus-visible { color: var(--sienna); }
+
+/* What a denomination generally holds: inference, not the church's statement. */
+.denom-defaults { margin-top: 1rem; padding: 0.9rem 1rem; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface); }
+.denom-defaults-source { margin: 0 0 0.35rem; color: var(--text-3); font-size: 0.69rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.denom-defaults-title { margin: 0 0 0.5rem; font-size: 0.9rem; font-weight: 700; color: var(--text-2); }
+.denom-defaults-list { margin: 0; }
+.denom-defaults-row { display: grid; grid-template-columns: minmax(5.5rem, auto) 1fr; gap: 0.6rem; padding: 0.3rem 0; border-top: 1px solid var(--border); font-size: 0.85rem; }
+.denom-defaults-row:first-child { border-top: 0; }
+.denom-defaults-row dt { color: var(--text-3); font-weight: 600; }
+.denom-defaults-row dd { margin: 0; color: var(--text-2); }
+.denom-defaults-note { margin: 0.5rem 0 0; color: var(--text-3); font-size: 0.75rem; }

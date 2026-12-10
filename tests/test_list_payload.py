@@ -68,6 +68,9 @@ class _Repo:
     async def programs(self, church_id):
         return []
 
+    async def osm_profile(self, church_id):
+        return {}
+
 
 def _client(monkeypatch):
     monkeypatch.setattr(churches, "pool", _Pool())

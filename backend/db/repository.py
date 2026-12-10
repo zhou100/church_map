@@ -536,6 +536,34 @@ class ChurchRepository:
             await cur.execute(sql, (church_id,))
             return await cur.fetchall()
 
+    async def osm_profile(self, church_id: int) -> dict:
+        """OSM-only columns (migration 0010) and, per field, the OSM element an
+        active fill came from: only while the column still holds exactly what
+        the fill wrote, so a later edit or revert drops the attribution."""
+        sql = """
+            SELECT c.opening_hours, c.wheelchair,
+                   (SELECT jsonb_object_agg(f.field, jsonb_build_object(
+                               'osm_type', f.osm_type, 'osm_id', f.osm_id,
+                               'osm_timestamp', f.osm_timestamp, 'applied_at', f.applied_at))
+                      FROM osm_fills f
+                     WHERE f.church_id = c.church_id
+                       AND f.reverted_at IS NULL
+                       AND f.value = CASE f.field
+                               WHEN 'service_times' THEN c.service_times
+                               WHEN 'opening_hours' THEN c.opening_hours
+                               WHEN 'phone' THEN c.phone
+                               WHEN 'website' THEN c.website
+                               WHEN 'denomination' THEN c.denomination
+                               WHEN 'wheelchair' THEN c.wheelchair
+                               WHEN 'street' THEN c.address
+                           END) AS osm_sources
+              FROM churches c
+             WHERE c.church_id = %s
+        """
+        async with self.con.cursor(row_factory=dict_row) as cur:
+            await cur.execute(sql, (church_id,))
+            return await cur.fetchone() or {}
+
     async def programs(self, church_id: int) -> list[dict]:
         """Kids, youth and childcare programs stated on the church's archived
         pages (migration 0007), youngest band first, with their evidence."""

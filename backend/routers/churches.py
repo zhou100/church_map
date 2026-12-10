@@ -25,6 +25,7 @@ from backend.db.repository import (
     _normalize_extracted_tags,
 )
 from backend.scrapers_v2.prompts.website_v3 import THEOLOGICAL_STANCES, WORSHIP_STYLES
+from backend.denomination_defaults import defaults_for
 from backend.utils import compute_tags
 
 router = APIRouter()
@@ -375,12 +376,36 @@ async def get_church(church_id: int):
         row = await repo.get(church_id)
         sources = await repo.fact_sources(church_id) if row else []
         programs = await repo.programs(church_id) if row else []
+        osm = await repo.osm_profile(church_id) if row else {}
     if not row:
         raise HTTPException(status_code=404, detail="Church not found")
     church = _row_to_church(row, include_dims=True)
     church["fact_sources"] = _fact_sources(sources)
     church["kids_programs"] = [_program(p) for p in programs]
+    # OpenStreetMap minimum profile (#133): building hours and wheelchair access
+    # exist only from OSM; osm_sources names each field an OSM fill supplied,
+    # so the profile can attribute it (ODbL).
+    church["opening_hours"] = osm.get("opening_hours") or None
+    church["wheelchair"] = osm.get("wheelchair") or None
+    church["osm_sources"] = _osm_sources(osm.get("osm_sources"))
+    # What the denomination generally holds; shown as inference, never as the
+    # church's statement, and not used for fit or ranking.
+    church["denomination_defaults"] = defaults_for(row)
     return church
+
+
+def _osm_sources(value) -> dict:
+    if isinstance(value, str):
+        value = json.loads(value)
+    out = {}
+    for field, src in (value or {}).items():
+        out[field] = {
+            "osm_type": src.get("osm_type"),
+            "osm_id": src.get("osm_id"),
+            "osm_url": f"https://www.openstreetmap.org/{src.get('osm_type')}/{src.get('osm_id')}",
+            "osm_timestamp": src.get("osm_timestamp"),
+        }
+    return out
 
 
 @router.get("/churches/{church_id}/similar")
