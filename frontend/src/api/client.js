@@ -73,9 +73,7 @@ export function listChurches(search, { limit = 50, offset = 0, sort, prefs, sign
   if (sort === 'for_you' && prefs) {
     for (const language of prefs.languages) params.append('prefer_language', language)
     for (const style of prefs.worship) params.append('prefer_worship', style)
-    const kids = kidsNeed(prefs.kids)
-    for (const band of kids.bands) params.append('prefer_kids_band', band)
-    if (kids.weekday_care) params.set('prefer_weekday_care', 'true')
+    for (const need of kidsNeed(prefs.kids)) params.append('prefer_kids_need', need)
   }
   return request(`/api/churches?${params}`, { errorMessage: 'Failed to fetch churches', signal })
 }

@@ -1,5 +1,12 @@
 import { useId } from 'react'
-import { bandLabels, programGroups, programTypeLabel } from '../churchProfile'
+import Icon from './Icon'
+import {
+  bandLabels,
+  kidsFitSummary,
+  kidsProgramUnknownNote,
+  programGroups,
+  programTypeLabel,
+} from '../churchProfile'
 
 // Kids, youth and childcare programs on a church's detail page, by age band.
 // Each one is what the church's own page states (church_programs), with that
@@ -62,19 +69,33 @@ function Program({ program, showBands }) {
   )
 }
 
-export default function ProgramsSection({ church }) {
+export default function ProgramsSection({ church, prefs }) {
   const titleId = useId()
   const groups = programGroups(church)
   const verified = typeof church.kids_program === 'string' && church.kids_program.trim()
     ? church.kids_program.trim()
     : null
-  if (!groups.length && !verified) return null
+  const matchedCopy = kidsFitSummary(church, prefs)
+  const unknownNote = kidsProgramUnknownNote(church, prefs)
+  if (!groups.length && !verified && !matchedCopy && !unknownNote) return null
   const verifiedSource = church.fact_sources?.kids_program
 
   return (
     <section className="programs-section" aria-labelledby={titleId}>
       <h2 className="section-title" id={titleId}>Kids &amp; youth</h2>
-      <p className="about-source">As stated by the church · confirm with them before you visit</p>
+      {matchedCopy && (
+        <p className="card-fit programs-fit">
+          <Icon name="check" size={12} />
+          {matchedCopy}
+        </p>
+      )}
+      {groups.length > 0 || verified ? (
+        <p className="about-source">As stated by the church · confirm with them before you visit</p>
+      ) : unknownNote ? (
+        <p className="programs-empty">
+          {unknownNote} — we haven&apos;t read kids or youth program details from this church&apos;s website yet.
+        </p>
+      ) : null}
       {groups.map(group => (
         <div className="program-group" key={group.key}>
           <h3 className="program-group-title">{group.heading}</h3>

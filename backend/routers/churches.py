@@ -20,6 +20,7 @@ from backend.db import pool
 from backend.db.repository import (
     CITY_ORDERINGS,
     KID_BANDS,
+    KIDS_OPTIONS,
     ChurchRepository,
     _normalize_extracted_tags,
 )
@@ -233,6 +234,7 @@ async def list_churches(
     prefer_language: Annotated[list[str], Query(max_length=10)] = [],
     prefer_worship: Annotated[list[str], Query(max_length=5)] = [],
     prefer_kids: bool = False,
+    prefer_kids_need: Annotated[list[str], Query(max_length=3)] = [],
     prefer_kids_band: Annotated[list[str], Query(max_length=3)] = [],
     prefer_weekday_care: bool = False,
     limit: int = Query(50, ge=1, le=200),
@@ -257,9 +259,10 @@ async def list_churches(
     so every visitor's request for a city is the same URL (the list cache and
     the landing prefetch depend on that). `lat`/`lon` with `radius_miles` is
     the visitor's chosen circle. `prefer_*` only rank `for_you`; they never
-    filter. `prefer_kids_band` (preschool, children, youth) and
-    `prefer_weekday_care` replace `prefer_kids`, which older pages still send
-    and which means any band. ZIP search keeps its default order.
+    filter. `prefer_kids_need` (during_service, kids_ministry, youth_group)
+    replaces `prefer_kids_band`, `prefer_weekday_care` and `prefer_kids`,
+    which older pages still send and which map to the nearest new options.
+    ZIP search keeps its default order.
     """
     if any(v is not None for v in (lat, lon, radius_miles)) and not all(
         v is not None for v in (lat, lon, radius_miles)
@@ -271,6 +274,11 @@ async def list_churches(
         raise HTTPException(
             status_code=400,
             detail=f"unknown prefer_worship; expected one of {sorted(WORSHIP_STYLES)}",
+        )
+    if any(value not in KIDS_OPTIONS for value in prefer_kids_need):
+        raise HTTPException(
+            status_code=400,
+            detail=f"unknown prefer_kids_need; expected one of {list(KIDS_OPTIONS)}",
         )
     if any(value not in KID_BANDS for value in prefer_kids_band):
         raise HTTPException(
@@ -301,8 +309,12 @@ async def list_churches(
             status_code=400,
             detail=f"unknown sort; expected one of {sorted({*CITY_ORDERINGS, *SCOPED_SORTS})}",
         )
-    kids = ({"bands": prefer_kids_band, "weekday_care": prefer_weekday_care}
-            if prefer_kids_band or prefer_weekday_care else prefer_kids)
+    if prefer_kids_need:
+        kids = prefer_kids_need
+    elif prefer_kids_band or prefer_weekday_care:
+        kids = {"bands": prefer_kids_band, "weekday_care": prefer_weekday_care}
+    else:
+        kids = prefer_kids
     prefs = {"languages": prefer_language, "worship": prefer_worship, "kids": kids}
 
     filters = {"language": language, "worship_style": worship_style, "stance": stance}

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import Icon from './Icon'
 import {
   EMPTY_PREFERENCES,
-  KID_BANDS,
+  KIDS_OPTIONS,
   WORSHIP_STYLES,
   hasPreferences,
   kidsNeed,
@@ -10,8 +10,8 @@ import {
   preferenceSummary,
 } from '../preferences'
 
-// "Make these fit you": three questions, all optional; kids by age band, plus
-// weekday childcare. `alwaysOpen` (Landing)
+// "Make these fit you": three questions, all optional; kids by what the family
+// needs (During the service, Kids ministry, Youth group). `alwaysOpen` (Landing)
 // shows them in place. Otherwise inline under the entry on desktop; a native
 // <dialog> bottom sheet at phone width, which brings focus trapping, Esc and
 // an inert page with it. Controlled: the page
@@ -77,21 +77,15 @@ function Questions({ prefs, languageChips, onChange }) {
         ))}
       </ChipGroup>
       <ChipGroup question="Bringing kids">
-        {KID_BANDS.map(band => (
+        {KIDS_OPTIONS.map(option => (
           <Chip
-            key={band.value}
-            active={kids.bands.includes(band.value)}
-            onClick={() => onChange({ ...prefs, kids: { ...kids, bands: toggle(kids.bands, band.value) } })}
+            key={option.value}
+            active={kids.includes(option.value)}
+            onClick={() => onChange({ ...prefs, kids: kidsNeed(toggle(kids, option.value)) })}
           >
-            {band.label}
+            {option.label}
           </Chip>
         ))}
-        <Chip
-          active={kids.weekday_care}
-          onClick={() => onChange({ ...prefs, kids: { ...kids, weekday_care: !kids.weekday_care } })}
-        >
-          Weekday childcare
-        </Chip>
       </ChipGroup>
     </>
   )

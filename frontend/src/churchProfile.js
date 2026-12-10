@@ -1,4 +1,4 @@
-import { KID_BANDS, hasPreferences, kidsNeed, preferencePhrase, worshipLabel } from './preferences.js'
+import { KIDS_OPTIONS, hasPreferences, kidsNeed, kidsOptionLabel, preferencePhrase, worshipLabel } from './preferences.js'
 
 export function hasWebsiteProfile(church) {
   const extracted = church.extracted_tags || {}
@@ -141,13 +141,40 @@ export function kidsPrograms(church) {
 const youngAdultsOnly = program => program.age_bands.length > 0
   && program.age_bands.every(band => band === 'young_adult')
 
-// Evidence that a church has something for a child of any age, but no age we
-// can match: a program whose page states no ages, or one of the older
-// sources. Worth half a point; a stated band that matches is worth one.
-function vagueKidsSignal(church) {
-  if (kidsPrograms(church).some(program => program.age_bands.length === 0)) {
-    return { label: 'Kids program, ages not stated', source: 'website' }
+// Age-band labels for the detail page's ProgramsSection groups (migration 0007).
+const PROGRAM_AGE_BANDS = [
+  { value: 'preschool', label: 'Under 5', heading: 'Babies & preschool (0–5)' },
+  { value: 'children', label: 'K–5th grade', heading: 'Children (K–5th grade)' },
+  { value: 'youth', label: '6th–12th grade', heading: 'Youth (6th–12th grade)' },
+]
+
+// Matches backend/db/repository.py `_KIDS_OPTION_SQL` (issue #126).
+export function programMatchesOption(program, option) {
+  if (option === 'during_service') return program.program_type === 'during_service'
+  if (option === 'kids_ministry') {
+    return program.age_bands.includes('preschool')
+      || program.age_bands.includes('children')
+      || (program.age_bands.length === 0 && program.program_type !== 'during_service')
   }
+  if (option === 'youth_group') return program.age_bands.includes('youth')
+  return false
+}
+
+function programDisplayName(program) {
+  return typeof program?.name_stated === 'string' && program.name_stated.trim()
+    ? program.name_stated.trim()
+    : null
+}
+
+function formatKidsOptionMatch(option, program) {
+  const label = kidsOptionLabel(option)
+  const name = programDisplayName(program)
+  return name ? `${label}: ${name}` : label
+}
+
+// Older / coarser kids evidence used only when a church has no structured
+// `church_programs` rows yet. Worth half a point; a matching program row is 1.
+function vagueKidsSignal(church) {
   if (hasValue(church.kids_program)) return { label: 'Kids program', source: 'verified' }
   const programs = church.extracted_tags?.programs
   if (Array.isArray(programs) && programs.some(program => typeof program === 'string' && KIDS_PROGRAM.test(program))) {
@@ -160,32 +187,53 @@ function vagueKidsSignal(church) {
   return null
 }
 
-function bandLabel(value) {
-  return KID_BANDS.find(band => band.value === value)?.label ?? value
+// Whether we have any kids/youth program evidence for this church. A
+// young-adult-only row does not answer a "bringing kids" question.
+export function hasKidsProgramData(church) {
+  return kidsPrograms(church).some(program => !youngAdultsOnly(program))
+    || Boolean(vagueKidsSignal(church))
 }
 
-function kidsSignals(church, need) {
-  const signals = []
+// Shown on cards and profiles when a visitor asked about kids and we have no
+// kids/youth program info yet: unknown is never shown as "no".
+export function kidsProgramUnknownNote(church, prefs) {
+  if (!kidsNeed(prefs?.kids).length) return ''
+  if (hasKidsProgramData(church)) return ''
+  return 'No program info yet'
+}
+
+function bandLabel(value) {
+  return PROGRAM_AGE_BANDS.find(band => band.value === value)?.label ?? value
+}
+
+function kidsSignals(church, needs) {
+  if (!needs.length) return []
   const programs = kidsPrograms(church)
-  if (need.bands.length) {
-    const match = programs.find(program => program.age_bands.some(band => need.bands.includes(band)))
-    if (match) {
-      const bands = match.age_bands.filter(band => need.bands.includes(band)).map(bandLabel).join(', ')
-      signals.push({ pref: 'kids', label: `${match.name_stated || 'Program'} (${bands})`, source: 'website', weight: 1 })
-    } else {
-      const vague = vagueKidsSignal(church)
-      if (vague) signals.push({ pref: 'kids', ...vague, weight: 0.5 })
+  if (programs.length > 0) {
+    const signals = []
+    const used = new Set()
+    for (const option of needs) {
+      const matches = programs.filter(program => programMatchesOption(program, option))
+      if (!matches.length) continue
+      const match =
+        matches.find(program => programDisplayName(program) && !used.has(program))
+        || matches.find(program => programDisplayName(program))
+        || matches.find(program => !used.has(program))
+        || matches[0]
+      used.add(match)
+      signals.push({
+        pref: 'kids',
+        option,
+        label: formatKidsOptionMatch(option, match),
+        programName: programDisplayName(match),
+        source: 'website',
+        weight: 1,
+      })
     }
+    return signals
   }
-  if (need.weekday_care) {
-    // Care for the asked-for ages, or for ages the page doesn't state.
-    const care = programs.find(program => program.program_type === 'weekday_care' && (
-      !need.bands.length || !program.age_bands.length || program.age_bands.some(band => need.bands.includes(band))))
-    if (care) {
-      signals.push({ pref: 'weekday', label: 'Weekday childcare', source: 'website', weight: 1 })
-    }
-  }
-  return signals
+  const vague = vagueKidsSignal(church)
+  return vague ? [{ pref: 'kids', ...vague, weight: 0.5 }] : []
 }
 
 // What matched, each with where it came from and how much it counts: one
@@ -204,10 +252,10 @@ export function fitSignals(church, prefs) {
   return [...signals, ...kidsSignals(church, kidsNeed(prefs.kids))]
 }
 
-// One point per question this church answers yes to (language, worship, the
-// asked-for ages, weekday care); half a point for a kids program of unstated
-// ages. fit_sql in backend/db/repository.py counts the same, case for case
-// (fitParityCases.json).
+// One point per question this church answers yes to (language, worship, kids);
+// half a point for older kids evidence when no structured `church_programs`
+// rows exist yet. fit_sql in backend/db/repository.py counts the same, case
+// for case (fitParityCases.json).
 export function fitScore(church, prefs) {
   const best = new Map()
   for (const signal of fitSignals(church, prefs)) {
@@ -216,9 +264,17 @@ export function fitScore(church, prefs) {
   return [...best.values()].reduce((sum, weight) => sum + weight, 0)
 }
 
+const FIT_SOURCES = { verified: 'checked source', website: 'from website', community: 'from reviews' }
+
 export function fitReason(church, prefs) {
-  const sources = { verified: 'checked source', website: 'from website', community: 'from reviews' }
-  return fitSignals(church, prefs).map(signal => `${signal.label} (${sources[signal.source]})`).join(' · ')
+  return fitSignals(church, prefs).map(signal => `${signal.label} (${FIT_SOURCES[signal.source]})`).join(' · ')
+}
+
+export function kidsFitSummary(church, prefs) {
+  return fitSignals(church, prefs)
+    .filter(signal => signal.pref === 'kids')
+    .map(signal => `${signal.label} (${FIT_SOURCES[signal.source]})`)
+    .join(' · ')
 }
 
 const PROGRAM_TYPE_LABELS = {
@@ -231,34 +287,33 @@ export function programTypeLabel(type) {
   return PROGRAM_TYPE_LABELS[type] ?? null
 }
 
-const SHORT_BAND = { preschool: 'Under 5', children: 'K–5', youth: '6–12' }
-
-// "Under 5: Nursery · K–5: Kids Church · 6–12: Youth Group" for a result card:
-// the first stated program for each family age band, youngest first. Young
-// adults stay on the detail page.
+// "During the service: Nursery · Kids ministry: Promiseland · Youth group: Ignite"
+// for a result card: one stated program per family option. Young adults stay on
+// the detail page.
 export function programHighlights(church, max = 3) {
   const programs = kidsPrograms(church)
   const lines = []
-  const named = new Set()
-  for (const { value } of KID_BANDS) {
-    // AWANA for ages 2-18 is named once, under its youngest band.
-    const program = programs.find(p => p.age_bands.includes(value) && !named.has(p))
+  const used = new Set()
+  for (const { value, label } of KIDS_OPTIONS) {
+    const matches = programs.filter(p => programMatchesOption(p, value) && !used.has(p))
+    const program = matches.find(p => programDisplayName(p)) || matches[0]
     if (program) {
-      named.add(program)
-      const what = program.name_stated || programTypeLabel(program.program_type) || 'Program'
-      lines.push(`${SHORT_BAND[value]}: ${what}`)
+      used.add(program)
+      const what = programDisplayName(program)
+        || (program.program_type === 'weekday_care' ? programTypeLabel(program.program_type) : null)
+      lines.push(what ? `${label}: ${what}` : label)
     }
   }
-  if (!lines.length && programs.some(p => p.age_bands.length === 0)) lines.push('Kids program (ages not stated)')
   return lines.slice(0, max)
 }
 
 // The detail page's sections, youngest first. A program for several bands is
 // listed once, under its youngest, with its other bands on it. Young adults
-// are their own section, never folded into youth.
+// are their own section, never folded into youth. Weekday care stays visible
+// here under its age band (or "Ages not stated").
 export function programGroups(church) {
   const order = [
-    ...KID_BANDS.map(band => ({ key: band.value, heading: band.heading })),
+    ...PROGRAM_AGE_BANDS.map(band => ({ key: band.value, heading: band.heading })),
     { key: 'unstated', heading: 'Ages not stated' },
     { key: 'young_adult', heading: 'Young adults' },
   ]
@@ -266,7 +321,7 @@ export function programGroups(church) {
   for (const program of kidsPrograms(church)) {
     const key = youngAdultsOnly(program)
       ? 'young_adult'
-      : KID_BANDS.find(band => program.age_bands.includes(band.value))?.value ?? 'unstated'
+      : PROGRAM_AGE_BANDS.find(band => program.age_bands.includes(band.value))?.value ?? 'unstated'
     groups.get(key).programs.push(program)
   }
   return [...groups.values()].filter(group => group.programs.length)

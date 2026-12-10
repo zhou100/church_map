@@ -20,31 +20,44 @@ export const WORSHIP_STYLES = [
 const WORSHIP_VALUES = new Set(WORSHIP_STYLES.map(style => style.value))
 const MAX_LANGUAGES = 10
 
-// The age bands a family can ask about, as church_programs stores them
-// (migration 0007; backend/db/repository.py KID_BANDS). Young adults are a
-// band there too, but never an answer to "we're bringing kids".
-export const KID_BANDS = [
-  { value: 'preschool', label: 'Under 5', phrase: 'children under 5', heading: 'Babies & preschool (0–5)' },
-  { value: 'children', label: 'K–5th grade', phrase: 'kids in K–5th grade', heading: 'Children (K–5th grade)' },
-  { value: 'youth', label: '6th–12th grade', phrase: 'students in 6th–12th grade', heading: 'Youth (6th–12th grade)' },
+// What a family can ask for under "Bringing kids" (issue #126). Replaces the
+// age-band chips (preschool / children / youth) and Weekday childcare; older
+// stored preferences still normalize to the nearest options below.
+export const KIDS_OPTIONS = [
+  { value: 'during_service', label: 'During the service', phrase: 'kids programs during the service' },
+  { value: 'kids_ministry', label: 'Kids ministry', phrase: 'a kids ministry' },
+  { value: 'youth_group', label: 'Youth group', phrase: 'a youth group' },
 ]
-const BAND_VALUES = KID_BANDS.map(band => band.value)
+const KIDS_OPTION_VALUES = KIDS_OPTIONS.map(option => option.value)
+const LEGACY_BAND_MAP = {
+  preschool: ['during_service', 'kids_ministry'],
+  children: ['kids_ministry'],
+  youth: ['youth_group'],
+}
 
-export const NO_KIDS = Object.freeze({ bands: Object.freeze([]), weekday_care: false })
+export const NO_KIDS = Object.freeze([])
 export const EMPTY_PREFERENCES = Object.freeze({ languages: [], worship: [], kids: NO_KIDS })
 
-// { bands, weekday_care } from any kids value. A build before age bands
-// saved `kids: true`; that meant any age, and still does.
+// Canonical list of selected kids options from any saved `kids` value:
+//   - new array: ['during_service', 'kids_ministry', 'youth_group']
+//   - previous object: { bands, weekday_care } mapped to nearest options
+//   - original boolean: true means any of the three options
 export function kidsNeed(kids) {
-  if (kids === true) return { bands: [...BAND_VALUES], weekday_care: false }
-  if (!kids || typeof kids !== 'object') return { bands: [], weekday_care: false }
-  const bands = Array.isArray(kids.bands) ? BAND_VALUES.filter(band => kids.bands.includes(band)) : []
-  return { bands, weekday_care: kids.weekday_care === true }
+  if (kids === true) return [...KIDS_OPTION_VALUES]
+  if (Array.isArray(kids)) return KIDS_OPTION_VALUES.filter(value => kids.includes(value))
+  if (!kids || typeof kids !== 'object') return []
+  const mapped = new Set()
+  if (Array.isArray(kids.bands)) {
+    for (const band of kids.bands) {
+      for (const option of LEGACY_BAND_MAP[band] || []) mapped.add(option)
+    }
+  }
+  if (kids.weekday_care === true) mapped.add('kids_ministry')
+  return KIDS_OPTION_VALUES.filter(value => mapped.has(value))
 }
 
 function asksAboutKids(kids) {
-  const need = kidsNeed(kids)
-  return need.bands.length > 0 || need.weekday_care
+  return kidsNeed(kids).length > 0
 }
 
 function uniqueBy(values, key) {
@@ -114,19 +127,18 @@ function worshipPhrase(value) {
   return WORSHIP_STYLES.find(style => style.value === value)?.phrase ?? value
 }
 
-function bandLabel(value) {
-  return KID_BANDS.find(band => band.value === value)?.label ?? value
+export function kidsOptionLabel(value) {
+  return KIDS_OPTIONS.find(option => option.value === value)?.label ?? value
 }
 
-// "Spanish · Contemporary · Under 5 · Weekday childcare" for the summary row.
+// "Spanish · Contemporary · During the service · Youth group" for the summary row.
 export function preferenceSummary(prefs) {
-  const need = kidsNeed(prefs.kids)
-  const anyAge = need.bands.length === BAND_VALUES.length
+  const needs = kidsNeed(prefs.kids)
+  const allKids = needs.length === KIDS_OPTION_VALUES.length
   return [
     ...prefs.languages,
     ...prefs.worship.map(worshipLabel),
-    ...(anyAge ? ['Kids'] : need.bands.map(bandLabel)),
-    ...(need.weekday_care ? ['Weekday childcare'] : []),
+    ...(allKids ? ['Kids'] : needs.map(kidsOptionLabel)),
   ].join(' · ')
 }
 
@@ -143,12 +155,11 @@ export function preferencePhrase(prefs, joiner = 'or') {
   if (prefs.worship.length) {
     parts.push(`${joinWith(prefs.worship.map(worshipPhrase), joiner)} worship`)
   }
-  const need = kidsNeed(prefs.kids)
-  if (need.bands.length === BAND_VALUES.length) parts.push('a kids program')
-  else if (need.bands.length) {
-    const phrases = need.bands.map(value => KID_BANDS.find(band => band.value === value).phrase)
-    parts.push(`programs for ${joinWith(phrases, joiner)}`)
+  const needs = kidsNeed(prefs.kids)
+  if (needs.length === KIDS_OPTION_VALUES.length) parts.push('a kids program')
+  else if (needs.length) {
+    const phrases = needs.map(value => KIDS_OPTIONS.find(option => option.value === value).phrase)
+    parts.push(joinWith(phrases, joiner))
   }
-  if (need.weekday_care) parts.push('weekday childcare')
   return joinWith(parts, joiner)
 }

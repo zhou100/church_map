@@ -38,7 +38,7 @@ function Distance({ church }) {
   return <span className="card-distance"><Icon name="pin" size={13} /> {label}</span>
 }
 
-function CardBody({ church, showDistance, showLocation, fitReason }) {
+function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown }) {
   const extracted = church.extracted_tags || {}
   const extractedValues = Object.values(extracted)
   const hasWebsiteInsights = Boolean(
@@ -106,17 +106,19 @@ function CardBody({ church, showDistance, showLocation, fitReason }) {
           ))}
         </div>
       )}
-      {programs.length > 0 && (
+      {programs.length > 0 ? (
         <p className="card-programs">
           <span className="website-card-source">Kids · from their website</span>
           <span>{programs.join(' · ')}</span>
         </p>
-      )}
+      ) : kidsUnknown ? (
+        <p className="card-programs card-programs-unknown">{kidsUnknown}</p>
+      ) : null}
     </div>
   )
 }
 
-function ChurchCard({ church, showDistance = false, showLocation = false, fitReason = '', onSelect }) {
+function ChurchCard({ church, showDistance = false, showLocation = false, fitReason = '', kidsUnknown = '', onSelect }) {
   const accentColor = denomAccentColor(church.denomination)
   const sharedStyle = { borderLeft: `5px solid ${accentColor}` }
 
@@ -132,14 +134,14 @@ function ChurchCard({ church, showDistance = false, showLocation = false, fitRea
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(church.id) }
         }}
       >
-        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} />
+        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} />
       </div>
     )
   }
 
   return (
     <Link to={`/church/${church.id}`} className="church-card" style={sharedStyle}>
-      <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} />
+      <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} />
     </Link>
   )
 }
