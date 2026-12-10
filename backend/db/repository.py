@@ -213,30 +213,58 @@ def _city_center(axis: str) -> str:
 # frontend/src/churchProfile.js KIDS_PROGRAM; \y is Postgres's \b.
 _KIDS_PROGRAM = r"\y(kids?|child|children'?s?|youth|nursery|sunday school|vbs|vacation bible school)\y"
 
-# The age bands a family can ask for (frontend/src/preferences.js KID_BANDS).
-# young_adult is a church_programs band too, but never answers a kids question.
+# Family kids options (frontend/src/preferences.js KIDS_OPTIONS, issue #126).
+KIDS_OPTIONS = ("during_service", "kids_ministry", "youth_group")
+
+# Legacy age bands still accepted via `prefer_kids_band` and old saved prefs.
 KID_BANDS = ("preschool", "children", "youth")
 
+_LEGACY_BAND_MAP = {
+    "preschool": ("during_service", "kids_ministry"),
+    "children": ("kids_ministry",),
+    "youth": ("youth_group",),
+}
 
-def kids_preference(kids: Any) -> tuple[list[str], bool]:
-    """(bands, weekday_care) from `prefs["kids"]`. The pre-band `True` (an old
-    saved preference or `prefer_kids=true`) means any age band."""
+_KIDS_OPTION_SQL = {
+    "during_service": "p.program_type = 'during_service'",
+    "kids_ministry": (
+        "(p.age_bands && ARRAY['preschool', 'children']::text[]"
+        " OR (cardinality(p.age_bands) = 0 AND p.program_type IS DISTINCT FROM 'during_service'))"
+    ),
+    "youth_group": "'youth' = ANY(p.age_bands)",
+}
+
+
+def kids_preference(kids: Any) -> list[str]:
+    """Canonical kids options from `prefs["kids"]`. Accepts the new list of
+    options (`during_service`, `kids_ministry`, `youth_group`), the previous
+    `{bands, weekday_care}` shape, or the original boolean `True` (all three)."""
     if kids is True:
-        return list(KID_BANDS), False
-    if not isinstance(kids, dict):
-        return [], False
-    bands = [b for b in KID_BANDS if b in (kids.get("bands") or [])]
-    return bands, kids.get("weekday_care") is True
+        return list(KIDS_OPTIONS)
+    if isinstance(kids, (list, tuple)):
+        selected = set(kids)
+        return [opt for opt in KIDS_OPTIONS if opt in selected]
+    if isinstance(kids, dict):
+        mapped: set[str] = set()
+        for band in kids.get("bands") or []:
+            mapped.update(_LEGACY_BAND_MAP.get(band, ()))
+        if kids.get("weekday_care") is True:
+            mapped.add("kids_ministry")
+        return [opt for opt in KIDS_OPTIONS if opt in mapped]
+    return []
 
 
 def fit_sql(prefs: dict) -> tuple[str, list]:
     """How much preference evidence a church has, the same number as `fitScore`
     in churchProfile.js: one point each for a language from verified facts or
-    website extraction (never name guesses), the extracted worship style, the
-    asked-for age band, and weekday care. A kids program whose page states an
-    asked-for band is one point; one that states no ages, or a verified,
-    extracted or highly rated kids program (backend/utils.py compute_tags), is
-    half a point. A program for other ages is not evidence either way.
+    website extraction (never name guesses), the extracted worship style, and
+    the asked-for kids options (During the service, Kids ministry, Youth group).
+    A church with `church_programs` rows matching any selected kids option gets
+    one point; a church with `church_programs` rows that do not match gets 0
+    (known mismatch is never boosted above unknown). A church with no
+    `church_programs` rows yet but with verified, extracted or highly rated
+    kids evidence (backend/utils.py compute_tags) gets half a point; a church
+    with no program data gets 0 (never negative).
     Needs the `_DIM_SELECT` review join and GROUP BY."""
     parts, params = [], []
     languages = [l.strip().lower() for l in prefs.get("languages") or [] if l.strip()]
@@ -253,30 +281,21 @@ def fit_sql(prefs: dict) -> tuple[str, list]:
     if prefs.get("worship"):
         parts.append("CASE WHEN c.extracted_tags->>'worship_style' = ANY(%s) THEN 1 ELSE 0 END")
         params.append(list(prefs["worship"]))
-    bands, weekday_care = kids_preference(prefs.get("kids"))
-    if bands:
+    kids_options = kids_preference(prefs.get("kids"))
+    if kids_options:
+        match_clause = " OR ".join(_KIDS_OPTION_SQL[opt] for opt in kids_options)
         parts.append(
-            "CASE WHEN EXISTS (SELECT 1 FROM church_programs p"
-            "  WHERE p.church_id = c.church_id AND p.age_bands && %s::text[]) THEN 1"
-            " WHEN EXISTS (SELECT 1 FROM church_programs p"
-            "  WHERE p.church_id = c.church_id AND cardinality(p.age_bands) = 0)"
-            " OR BTRIM(COALESCE(c.kids_program, '')) <> ''"
-            " OR (jsonb_typeof(c.extracted_tags->'programs') = 'array' AND EXISTS ("
-            "  SELECT 1 FROM jsonb_array_elements(c.extracted_tags->'programs') program"
-            "   WHERE jsonb_typeof(program) = 'string' AND program #>> '{}' ~* %s))"
-            " OR (COUNT(r.review_id) >= 3 AND AVG(r.childrens_programs) > 4.0)"
-            " THEN 0.5 ELSE 0 END"
+            f"CASE WHEN EXISTS (SELECT 1 FROM church_programs p"
+            f"  WHERE p.church_id = c.church_id AND ({match_clause})) THEN 1"
+            f" WHEN NOT EXISTS (SELECT 1 FROM church_programs p WHERE p.church_id = c.church_id)"
+            f"  AND (BTRIM(COALESCE(c.kids_program, '')) <> ''"
+            f"   OR (jsonb_typeof(c.extracted_tags->'programs') = 'array' AND EXISTS ("
+            f"    SELECT 1 FROM jsonb_array_elements(c.extracted_tags->'programs') program"
+            f"     WHERE jsonb_typeof(program) = 'string' AND program #>> '{{}}' ~* %s))"
+            f"   OR (COUNT(r.review_id) >= 3 AND AVG(r.childrens_programs) > 4.0))"
+            f" THEN 0.5 ELSE 0 END"
         )
-        params += [bands, _KIDS_PROGRAM]
-    if weekday_care:
-        # Care for the asked-for ages, or for ages the page doesn't state.
-        parts.append(
-            "CASE WHEN EXISTS (SELECT 1 FROM church_programs p"
-            "  WHERE p.church_id = c.church_id AND p.program_type = 'weekday_care'"
-            "   AND (cardinality(%s::text[]) = 0 OR cardinality(p.age_bands) = 0"
-            "        OR p.age_bands && %s::text[])) THEN 1 ELSE 0 END"
-        )
-        params += [bands, bands]
+        params.append(_KIDS_PROGRAM)
     return ("(" + " + ".join(parts) + ")::float8" if parts else "0::float8"), params
 
 

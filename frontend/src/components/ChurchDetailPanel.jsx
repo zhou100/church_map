@@ -31,7 +31,7 @@ function ReviewCard({ review }) {
   )
 }
 
-export default function ChurchDetailPanel({ churchId, onBack, onSelect }) {
+export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect }) {
   const [church, setChurch] = useState(null)
   const [reviewData, setReviewData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -188,7 +188,7 @@ export default function ChurchDetailPanel({ churchId, onBack, onSelect }) {
               )}
             </div>
 
-            <ProgramsSection church={church} />
+            <ProgramsSection church={church} prefs={prefs} />
 
             {enrichData?.photos?.length > 0 && (
               <div className="detail-photos" style={{ marginTop: '1rem' }}>

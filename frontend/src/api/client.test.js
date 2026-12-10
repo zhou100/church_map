@@ -4,7 +4,7 @@ import { listChurches } from './client.js'
 import { zeroMatchSentence } from '../churchProfile.js'
 import { apiRequest, queryFromParams } from '../searchScope.js'
 
-const prefs = { languages: ['Vietnamese'], worship: [], kids: { bands: ['youth', 'preschool'], weekday_care: true } }
+const prefs = { languages: ['Vietnamese'], worship: [], kids: ['during_service', 'youth_group'] }
 
 function capture(t, page = []) {
   const urls = []
@@ -28,13 +28,26 @@ test('a city search asks for one page of the city, never every page', async t =>
   for (const key of ['radius_miles', 'lat', 'lon', 'prefer_language']) assert.equal(urls[0].has(key), false)
 })
 
-test('an old saved kids: true asks for every age band', async t => {
+test('an old saved kids: true asks for every kids option', async t => {
   const urls = capture(t)
   const query = { ...queryFromParams(new URLSearchParams('city=Fresno&state=CA')), sort: 'forYou' }
   const { search, options } = apiRequest(query, { languages: [], worship: [], kids: true })
   await listChurches(search, { ...options, limit: 20 })
-  assert.deepEqual(urls[0].getAll('prefer_kids_band'), ['preschool', 'children', 'youth'])
+  assert.deepEqual(urls[0].getAll('prefer_kids_need'), ['during_service', 'kids_ministry', 'youth_group'])
+  assert.equal(urls[0].has('prefer_kids_band'), false)
   assert.equal(urls[0].has('prefer_weekday_care'), false)
+})
+
+test('old saved bands and weekday_care map to prefer_kids_need', async t => {
+  const urls = capture(t)
+  const query = { ...queryFromParams(new URLSearchParams('city=Fresno&state=CA')), sort: 'forYou' }
+  const { search, options } = apiRequest(query, {
+    languages: [],
+    worship: [],
+    kids: { bands: ['youth'], weekday_care: true },
+  })
+  await listChurches(search, { ...options, limit: 20 })
+  assert.deepEqual(urls[0].getAll('prefer_kids_need'), ['kids_ministry', 'youth_group'])
 })
 
 test('For you sends preferences so the server ranks the whole city before page one', async t => {
@@ -44,8 +57,9 @@ test('For you sends preferences so the server ranks the whole city before page o
   await listChurches(search, { ...options, limit: 20, offset: 40 })
   assert.equal(urls[0].get('sort'), 'for_you')
   assert.deepEqual(urls[0].getAll('prefer_language'), ['Vietnamese'])
-  assert.deepEqual(urls[0].getAll('prefer_kids_band'), ['preschool', 'youth'])
-  assert.equal(urls[0].get('prefer_weekday_care'), 'true')
+  assert.deepEqual(urls[0].getAll('prefer_kids_need'), ['during_service', 'youth_group'])
+  assert.equal(urls[0].has('prefer_kids_band'), false)
+  assert.equal(urls[0].has('prefer_weekday_care'), false)
   assert.equal(urls[0].has('prefer_kids'), false)
   assert.equal(urls[0].get('offset'), '40')
   // A known visitor location stays out of a city request: the city is the

@@ -15,6 +15,7 @@ import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/
 import { buildChurchSeo } from '../seo/church'
 import DenominationLabel from '../components/DenominationLabel'
 import { denominationLabel } from '../churchProfile'
+import { EMPTY_PREFERENCES, loadPreferences } from '../preferences'
 
 function Stars({ rating }) {
   if (rating == null) return <span className="stars">—</span>
@@ -48,6 +49,11 @@ export default function ChurchDetail() {
   const [similarError, setSimilarError] = useState(null)
   const [enrichData, setEnrichData] = useState(null)
   const [photoIdx, setPhotoIdx] = useState(0)
+  const [prefs, setPrefs] = useState(EMPTY_PREFERENCES)
+
+  useEffect(() => {
+    setPrefs(loadPreferences())
+  }, [])
 
   async function fetchChurch() {
     try {
@@ -227,7 +233,7 @@ export default function ChurchDetail() {
               )}
             </div>
 
-            <ProgramsSection church={church} />
+            <ProgramsSection church={church} prefs={prefs} />
 
             {enrichData?.photos?.length > 0 && (
               <div className="detail-photos">

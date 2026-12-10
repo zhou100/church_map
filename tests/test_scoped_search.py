@@ -34,8 +34,25 @@ def test_bad_scope_requests_fail_before_database_access():
         ("city=A&state=ZZ&sort=for_you&prefer_language=" + "x" * 41, 400),
         ("city=A&state=ZZ&sort=for_you&prefer_kids_band=teens", 400),
         ("city=A&state=ZZ&sort=for_you&prefer_kids_band=young_adult", 400),
+        ("city=A&state=ZZ&sort=for_you&prefer_kids_need=weekday_care", 400),
+        ("city=A&state=ZZ&sort=for_you&prefer_kids_need=preschool", 400),
     ]:
         assert client.get("/churches?" + query).status_code == status, query
+
+
+def test_kids_preference_maps_new_and_legacy_shapes():
+    from backend.db.repository import kids_preference
+
+    assert kids_preference(True) == ["during_service", "kids_ministry", "youth_group"]
+    assert kids_preference(False) == []
+    assert kids_preference(None) == []
+    assert kids_preference(["youth_group", "during_service", "invalid"]) == ["during_service", "youth_group"]
+    assert kids_preference({"bands": ["preschool"], "weekday_care": False}) == ["during_service", "kids_ministry"]
+    assert kids_preference({"bands": ["children"], "weekday_care": False}) == ["kids_ministry"]
+    assert kids_preference({"bands": ["youth"], "weekday_care": False}) == ["youth_group"]
+    assert kids_preference({"bands": [], "weekday_care": True}) == ["kids_ministry"]
+    assert kids_preference({"bands": ["youth"], "weekday_care": True}) == ["kids_ministry", "youth_group"]
+    assert kids_preference({"bands": ["young_adult"], "weekday_care": False}) == []
 
 
 def run(body):
@@ -147,31 +164,67 @@ def test_for_you_ranks_the_whole_scope_before_paging():
 
 
 @pg
-def test_for_you_finds_an_age_band_match_beyond_page_one_and_without_coordinates():
+def test_for_you_finds_a_kids_option_match_beyond_page_one_and_without_coordinates():
     async def body(con, repo):
         for i in range(24):
             await insert(con, f"kb filler {i:02}", lat=0.001 * (i + 1))
         vague = await insert(con, "kb vague kids", lat=0.0005, kids_program="Kids ministry")
-        youth = await insert(con, "kb youth only", lat=0.0006)
+        youth = await insert(con, "kb youth only", lat=0.0006, extracted_tags={"programs": ["Youth group"]})
         await insert_program(con, youth, "other", ["youth"])
         college = await insert(con, "kb college", lat=0.0007)
         await insert_program(con, college, "other", ["young_adult"])
-        far = await insert(con, "kb far preschool", lat=0.4)
-        await insert_program(con, far, "during_service", ["preschool"])
-        unmapped = await insert(con, "kb unmapped daycare")
-        await insert_program(con, unmapped, "weekday_care", ["preschool"])
+        far = await insert(con, "kb far promiseland", lat=0.4)
+        await insert_program(con, far, None, [], name="Promiseland")
+        unmapped = await insert(con, "kb unmapped preschool")
+        await insert_program(con, unmapped, "during_service", ["preschool"])
         nearest = await repo.list_scoped(city="Scopeville", state="ZZ", origin=(0.0, -140.0),
                                          sort="nearest", limit=20, offset=0)
         assert far not in {r["id"] for r in nearest} and unmapped not in {r["id"] for r in nearest}
         kwargs = dict(city="Scopeville", state="ZZ", origin=(0.0, -140.0), sort="for_you",
-                      prefs={"kids": {"bands": ["preschool"], "weekday_care": True}})
+                      prefs={"kids": ["kids_ministry"]})
         first = await repo.list_scoped(limit=20, offset=0, **kwargs)
-        # Daycare for the stated band (2) > stated band (1) > ages unknown (0.5) > other ages (0).
-        assert [r["name"] for r in first[:3]] == ["kb unmapped daycare", "kb far preschool", "kb vague kids"]
-        assert first[0]["distance_miles"] is None
+        # Matching kids_ministry (1) > unparsed legacy evidence (0.5) > mismatch or unknown (0).
+        assert set(r["name"] for r in first[:2]) == {"kb far promiseland", "kb unmapped preschool"}
+        assert first[2]["name"] == "kb vague kids"
+        assert next(r for r in first if r["name"] == "kb unmapped preschool")["distance_miles"] is None
         scores = {r["name"]: r["fit_score"] for r in await all_pages(repo, 20, **kwargs)}
         assert scores["kb youth only"] == 0 and scores["kb college"] == 0
         assert len(scores) == 29  # ranking, never filtering
+    run(body)
+
+
+@pg
+def test_for_you_unknown_program_not_ranked_below_known_mismatch():
+    async def body(con, repo):
+        # Equal profile completeness (profile_score = 3); the unknown church is closer than the known mismatches.
+        unknown = await insert(
+            con, "unk no program info", lat=0.01, website_summary="A parish.",
+            extracted_tags={"worship_style": "contemporary"},
+        )
+        mismatch = await insert(
+            con, "unk youth mismatch", lat=0.05, website_summary="A parish.",
+            extracted_tags={"worship_style": "contemporary"},
+        )
+        await insert_program(con, mismatch, "other", ["youth"], name="Youth Group")
+        mismatch_with_tag = await insert(
+            con, "unk youth mismatch with tag", lat=0.05, website_summary="A parish.",
+            extracted_tags={"programs": ["Youth group"]},
+        )
+        await insert_program(con, mismatch_with_tag, "other", ["youth"], name="Youth Group")
+
+        rows = await repo.list_scoped(
+            city="Scopeville", state="ZZ", origin=(0.0, -140.0), sort="for_you",
+            prefs={"kids": ["kids_ministry"]}, limit=10, offset=0,
+        )
+        by_id = {r["id"]: r for r in rows}
+        # Unknown is never penalized, and a known mismatch never gets a 0.5 fallback boost.
+        assert by_id[unknown]["fit_score"] == 0
+        assert by_id[mismatch]["fit_score"] == 0
+        assert by_id[mismatch_with_tag]["fit_score"] == 0
+        # Equal profile_score -> closer unknown church ranks ahead of both farther known mismatches.
+        names = [r["name"] for r in rows]
+        assert names.index("unk no program info") < names.index("unk youth mismatch")
+        assert names.index("unk no program info") < names.index("unk youth mismatch with tag")
     run(body)
 
 

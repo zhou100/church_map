@@ -12,6 +12,7 @@ import {
   fitReason,
   hasWebsiteProfile,
   isStartingPoint,
+  kidsProgramUnknownNote,
   pickStartingPoints,
   rankForYou,
   zeroMatchSentence,
@@ -319,12 +320,14 @@ export default function Landing({ exampleChurch }) {
                           <DenominationLabel church={church} fallback="Church" />
                           {hasWebsiteProfile(church) && <> · <Icon name="check" size={12} /> Website read</>}
                         </span>
-                        {fitReason(church, prefs) && (
+                        {fitReason(church, prefs) ? (
                           <span className="pick-fit">
                             <Icon name="check" size={12} />
                             {fitReason(church, prefs)}
                           </span>
-                        )}
+                        ) : kidsProgramUnknownNote(church, prefs) ? (
+                          <span className="pick-unknown">{kidsProgramUnknownNote(church, prefs)}</span>
+                        ) : null}
                       </a>
                     </li>
                   ))}

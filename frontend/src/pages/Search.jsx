@@ -6,7 +6,7 @@ import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
 import { detectLocation, getSearchCenter, listChurches, takeSearchPrefetch } from '../api/client'
-import { cityLanguageChips, fitReason, zeroMatchSentence } from '../churchProfile'
+import { cityLanguageChips, fitReason, kidsProgramUnknownNote, zeroMatchSentence } from '../churchProfile'
 import { EMPTY_PREFERENCES, hasPreferences, loadPreferences, savePreferences } from '../preferences'
 import {
   EMPTY_RESULTS,
@@ -485,6 +485,7 @@ export default function Search() {
               <Suspense fallback={<div className="loading" style={{ padding: '2rem 0' }}>Loading…</div>}>
                 <ChurchDetailPanel
                   churchId={selectedChurchId}
+                  prefs={prefs}
                   onBack={() => { setSelectedChurchId(null); setHoveredId(null) }}
                   onSelect={handleSelectChurch}
                 />
@@ -548,6 +549,7 @@ export default function Search() {
                             showDistance={isLocation}
                             showLocation={scope.kind !== 'city'}
                             fitReason={fitReason(c, prefs)}
+                            kidsUnknown={kidsProgramUnknownNote(c, prefs)}
                             onSelect={handleSelectChurch}
                           />
                         </div>

@@ -9,6 +9,8 @@ import {
   fitScore,
   fitSignals,
   isChurch,
+  kidsFitSummary,
+  kidsProgramUnknownNote,
   programGroups,
   programHighlights,
   isStartingPoint,
@@ -144,53 +146,98 @@ const KIDS_CHURCH = { program_type: 'during_service', age_bands: ['children'], n
 const YOUTH = { program_type: 'other', age_bands: ['youth'], name_stated: 'Youth Group' }
 const COLLEGE = { program_type: 'other', age_bands: ['young_adult'], name_stated: 'College & Career' }
 const AWANA = { program_type: 'other', age_bands: ['preschool', 'children', 'youth'], name_stated: 'AWANA' }
-const VAGUE = { program_type: null, age_bands: [], name_stated: 'Kids Ministry' }
+const PROMISELAND = { program_type: null, age_bands: [], name_stated: 'Promiseland' }
+const DURING_UNNAMED = { program_type: 'during_service', age_bands: [], name_stated: null }
 const PRESCHOOL = { program_type: 'weekday_care', age_bands: ['preschool'], name_stated: 'Grace Preschool' }
 
-test('a stated age band answers that band; other bands and young adults do not', () => {
-  const under5 = prefs({ kids: { bands: ['preschool'], weekday_care: false } })
-  const row = church({ name: 'Grace', kids_programs: [YOUTH, NURSERY] })
-  assert.equal(fitScore(row, under5), 1)
-  assert.equal(fitReason(row, under5), 'Little Lambs Nursery (Under 5) (from website)')
-  assert.equal(fitScore(church({ name: 'Y', kids_programs: [YOUTH] }), under5), 0)
-  assert.equal(fitScore(church({ name: 'C', kids_programs: [COLLEGE] }), prefs({ kids: { bands: ['youth'] } })), 0)
-  assert.equal(fitScore(church({ name: 'V', kids_programs: [VAGUE] }), under5), 0.5)
-  assert.equal(fitReason(church({ name: 'V', kids_programs: [VAGUE] }), under5),
-    'Kids program, ages not stated (from website)')
-  // A stated band outranks a verified program of unknown ages.
-  const rows = [church({ name: 'verified', kids_program: 'Sunday school' }), church({ name: 'stated', kids_programs: [AWANA] })]
-  assert.deepEqual(rankForYou(rows, under5).map(c => c.name), ['stated', 'verified'])
+test('each kids option matches its rule and quotes the matched option and program name', () => {
+  const during = prefs({ kids: ['during_service'] })
+  const kidsMin = prefs({ kids: ['kids_ministry'] })
+  const youth = prefs({ kids: ['youth_group'] })
+
+  // During the service matches program_type = 'during_service', with or without age bands.
+  const nurseryChurch = church({ name: 'Grace', kids_programs: [YOUTH, NURSERY] })
+  assert.equal(fitScore(nurseryChurch, during), 1)
+  assert.equal(fitReason(nurseryChurch, during), 'During the service: Little Lambs Nursery (from website)')
+  assert.equal(kidsFitSummary(nurseryChurch, during), 'During the service: Little Lambs Nursery (from website)')
+  assert.equal(fitScore(church({ name: 'Unnamed', kids_programs: [DURING_UNNAMED] }), during), 1)
+  assert.equal(fitReason(church({ name: 'Unnamed', kids_programs: [DURING_UNNAMED] }), during),
+    'During the service (from website)')
+  assert.equal(fitScore(church({ name: 'OtherOnly', kids_programs: [AWANA] }), during), 0)
+
+  // Kids ministry matches preschool/children OR empty age_bands when program_type != during_service.
+  const promiselandChurch = church({ name: 'Willow', kids_programs: [PROMISELAND] })
+  assert.equal(fitScore(promiselandChurch, kidsMin), 1)
+  assert.equal(fitReason(promiselandChurch, kidsMin), 'Kids ministry: Promiseland (from website)')
+  assert.equal(kidsFitSummary(promiselandChurch, kidsMin), 'Kids ministry: Promiseland (from website)')
+  assert.equal(fitScore(church({ name: 'DuringNoBand', kids_programs: [DURING_UNNAMED] }), kidsMin), 0)
+  assert.equal(fitScore(church({ name: 'YouthOnly', kids_programs: [YOUTH] }), kidsMin), 0)
+  assert.equal(fitScore(church({ name: 'WeekdayPreschool', kids_programs: [PRESCHOOL] }), kidsMin), 1)
+
+  // Youth group matches youth band only, never young adults or no-band kids ministry.
+  assert.equal(fitScore(church({ name: 'Y', kids_programs: [YOUTH] }), youth), 1)
+  assert.equal(fitReason(church({ name: 'Y', kids_programs: [YOUTH] }), youth), 'Youth group: Youth Group (from website)')
+  assert.equal(fitScore(church({ name: 'C', kids_programs: [COLLEGE] }), youth), 0)
+  assert.equal(fitScore(promiselandChurch, youth), 0)
+
+  // Multi-select names each matched option (preferring distinct named programs) and counts once for kids.
+  const both = prefs({ kids: ['during_service', 'youth_group'] })
+  assert.equal(fitScore(nurseryChurch, both), 1)
+  assert.equal(fitReason(nurseryChurch, both),
+    'During the service: Little Lambs Nursery (from website) · Youth group: Youth Group (from website)')
+
+  // A structured program match outranks older unparsed evidence.
+  const rows = [church({ name: 'verified', kids_program: 'Sunday school' }), church({ name: 'stated', kids_programs: [PROMISELAND] })]
+  assert.deepEqual(rankForYou(rows, kidsMin).map(c => c.name), ['stated', 'verified'])
 })
 
-test('weekday childcare is its own question', () => {
-  const care = prefs({ kids: { bands: ['preschool'], weekday_care: true } })
-  assert.equal(fitScore(church({ name: 'P', kids_programs: [PRESCHOOL] }), care), 2)
-  assert.equal(fitScore(church({ name: 'N', kids_programs: [NURSERY] }), care), 1)
-  assert.equal(fitScore(church({ name: 'A', kids_programs: [{ ...PRESCHOOL, age_bands: ['youth'] }] }), care), 0)
-  assert.equal(fitScore(church({ name: 'U', kids_programs: [{ ...PRESCHOOL, age_bands: [] }] }), care), 1.5)
-  assert.equal(fitScore(church({ name: 'any', kids_programs: [{ ...PRESCHOOL, age_bands: ['youth'] }] }),
-    prefs({ kids: { bands: [], weekday_care: true } })), 1)
+test('unknown program data never ranks below a known mismatch and says No program info yet', () => {
+  const kidsMin = prefs({ kids: ['kids_ministry'] })
+  const unknown = church({ name: 'Unknown Parish', website_summary: 'A neighborhood church.' })
+  const mismatch = church({
+    name: 'Youth Only',
+    website_summary: 'A neighborhood church.',
+    extracted_tags: { programs: ['Youth group'] },
+    kids_programs: [YOUTH],
+  })
+  const collegeOnly = church({ name: 'College Only', kids_programs: [COLLEGE] })
+
+  // Both score 0: a known mismatch never gets boosted above unknown via extracted_tags.
+  assert.equal(fitScore(unknown, kidsMin), 0)
+  assert.equal(fitScore(mismatch, kidsMin), 0)
+  assert.deepEqual(rankForYou([unknown, mismatch], kidsMin).map(c => c.name), ['Unknown Parish', 'Youth Only'])
+
+  // Copy: "No program info yet" only when kids option is picked and church has no kids/youth program data.
+  assert.equal(kidsProgramUnknownNote(unknown, kidsMin), 'No program info yet')
+  assert.equal(kidsProgramUnknownNote(collegeOnly, kidsMin), 'No program info yet')
+  assert.equal(kidsProgramUnknownNote(mismatch, kidsMin), '')
+  assert.equal(kidsProgramUnknownNote(church({ name: 'V', kids_program: 'Sunday school' }), kidsMin), '')
+  assert.equal(kidsProgramUnknownNote(unknown, EMPTY_PREFERENCES), '')
 })
 
-test('cards name one program per family age band; young adults stay on the detail page', () => {
+test('cards name one program per family option and quote program names; young adults stay on the detail page', () => {
   assert.deepEqual(programHighlights(church({ name: 'G', kids_programs: [YOUTH, COLLEGE, NURSERY, KIDS_CHURCH] })),
-    ['Under 5: Little Lambs Nursery', 'K–5: Kids Church', '6–12: Youth Group'])
-  assert.deepEqual(programHighlights(church({ name: 'V', kids_programs: [VAGUE, COLLEGE] })), ['Kids program (ages not stated)'])
-  assert.deepEqual(programHighlights(church({ name: 'A', kids_programs: [AWANA, YOUTH] })), ['Under 5: AWANA', '6–12: Youth Group'])
+    ['During the service: Little Lambs Nursery', 'Kids ministry: Kids Church', 'Youth group: Youth Group'])
+  assert.deepEqual(programHighlights(church({ name: 'V', kids_programs: [PROMISELAND, COLLEGE] })),
+    ['Kids ministry: Promiseland'])
+  assert.deepEqual(programHighlights(church({ name: 'D', kids_programs: [DURING_UNNAMED] })),
+    ['During the service'])
+  assert.deepEqual(programHighlights(church({ name: 'A', kids_programs: [AWANA, YOUTH] })),
+    ['Kids ministry: AWANA', 'Youth group: Youth Group'])
   assert.deepEqual(programHighlights(church({ name: 'T', kids_programs: [{ program_type: 'weekday_care', age_bands: ['preschool'] }] })),
-    ['Under 5: Weekday childcare or school'])
+    ['Kids ministry: Weekday childcare or school'])
   assert.deepEqual(programHighlights(church({ name: 'none' })), [])
   assert.deepEqual(programHighlights(church({ name: 'junk', kids_programs: 'Nursery' })), [])
 })
 
-test('the detail page groups by youngest band and keeps young adults separate', () => {
-  const groups = programGroups(church({ name: 'G', kids_programs: [COLLEGE, YOUTH, VAGUE, AWANA, KIDS_CHURCH,
+test('the detail page groups by youngest band, keeps young adults separate, and still shows weekday care', () => {
+  const groups = programGroups(church({ name: 'G', kids_programs: [COLLEGE, YOUTH, PROMISELAND, AWANA, KIDS_CHURCH, PRESCHOOL,
     { ...YOUTH, age_bands: ['youth', 'young_adult'], name_stated: 'Youth & Young Adults' }] }))
   assert.deepEqual(groups.map(g => [g.key, g.programs.map(p => p.name_stated)]), [
-    ['preschool', ['AWANA']],
+    ['preschool', ['AWANA', 'Grace Preschool']],
     ['children', ['Kids Church']],
     ['youth', ['Youth Group', 'Youth & Young Adults']],
-    ['unstated', ['Kids Ministry']],
+    ['unstated', ['Promiseland']],
     ['young_adult', ['College & Career']],
   ])
 })
