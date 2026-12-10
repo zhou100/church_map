@@ -1732,6 +1732,10 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   background: var(--warning-bg);
   color: var(--warning);
 }
+.pipeline-badge.status-unknown {
+  background: var(--surface);
+  color: var(--text-2);
+}
 .pipeline-body {
   padding: 0 20px 20px;
   border-top: 1px solid var(--border);
@@ -1783,6 +1787,10 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 }
 .stage-delayed {
   color: var(--warning);
+  font-weight: 600;
+}
+.stage-unknown {
+  color: var(--text-2);
   font-weight: 600;
 }
 .stage-time {

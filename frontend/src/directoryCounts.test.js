@@ -6,7 +6,9 @@ import {
   extractCoverage,
   formatCount,
   formatUtcTimestamp,
+  pipelineHealth,
   pipelineStages,
+  statusCounts,
 } from './directoryCounts.js'
 
 const WHOLE_TABLE = { total: 134377, with_website: 9032, with_website_pct: 6.7, with_summary: 6008 }
@@ -77,4 +79,25 @@ test('pipelineStages returns ordered stage freshness with UTC timestamps', () =>
     { name: 'tag', label: 'Tag', stale: false, lastProgress: null },
   ])
   assert.deepEqual(pipelineStages(null), [])
+})
+
+test('statusCounts keeps missing or malformed fields null instead of 0', () => {
+  assert.deepEqual(statusCounts(null), {
+    total: null, withWebsite: null, withWebsitePct: null, withSummary: null,
+  })
+  assert.deepEqual(statusCounts({ churches: { total: 5, with_website: '9', with_summary: -1 } }), {
+    total: 5, withWebsite: null, withWebsitePct: null, withSummary: null,
+  })
+  assert.deepEqual(statusCounts({ churches: { ...WHOLE_TABLE, visible: { total: 0, with_summary: 0 } } }), {
+    total: 0, withWebsite: null, withWebsitePct: null, withSummary: 0,
+  })
+})
+
+test('pipelineHealth and stage staleness are unknown unless the API says true or false', () => {
+  assert.equal(pipelineHealth(undefined), null)
+  assert.equal(pipelineHealth({}), null)
+  assert.equal(pipelineHealth({ pipeline_ok: 'yes' }), null)
+  assert.equal(pipelineHealth({ pipeline_ok: false }), false)
+  assert.equal(pipelineHealth({ pipeline_ok: true }), true)
+  assert.equal(pipelineStages({ stages: { fetch: {} } })[0].stale, null)
 })

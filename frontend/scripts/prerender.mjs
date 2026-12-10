@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { renderLanding } from './renderLanding.js'
 import { renderStatus } from './renderStatus.js'
+import { loadStatsOrNull } from './prerenderStats.js'
 
 const SITE_NAME = 'ChurchMap'
 const SITE_URL = process.env.VITE_SITE_URL || 'https://churchmap.vercel.app'
@@ -172,7 +173,7 @@ try {
   const { buildStatusSeo } = await server.ssrLoadModule('/src/directoryCounts.js')
   const [exampleChurch, stats] = await Promise.all([
     fetchJson(`/api/churches/${EXAMPLE_CHURCH_ID}`),
-    fetchJson('/api/stats'),
+    loadStatsOrNull(fetchJson),
   ])
   const profiles = await loadPrerenderProfiles(exampleChurch)
   const distUrl = new URL('../dist/', import.meta.url)

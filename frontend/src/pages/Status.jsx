@@ -4,11 +4,43 @@ import Seo from '../components/Seo'
 import { getStats } from '../api/client'
 import {
   buildStatusSeo,
-  directoryCounts,
   formatCount,
   formatUtcTimestamp,
+  pipelineHealth,
   pipelineStages,
+  statusCounts,
 } from '../directoryCounts'
+
+const UNKNOWN = 'Unknown'
+
+function countText(value) {
+  return value === null ? UNKNOWN : formatCount(value)
+}
+
+function healthClass(ok) {
+  if (ok === null) return 'status-unknown'
+  return ok ? 'status-good' : 'status-warning'
+}
+
+function healthIcon(ok) {
+  if (ok === null) return null
+  return ok ? 'check' : 'clock'
+}
+
+function healthLabel(ok) {
+  if (ok === null) return UNKNOWN
+  return ok ? 'Healthy' : 'Delayed'
+}
+
+function stageClass(stale) {
+  if (stale === null) return 'stage-unknown'
+  return stale ? 'stage-delayed' : 'stage-ok'
+}
+
+function stageLabel(stale) {
+  if (stale === null) return UNKNOWN
+  return stale ? 'Delayed' : 'On schedule'
+}
 
 export default function Status({ initialStats = null }) {
   const [stats, setStats] = useState(initialStats)
@@ -23,13 +55,13 @@ export default function Status({ initialStats = null }) {
       .catch(err => setError(err.message || 'Coverage is temporarily unavailable'))
   }, [])
 
-  const directory = stats && directoryCounts(stats.churches)
+  const directory = statusCounts(stats)
   const seo = buildStatusSeo(stats)
   const updatedAt = stats && formatUtcTimestamp(stats.generated_at)
   const ttlMinutes = stats?.cache_ttl_seconds
     ? Math.round(stats.cache_ttl_seconds / 60)
     : null
-  const pipelineOk = Boolean(stats?.crawl?.pipeline_ok)
+  const pipelineOk = pipelineHealth(stats?.crawl)
   const stages = stats ? pipelineStages(stats.crawl) : []
   const extracted = typeof stats?.churches?.extracted === 'number' ? stats.churches.extracted : null
   const stale = typeof stats?.extraction?.stale === 'number' ? stats.extraction.stale : null
@@ -55,16 +87,18 @@ export default function Status({ initialStats = null }) {
           <div className="status-grid">
             <article>
               <span>Churches known</span>
-              <strong>{formatCount(directory.total)}</strong>
+              <strong>{countText(directory.total)}</strong>
             </article>
             <article>
               <span>Websites recorded</span>
-              <strong>{formatCount(directory.withWebsite)}</strong>
-              <small>{directory.withWebsitePct}% of the directory</small>
+              <strong>{countText(directory.withWebsite)}</strong>
+              {directory.withWebsitePct !== null && (
+                <small>{directory.withWebsitePct}% of the directory</small>
+              )}
             </article>
             <article>
               <span>Website summaries</span>
-              <strong>{formatCount(directory.withSummary)}</strong>
+              <strong>{countText(directory.withSummary)}</strong>
             </article>
           </div>
 
@@ -81,19 +115,19 @@ export default function Status({ initialStats = null }) {
           <details className="pipeline-section">
             <summary className="pipeline-summary">
               <span className="pipeline-title">Pipeline</span>
-              <span className={`pipeline-badge ${pipelineOk ? 'status-good' : 'status-warning'}`}>
-                <Icon name={pipelineOk ? 'check' : 'clock'} size={13} />
-                {pipelineOk ? 'Healthy' : 'Delayed'}
+              <span className={`pipeline-badge ${healthClass(pipelineOk)}`}>
+                {healthIcon(pipelineOk) && <Icon name={healthIcon(pipelineOk)} size={13} />}
+                {healthLabel(pipelineOk)}
               </span>
             </summary>
 
             <div className="pipeline-body">
               <div className="pipeline-grid">
-                <article className={pipelineOk ? 'status-good' : 'status-warning'}>
+                <article className={healthClass(pipelineOk)}>
                   <span>Reading pipeline</span>
                   <strong>
-                    <Icon name={pipelineOk ? 'check' : 'clock'} />{' '}
-                    {pipelineOk ? 'Healthy' : 'Delayed'}
+                    {healthIcon(pipelineOk) && <><Icon name={healthIcon(pipelineOk)} />{' '}</>}
+                    {healthLabel(pipelineOk)}
                   </strong>
                 </article>
                 {extracted !== null && (
@@ -128,8 +162,8 @@ export default function Status({ initialStats = null }) {
                     <div key={stage.name} className="pipeline-stage-row">
                       <dt>{stage.label}</dt>
                       <dd>
-                        <span className={stage.stale ? 'stage-delayed' : 'stage-ok'}>
-                          {stage.stale ? 'Delayed' : 'On schedule'}
+                        <span className={stageClass(stage.stale)}>
+                          {stageLabel(stage.stale)}
                         </span>
                         {stage.lastProgress && (
                           <span className="stage-time"> · last progress {stage.lastProgress}</span>

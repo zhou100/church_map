@@ -94,3 +94,31 @@ test('status page renders Healthy state and handles null initialStats cleanly', 
     assert.ok(loadingMarkup.includes('Loading current coverage'))
   })
 })
+
+test('status page shows missing counts and pipeline health as unknown, never 0 or Delayed', async () => {
+  await withStatusModule(Status => {
+    const markup = renderStatus(Status, {
+      churches: { total: 5 },
+      crawl: { stages: { fetch: { last_progress: '2026-12-09T17:57:45+00:00' } } },
+      generated_at: '2026-12-09T23:05:00+00:00',
+    })
+
+    assert.ok(markup.includes('<span>Churches known</span><strong>5</strong>'))
+    assert.ok(markup.includes('<span>Websites recorded</span><strong>Unknown</strong>'))
+    assert.ok(markup.includes('<span>Website summaries</span><strong>Unknown</strong>'))
+    assert.doesNotMatch(markup, /<strong>0<\/strong>|% of the directory/)
+
+    assert.doesNotMatch(markup, /Delayed|Healthy|On schedule/)
+    assert.match(markup, /<span>Reading pipeline<\/span><strong>Unknown<\/strong>/)
+    assert.ok(markup.includes('pipeline-badge status-unknown'))
+    assert.match(markup, /<dt>Fetch<\/dt><dd><span class="stage-unknown">Unknown<\/span>/)
+  })
+})
+
+test('status page with no churches object shows every count as unknown', async () => {
+  await withStatusModule(Status => {
+    const markup = renderStatus(Status, { crawl: { pipeline_ok: false } })
+    assert.equal((markup.match(/<strong>Unknown<\/strong>/g) || []).length, 3)
+    assert.ok(markup.includes('Delayed'))
+  })
+})

@@ -13,21 +13,34 @@ export function directoryCounts(churches) {
   }
 }
 
-export function extractCoverage(stats) {
+function countOrNull(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+// Per-field validated counts for /status. A field the API did not send (or
+// sent malformed) is null, which the page shows as unknown, never as 0.
+export function statusCounts(stats) {
   const source = stats?.churches?.visible ?? stats?.churches
-  if (!source || typeof source !== 'object') return null
-  const { total, with_summary: withSummary } = source
-  if (
-    typeof total !== 'number'
-    || !Number.isFinite(total)
-    || total <= 0
-    || typeof withSummary !== 'number'
-    || !Number.isFinite(withSummary)
-    || withSummary < 0
-  ) {
-    return null
+  if (!source || typeof source !== 'object') {
+    return { total: null, withWebsite: null, withWebsitePct: null, withSummary: null }
   }
+  return {
+    total: countOrNull(source.total),
+    withWebsite: countOrNull(source.with_website),
+    withWebsitePct: countOrNull(source.with_website_pct),
+    withSummary: countOrNull(source.with_summary),
+  }
+}
+
+export function extractCoverage(stats) {
+  const counts = statusCounts(stats)
+  if (!counts.total || counts.withSummary === null) return null
   return directoryCounts(stats.churches)
+}
+
+// true/false only when the API said so; null means unknown.
+export function pipelineHealth(crawl) {
+  return typeof crawl?.pipeline_ok === 'boolean' ? crawl.pipeline_ok : null
 }
 
 export function formatCount(value) {
@@ -83,7 +96,7 @@ export function pipelineStages(crawl) {
     .map(([key, label]) => ({
       name: key,
       label,
-      stale: Boolean(stages[key].stale),
+      stale: typeof stages[key].stale === 'boolean' ? stages[key].stale : null,
       lastProgress: formatUtcTimestamp(stages[key].last_progress),
     }))
 }
