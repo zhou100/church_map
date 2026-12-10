@@ -9,10 +9,15 @@ second Python copy of that WHERE/ORDER BY (#113).
 from __future__ import annotations
 
 import json
+import pathlib
 
 import pytest
 
 from backend import demand_priority as dp
+
+# Spelled as code points so no invisible character sits in this file.
+NBSP, EM, IDEO, NNBSP = chr(0xA0), chr(0x2003), chr(0x3000), chr(0x202F)
+ZWSP, BOM = chr(0x200B), chr(0xFEFF)
 
 
 # ----- the seed --------------------------------------------------------------
@@ -46,15 +51,46 @@ def test_city_and_state_normalization_folds_all_whitespace():
     The SQL twin is ``city_key_sql`` / ``state_key_sql``; the join uses those,
     so this rule is what a church row has to satisfy to reach its metro.
     """
-    assert dp.normalize_city("\t Fort\u00a0  Worth \n") == "fort worth"
-    assert dp.normalize_city("  St.  Charles  ") == "st. charles"
-    assert dp.normalize_city("\u00a0\u00a0") == ""
+    assert dp.normalize_city("\t Fort" + NBSP + "  Worth \n") == "fort worth"
+    assert dp.normalize_city(NBSP + NBSP) == ""
     assert dp.normalize_city(None) == ""
     assert dp.normalize_state(" ny\n") == "NY"
-    assert dp.normalize_state("\u00a0TX\t") == "TX"
-    # An em space is in neither class: Python's bare strip() would drop it and
-    # BTRIM would not, so the shared rule must leave it on both sides.
-    assert dp.normalize_city("\u2003Fort Worth\u2003") == "\u2003fort worth\u2003"
+    assert dp.normalize_state(NBSP + "TX\t") == "TX"
+    # Em, ideographic and narrow no-break spaces are listed explicitly on both
+    # sides (not left to Python's \s or the locale's [[:space:]]), so they fold
+    # like any other space.
+    assert dp.normalize_city(EM + "Fort" + IDEO + "Worth" + NNBSP) == "fort worth"
+    # Zero-width space and BOM are deleted, not turned into a space.
+    assert dp.normalize_city(BOM + "Brook" + ZWSP + "lyn") == "brooklyn"
+    assert dp.metro_rank_for("Brook" + ZWSP + "lyn", "NY") == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "key"),
+    [
+        ("St. Louis", "saint louis"),
+        ("St Louis", "saint louis"),
+        ("st.louis", "saint louis"),
+        ("ST.  LOUIS", "saint louis"),
+        ("Saint Louis", "saint louis"),
+        ("  St. Charles  ", "saint charles"),
+        ("Port St Lucie", "port saint lucie"),
+        ("North St. Paul", "north saint paul"),
+        ("Ft. Worth", "fort worth"),
+        ("Ft Lauderdale", "fort lauderdale"),
+        ("Mt. Vernon", "mount vernon"),
+        ("Mt St Helens", "mount saint helens"),
+        # Part of a word, or nothing after it: untouched.
+        ("Stockton", "stockton"),
+        ("Mountlake Terrace", "mountlake terrace"),
+        ("Fortuna", "fortuna"),
+        ("Westmont", "westmont"),
+        ("Fort St", "fort st"),
+    ],
+)
+def test_city_abbreviations_expand_to_one_key(raw, key):
+    """#113: St./Ft./Mt. and their spelled-out forms share one join key."""
+    assert dp.normalize_city(raw) == key
 
 
 def test_sql_normalization_is_the_same_rule_and_lives_beside_the_python_one():
@@ -64,10 +100,26 @@ def test_sql_normalization_is_the_same_rule_and_lives_beside_the_python_one():
     for sql in (city_sql, state_sql):
         assert "regexp_replace(" in sql          # collapse inner whitespace runs
         assert "chr(160)" in sql                 # NBSP: [[:space:]] misses it
+        assert "chr(8203)" in sql                # zero-width space is deleted
         assert "' ', 'g'" in sql                 # one space per run
         assert "BTRIM(" in sql                   # drop the edge spaces
-    assert city_sql.startswith("LOWER(")
+        assert sql.isascii()                     # no invisible literals in SQL
+    assert city_sql.startswith("BTRIM(") and "LOWER(" in city_sql
+    for full in ("saint", "fort", "mount"):
+        assert "\\1" + full + " " in city_sql
     assert state_sql.startswith("UPPER(")
+    # The SQL twin of tests/test_city_key_sql_parity.py runs these in Postgres.
+
+
+def test_migration_0010_indexes_exactly_the_join_expressions():
+    """The partial index is only usable if its expressions are the join's text."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    sql = (root / "migrations" / "0010_churches_metro_key_index.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "(" + dp.state_key_sql("state") + ")" in sql
+    assert "(" + dp.city_key_sql("city") + ")" in sql
+    assert "WHERE website IS NOT NULL AND website <> ''" in sql
 
 
 def _spelling_variants(city: str) -> tuple[str, ...]:
@@ -85,20 +137,20 @@ def _spelling_variants(city: str) -> tuple[str, ...]:
     return ()
 
 
-def test_every_abbreviated_city_carries_its_common_spellings_in_the_same_metro():
-    """St./Fort/Mount cities list their St/Saint, Ft/Fort, Mt/Mount spellings.
+def test_every_abbreviated_city_resolves_under_its_common_spellings():
+    """St./Fort/Mount cities resolve as St/Saint, Ft/Fort, Mt/Mount.
 
-    A city whose prefix is part of one word (``Mountlake Terrace``) is left
-    alone: ``Mt. Lake Terrace`` is not a spelling anyone uses.
+    Since #113 the normalisation expands the abbreviations, so a spelling the
+    seed does not list still reaches its metro. A city whose prefix is part of
+    one word (``Mountlake Terrace``) is left alone.
     """
     metros = dp.load_metros()
-    index = dp.priority_index(metros)
     checked = 0
     for metro in metros:
         for state, cities in metro.cities_by_state.items():
             for city in cities:
                 for variant in _spelling_variants(city):
-                    assert index.get((state, variant)) == metro.rank, (
+                    assert dp.metro_rank_for(variant, state, metros) == metro.rank, (
                         f"{city}, {state} is in {metro.slug} but {variant!r} "
                         f"does not resolve to it"
                     )
@@ -165,4 +217,26 @@ def test_one_metro_cannot_list_the_same_state_key_twice_in_different_case(tmp_pa
          "cities_by_state": {"NY": ["Brooklyn"], "ny": ["Queens"]}},
     ])))
     with pytest.raises(dp.MetroDataError, match="duplicate state key"):
+        dp.load_metros(path)
+
+
+def test_respellings_inside_one_metro_are_kept_once(tmp_path):
+    path = tmp_path / "respelling.json"
+    path.write_text(json.dumps(_payload([
+        {"slug": "a", "name": "A", "rank": 1,
+         "cities_by_state": {"IL": ["St. Charles", "Saint Charles", "St Charles"]}},
+    ])))
+    (metro,) = dp.load_metros(path)
+    assert metro.cities_by_state["IL"] == ("saint charles",)
+
+
+def test_abbreviated_respelling_in_another_metro_is_a_duplicate(tmp_path):
+    path = tmp_path / "respelling-dup.json"
+    path.write_text(json.dumps(_payload([
+        {"slug": "a", "name": "A", "rank": 1,
+         "cities_by_state": {"TX": ["Fort Worth"]}},
+        {"slug": "b", "name": "B", "rank": 2,
+         "cities_by_state": {"TX": ["Ft. Worth"]}},
+    ])))
+    with pytest.raises(dp.MetroDataError, match="listed in both"):
         dp.load_metros(path)

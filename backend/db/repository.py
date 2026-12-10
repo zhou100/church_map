@@ -17,6 +17,7 @@ from typing import Any, Mapping
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
+from backend.db.lock_retry import claim_church, with_lock_retry
 from backend.demand_priority import city_key_sql, priority_json, state_key_sql
 
 
@@ -705,8 +706,14 @@ _DUE_LATEST_CTES = """
 # metro_demand.json via demand_priority.priority_json); no city name lives in
 # this SQL. A church with no metro keeps metro_rank NULL and sorts after every
 # priority metro. The join normalises city and state with the SAME rule as
-# demand_priority.normalize_city/normalize_state (whitespace runs collapsed,
-# ends trimmed, case folded) so "St.  Charles\t" may still match its metro.
+# demand_priority.normalize_city/normalize_state (zero-width characters
+# dropped, ASCII and Unicode whitespace runs collapsed, case folded, St./Ft./Mt.
+# expanded, ends trimmed) so "St.  Charles\t" matches "Saint Charles" (#113).
+# Migration 0010 indexes exactly these expressions, partial on the website
+# predicate below; tests/test_demand_priority.py keeps the two in step.
+# The seed stays one JSON parameter: on production it is a ~57 KB bind that the
+# plan shows as a 0.25 ms Function Scan of a ~117-142 ms query, so unnest(text[],
+# text[], int[]) was measured as not worth the extra binding code (#113).
 # The selected rows carry metro_rank, which the fetch batch counts as
 # priority_metro_count — a count only, no church_id or URL leaves the query.
 _DUE_DEMAND_CTE = """,
@@ -777,9 +784,13 @@ def _due_fetch_sql(
     ``FOR UPDATE`` blocks those FK inserts for minutes, which is why this uses
     the weaker mode.
 
-    Two limits remain. An ``UPDATE`` of a claimed ``churches`` row (extract,
-    tag, enrichment, publisher) still waits for the batch, because those take
-    ``FOR NO KEY UPDATE`` themselves. And a batch can be re-claimed in a narrow
+    An ``UPDATE`` of a claimed ``churches`` row takes ``FOR NO KEY UPDATE``
+    itself and would wait for the whole batch. Those writers no longer wait
+    unbounded (backend/db/lock_retry.py): extract and tag claim their rows
+    with ``SKIP LOCKED`` first and defer a church a fetch batch holds;
+    ``write_extraction``, ``mark_church_extract_error``, enrichment and the
+    publisher run under a transaction-local ``lock_timeout`` with a bounded
+    retry and then fail loudly. One limit remains: a batch can be re-claimed in a narrow
     race: if batch A commits between batch B's statement snapshot and B's lock
     attempt, B's CTEs still compute from the pre-commit artifacts, so the church
     still looks due and is now unlocked; B selects it again. That window is
@@ -1098,20 +1109,24 @@ class CrawlRepository:
                    extracted_denomination    = %s
              WHERE church_id = %s
         """
-        async with self.con.cursor() as cur:
-            await cur.execute(
-                sql,
-                (
-                    website_summary,
-                    json.dumps(extracted_tags, ensure_ascii=False),
-                    prompt_version,
-                    model,
-                    json.dumps(confidence, ensure_ascii=False),
-                    json.dumps(source_snippets, ensure_ascii=False),
-                    extracted_denomination,
-                    church_id,
-                ),
-            )
+        params = (
+            website_summary,
+            json.dumps(extracted_tags, ensure_ascii=False),
+            prompt_version,
+            model,
+            json.dumps(confidence, ensure_ascii=False),
+            json.dumps(source_snippets, ensure_ascii=False),
+            extracted_denomination,
+            church_id,
+        )
+
+        async def write() -> None:
+            async with self.con.cursor() as cur:
+                await cur.execute(sql, params)
+
+        # Bounded wait if a fetch batch holds the row (#113); run_extract_batch
+        # claims the church first, so this only matters for other callers.
+        await with_lock_retry(self.con, write, what=f"write_extraction church={church_id}")
 
     async def count_stale_extractions(self, prompt_version: str, model: str) -> dict:
         """Churches whose extraction predates the current prompt or model.
@@ -1248,8 +1263,24 @@ class CrawlRepository:
                    extracted_at     = NOW()
              WHERE church_id = %s
         """
-        async with self.con.cursor() as cur:
-            await cur.execute(sql, (status, church_id))
+
+        async def write() -> None:
+            async with self.con.cursor() as cur:
+                await cur.execute(sql, (status, church_id))
+
+        await with_lock_retry(
+            self.con, write, what=f"mark_church_extract_error church={church_id}"
+        )
+
+    async def claim_church_for_write(self, church_id: int) -> bool:
+        """Row-lock a church for this transaction unless a fetch batch holds it.
+
+        ``SKIP LOCKED``: False means another transaction (usually a fetch batch,
+        which keeps its claim through minutes of network I/O) holds the row, and
+        nothing was locked. True means the lock is held until this transaction
+        ends, so this stage's later UPDATEs of the row cannot wait (#113).
+        """
+        return await claim_church(self.con, church_id)
 
 
 # Pages the programs stage reads, in the order the model sees them: the kids,

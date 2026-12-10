@@ -76,14 +76,26 @@ async def run_tag_batch(repo: CrawlRepository, *, batch_size: int, force: bool =
     # is NULL; once we touch a row (match or no-match), we stamp the column
     # so the next batch advances to fresh churches. Without this, batches
     # keep re-selecting the same unmatched rows until they fill the limit.
+    # FOR NO KEY UPDATE SKIP LOCKED (#113): a fetch batch keeps its churches
+    # row-locked through minutes of network I/O, and the UPDATEs below take the
+    # same lock, so selecting a claimed row meant waiting for that whole batch.
+    # Skip those rows instead (they keep name_tagged_at NULL and come back next
+    # run); the rows selected stay locked until this batch commits, so the
+    # UPDATEs below cannot wait either. Tag is pure CPU between select and
+    # commit, so the hold is short.
     if force:
-        sql = "SELECT church_id, name, denomination FROM churches LIMIT %s"
+        sql = """
+            SELECT church_id, name, denomination FROM churches
+             LIMIT %s
+             FOR NO KEY UPDATE SKIP LOCKED
+        """
     else:
         sql = """
             SELECT church_id, name, denomination FROM churches
              WHERE name_tagged_at IS NULL
              ORDER BY church_id
              LIMIT %s
+             FOR NO KEY UPDATE SKIP LOCKED
         """
 
     async with repo.con.cursor(row_factory=dict_row) as cur:

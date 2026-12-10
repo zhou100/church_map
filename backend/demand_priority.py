@@ -84,50 +84,104 @@ class Metro:
         )
 
 
-# The characters the SQL and Python rules both treat as whitespace. It is named
-# explicitly instead of using \s: Python's \s is Unicode-wide (e.g. it also
-# matches em space), while the SQL class below is ASCII plus NBSP, and the two
-# sides must fold exactly the same strings.
-_WHITESPACE_RUN = re.compile("[ \t\n\r\f\v\u00a0]+")
+# The characters the SQL and Python rules both treat as whitespace: ASCII
+# whitespace plus every Unicode space separator (NBSP, ogham space, en/em and
+# the other U+2000 spaces, narrow NBSP, medium mathematical space, ideographic
+# space) and the line/paragraph separators. It is named explicitly instead of
+# using \s, because Python's \s and Postgres's locale-dependent [[:space:]] do
+# not agree on the non-ASCII members; listing them makes both sides fold the
+# same strings whatever the database locale.
+_NON_ASCII_SPACES = "".join(
+    chr(code)
+    for code in (
+        0x00A0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
+    )
+)
+_WHITESPACE_RUN = re.compile("[ \t\n\r\f\v" + _NON_ASCII_SPACES + "]+")
 
-# The same class as a Postgres pattern. [[:space:]] covers ASCII whitespace;
-# chr(160) adds no-break space, which not every locale's class includes.
-_CITY_STATE_WS_SQL = "'[[:space:]' || chr(160) || ']+'"
+# Zero-width space and BOM are deleted, not turned into a space: they sit
+# inside or around a word in pasted text ("St.<ZWSP>Louis") and are invisible.
+_ZERO_WIDTH = chr(0x200B) + chr(0xFEFF)
+_ZERO_WIDTH_RE = re.compile("[" + _ZERO_WIDTH + "]")
+
+# Abbreviated words in a city name, expanded after case folding so "St. Louis",
+# "St Louis", "st.louis" and "Saint Louis" share one key, and so do "North St.
+# Paul" and "Port St Lucie" (mid-name). A word only counts at the start of the
+# name or after a space, and only when followed by "." and/or a space, so
+# "Stockton", "Mountlake Terrace" and "Fortuna" are untouched.
+_ABBREVIATIONS = (("st", "saint"), ("ft", "fort"), ("mt", "mount"))
+_ABBREVIATION_PATTERN = r"(^| ){short}(\. ?| )"
+_ABBREVIATION_RES = tuple(
+    (re.compile(_ABBREVIATION_PATTERN.format(short=short)), rf"\g<1>{full} ")
+    for short, full in _ABBREVIATIONS
+)
+
+
+def _sql_chr_class(chars: str) -> str:
+    """``chars`` as SQL ``chr(n)`` terms joined by ``||``: keeps the SQL ASCII."""
+    return " || ".join(f"chr({ord(ch)})" for ch in chars)
+
+
+# The same classes as Postgres patterns, built from the same character lists.
+_CITY_STATE_WS_SQL = (
+    "('[[:space:]' || " + _sql_chr_class(_NON_ASCII_SPACES) + " || ']+')"
+)
+_ZERO_WIDTH_SQL = "('[' || " + _sql_chr_class(_ZERO_WIDTH) + " || ']')"
 
 
 def _collapse_whitespace(value: Any) -> str:
-    """Collapse runs of whitespace to one space and trim the ends.
+    """Delete zero-width characters, collapse whitespace runs to one space.
 
-    ``strip(" ")``, not ``strip()``: Python's default strip also removes
-    Unicode spaces the SQL class does not match (em space, ideographic space),
-    which would make the two sides disagree on those strings.
+    The ends are trimmed later, after abbreviations are expanded (an expanded
+    abbreviation can leave a trailing space). ``strip(" ")``, not ``strip()``:
+    Python's default strip removes characters BTRIM keeps.
     """
-    return _WHITESPACE_RUN.sub(" ", str(value or "")).strip(" ")
+    text = _ZERO_WIDTH_RE.sub("", str(value or ""))
+    return _WHITESPACE_RUN.sub(" ", text)
 
 
 def normalize_city(value: Any) -> str:
-    """Match :func:`city_key_sql` (collapse whitespace, trim, lowercase)."""
-    return _collapse_whitespace(value).lower()
+    """Match :func:`city_key_sql`.
+
+    Delete zero-width characters, collapse whitespace, lowercase, expand
+    St./Ft./Mt. to saint/fort/mount, then trim the ends.
+    """
+    city = _collapse_whitespace(value).lower()
+    for pattern, replacement in _ABBREVIATION_RES:
+        city = pattern.sub(replacement, city)
+    return city.strip(" ")
 
 
 def normalize_state(value: Any) -> str:
     """Match :func:`state_key_sql` (collapse whitespace, trim, uppercase)."""
-    return _collapse_whitespace(value).upper()
+    return _collapse_whitespace(value).strip(" ").upper()
+
+
+def _sql_collapse(column: str) -> str:
+    return (
+        f"regexp_replace(regexp_replace({column}, {_ZERO_WIDTH_SQL}, '', 'g'), "
+        f"{_CITY_STATE_WS_SQL}, ' ', 'g')"
+    )
 
 
 def city_key_sql(column: str) -> str:
     """SQL expression that :func:`normalize_city` reproduces.
 
-    ``regexp_replace`` collapses every whitespace run to one space and
-    ``BTRIM`` removes the space it leaves at the ends. ``column`` is a trusted
-    identifier (``"c.city"``), never user input.
+    ``column`` is a trusted identifier (``"c.city"``), never user input. Every
+    function used is IMMUTABLE, so migration 0010's partial expression index
+    can be built on exactly this text; ``tests/test_demand_priority.py`` checks
+    the migration and this function agree.
     """
-    return f"LOWER(BTRIM(regexp_replace({column}, {_CITY_STATE_WS_SQL}, ' ', 'g')))"
+    expr = f"LOWER({_sql_collapse(column)})"
+    for short, full in _ABBREVIATIONS:
+        pattern = _ABBREVIATION_PATTERN.format(short=short)
+        expr = f"regexp_replace({expr}, '{pattern}', '\\1{full} ', 'g')"
+    return f"BTRIM({expr})"
 
 
 def state_key_sql(column: str) -> str:
     """SQL expression that :func:`normalize_state` reproduces."""
-    return f"UPPER(BTRIM(regexp_replace({column}, {_CITY_STATE_WS_SQL}, ' ', 'g')))"
+    return f"UPPER(BTRIM({_sql_collapse(column)}))"
 
 
 def _parse(payload: Any) -> tuple[Metro, ...]:
@@ -175,6 +229,10 @@ def _parse(payload: Any) -> tuple[Metro, ...]:
                 if not city:
                     raise MetroDataError(f"{slug}/{state}: blank city name")
                 owner = owners.get((state, city))
+                if owner == slug:
+                    # A respelling this metro already lists ("St. Charles" and
+                    # "Saint Charles" share one key): keep the first.
+                    continue
                 if owner is not None:
                     raise MetroDataError(
                         f"{raw_city}, {state} is listed in both {owner} and {slug}"
