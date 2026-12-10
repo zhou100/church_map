@@ -49,12 +49,18 @@ CANDIDATE_PATHS = [
 # in priority order; website_v3 never reads them (repository.WEBSITE_V3_KINDS).
 # A link the four kinds above already claimed stays theirs.
 VISIT_PATHS = [
-    ("kids",      ["kids", "kidz", "kidzone", "children", "childrens-ministry", "kids-ministry", "nursery",
-                   "sunday-school", "ninos", "vbs", "vacation-bible-school"]),
-    ("youth",     ["youth", "youthministry", "students", "student-ministry", "youth-ministry", "teens",
-                   "middle-school", "high-school", "jovenes"]),
-    ("childcare", ["preschool", "daycare", "day-care", "childcare", "child-care", "early-learning",
-                   "early-childhood", "earlychildhood", "mothers-day-out", "mdo", "school"]),
+    ("kids",      ["kids", "kidz", "kidzone", "kidsministry", "children", "childrens",
+                   "childrens-ministry", "childrensministry", "kids-ministry", "nursery",
+                   "sunday-school", "next-gen", "nextgen", "next-generation", "nextgeneration",
+                   "family-ministry", "family-ministries", "familyministry",
+                   "awana", "ninos", "vbs", "vacation-bible-school"]),
+    ("youth",     ["youth", "youthministry", "youthgroup", "students", "student-ministry",
+                   "student-ministries", "studentministry", "youth-ministry", "teen", "teens",
+                   "middle-school", "middleschool", "junior-high", "jr-high",
+                   "high-school", "highschool", "senior-high", "sr-high", "jovenes"]),
+    ("childcare", ["preschool", "pre-k", "prek", "daycare", "day-care", "childcare", "child-care",
+                   "early-learning", "early-childhood", "earlychildhood", "little-ones",
+                   "littleones", "toddlers", "mothers-day-out", "mdo", "school"]),
     ("contact",   ["contact", "contact-us", "location", "locations", "directions", "find-us", "im-new",
                    "new-here", "plan-a-visit", "plan-your-visit", "what-to-expect", "first-time"]),
     ("events",    ["events", "calendar", "upcoming-events", "whats-happening"]),
@@ -118,7 +124,7 @@ def candidate_links(html: str, base: str) -> dict[str, str]:
                     # spend a visit slot on it or hide a later distinct page.
                     if url in found.values():
                         continue
-                    last = _PAGE_SUFFIX.sub("", last)
+                    last = _PAGE_SUFFIX.sub("", last).replace("_", "-")
                 if any(n == last or last.startswith(n + "-") or last.endswith("-" + n) for n in needles):
                     found[kind] = url
                     break
