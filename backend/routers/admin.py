@@ -31,8 +31,10 @@ DEFAULT_FETCH_FRESH_DAYS = 30
 
 # Per-stage counts that belong in crawl_runs.metadata. The fetch stage records
 # how much of its batch came from the priority metros (#113); counts only, no
-# church_id or URL, so the column stays safe to read in an ops surface.
-_RUN_METADATA_KEYS = ("batch_total", "priority_metro_count")
+# church_id or URL, so the column stays safe to read in an ops surface. Extract
+# and tag record how many churches they deferred because a fetch batch held the
+# row lock (deferred_locked, #113).
+_RUN_METADATA_KEYS = ("batch_total", "priority_metro_count", "deferred_locked")
 
 
 def require_crawl_token(x_crawl_token: str = Header(default="")) -> None:

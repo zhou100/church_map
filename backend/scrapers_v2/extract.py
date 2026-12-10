@@ -398,8 +398,19 @@ async def run_extract_batch(
     rows_processed = 0
     rows_ok = 0
     rows_error = 0
+    deferred_locked = 0
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
         for t in targets:
+            # Claim the church before the paid LLM call (#113). A fetch batch
+            # holds its churches' row locks through minutes of network I/O; if
+            # this church is one of them, the write after the call would wait
+            # for that whole batch (or, with lock_timeout, fail and throw the
+            # paid result away). Defer it instead: its artifacts stay pending
+            # and the next extract run picks it up. The claim is kept until this
+            # batch commits, so a fetch batch skips the church meanwhile.
+            if not await repo.claim_church_for_write(t["church_id"]):
+                deferred_locked += 1
+                continue
             rows_processed += 1
             try:
                 ok = await extract_for_church(
@@ -417,4 +428,11 @@ async def run_extract_batch(
             except Exception as e:
                 log.exception("extract failed church=%s: %s", t["church_id"], e)
                 rows_error += 1
-    return {"rows_processed": rows_processed, "rows_ok": rows_ok, "rows_error": rows_error}
+    if deferred_locked:
+        log.info("extract deferred %d church(es) held by a fetch batch", deferred_locked)
+    return {
+        "rows_processed": rows_processed,
+        "rows_ok": rows_ok,
+        "rows_error": rows_error,
+        "deferred_locked": deferred_locked,
+    }

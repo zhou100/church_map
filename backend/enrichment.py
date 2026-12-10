@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 import psycopg
 import requests
 
+from backend.db.lock_retry import ChurchRowBusy, with_lock_retry_sync
+
 log = logging.getLogger(__name__)
 
 MONTHLY_CAP = 10_800
@@ -55,6 +57,38 @@ def _increment(con: psycopg.Connection) -> None:
         (_this_month(),),
     )
     con.commit()
+
+
+# This runs inside a visitor's request (POST /churches/{id}/enrich), so the
+# wait for a churches row a fetch batch holds (#113) is kept to a few seconds.
+_WRITE_LOCK_TIMEOUT = "2s"
+_WRITE_ATTEMPTS = 2
+_WRITE_BACKOFF = (0.5,)
+
+
+def _write_church(con: psycopg.Connection, church_id: int, sql: str, params: tuple) -> bool:
+    """UPDATE one churches row with a bounded lock wait; commit; True if written.
+
+    A fetch batch keeps its churches row-locked through minutes of network I/O.
+    Rather than hold the visitor's request until it commits, give up after
+    ``_WRITE_ATTEMPTS`` short waits: the savepoint has already rolled the
+    UPDATE back, and the caller still has the data it fetched.
+    """
+    try:
+        with_lock_retry_sync(
+            con,
+            lambda: con.execute(sql, params),
+            what=f"enrichment church={church_id}",
+            lock_timeout=_WRITE_LOCK_TIMEOUT,
+            attempts=_WRITE_ATTEMPTS,
+            backoff=_WRITE_BACKOFF,
+        )
+    except ChurchRowBusy as e:
+        log.warning("%s; not cached this time", e)
+        con.rollback()
+        return False
+    con.commit()
+    return True
 
 
 def _find_place_id(name: str, lat: float, lon: float) -> str | None:
@@ -167,11 +201,12 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
             place_id = _find_place_id(name, lat, lon)
             _increment(con)
             if not place_id:
-                con.execute(
+                _write_church(
+                    con,
+                    church_id,
                     "UPDATE churches SET google_enriched_at = %s WHERE church_id = %s",
                     (datetime.now(timezone.utc), church_id),
                 )
-                con.commit()
                 return None
 
         details = _fetch_details(place_id)
@@ -201,7 +236,11 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
         g_website = details.get("website")
         g_phone = details.get("formatted_phone_number")
 
-        con.execute(
+        # A busy row is not cached this time, but the visitor still gets the
+        # details already paid for; the next request enriches again.
+        _write_church(
+            con,
+            church_id,
             """
             UPDATE churches SET
                 google_place_id     = %s,

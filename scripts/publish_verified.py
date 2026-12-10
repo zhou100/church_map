@@ -42,6 +42,8 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
+from backend.db.lock_retry import with_lock_retry_sync
+
 ROOT = Path(__file__).resolve().parents[1]
 EXPORTS = ROOT / "analytics" / "exports"
 ANALYTICS_URL = os.environ.get("ANALYTICS_DATABASE_URL", "postgresql://analytics@localhost:5433/churchmap_analytics")
@@ -280,8 +282,17 @@ def apply(prod, plan: list[dict], run_id: str) -> dict:
                         changes = changes + [("verified_at", "stamp", old_stamp[0], stamp["verified_at"]),
                                              ("verified_by", "stamp", old_stamp[1], stamp["verified_by"])]
                     sets = ", ".join(f"{f} = %s" for f, _, _, _ in changes)
-                    cur.execute(f"update churches set {sets} where church_id = %s",
-                                [new for _, _, _, new in changes] + [church_id])
+                    # A fetch batch keeps its churches row-locked through minutes
+                    # of network I/O (#113): wait a bounded time, then stop the
+                    # run with ChurchRowBusy. This batch rolls back; earlier
+                    # batches stay committed (publish_log), and a rerun is
+                    # idempotent. No church_id in `what`: public logs.
+                    with_lock_retry_sync(
+                        prod,
+                        lambda: cur.execute(f"update churches set {sets} where church_id = %s",
+                                            [new for _, _, _, new in changes] + [church_id]),
+                        what="publish update churches",
+                    )
                     for f, _, old, new in changes:
                         _log(cur, run_id, church_id, f, "update", old, new)
                     counts["updated"] += 1
@@ -299,11 +310,22 @@ def revert(prod, run_id: str) -> dict:
         if not rows:
             raise SystemExit(f"no publish_log rows for run {run_id}")
         for church_id, field, action, old in rows:
+            # Bounded lock wait (#113); ChurchRowBusy rolls the whole revert back.
+            # No church_id in `what`: Muse logs are public (counts/status only).
             if action == "insert":
-                cur.execute("delete from churches where church_id = %s and source = 'muse'", (church_id,))
+                with_lock_retry_sync(
+                    prod,
+                    lambda: cur.execute("delete from churches where church_id = %s and source = 'muse'", (church_id,)),
+                    what="revert delete churches",
+                )
                 counts["deleted"] += 1
             else:
-                cur.execute(f"update churches set {field} = %s::{REVERT_TYPES[field]} where church_id = %s", (old, church_id))
+                with_lock_retry_sync(
+                    prod,
+                    lambda: cur.execute(f"update churches set {field} = %s::{REVERT_TYPES[field]} where church_id = %s",
+                                        (old, church_id)),
+                    what="revert update churches",
+                )
                 counts["restored"] += 1
         cur.execute("delete from church_fact_sources where run_id = %s", (run_id,))
         cur.execute("insert into publish_log (run_id, church_id, field, action) values (%s, 0, '*', 'revert')", (run_id,))
