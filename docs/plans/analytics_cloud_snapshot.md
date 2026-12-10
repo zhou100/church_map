@@ -280,3 +280,79 @@ Required `DBT_PROFILES_DIR=analytics/dbt analytics/.venv/bin/dbt build
 isolated analytics database: **28 success / 90 pass**, no failures or skips.
 `git diff --check` passed. The second-review target/date comparison remains
 applicable: model SQL, seeds and date semantics were not changed in round 3.
+
+
+## Activation (#124, 2026-12-10)
+
+Owner decisions: `visit_ready` ships labelled California-only; R2 writes are
+allowed for private inputs and each run's accepted state under
+`analytics_private/v1/`; one weekly workflow that opens an issue on failure;
+LOGIN on `churchmap_snapshot_reader` is set up by the owner.
+
+### Private inputs in R2
+
+The research trees (`muse_handoff/returns` with `received.csv` and recheck
+history, `muse_handoff/outbox`, `analytics/exports` with geocode history and
+ledger) are one immutable snapshot under `analytics_private/v1/runs/<run-id>/`
+(`scripts/muse_state_store.py`). The 2026-05 SQLite snapshot exceeds that store's
+32 MiB file bound and is content-addressed at
+`analytics_private/v1/sqlite/blobs/<sha256>`. The owner refreshes the selected
+inputs, then updates `ANALYTICS_INPUTS_RUN_ID` (variable) and
+`ANALYTICS_INPUTS_MANIFEST_SHA256` (secret):
+
+```
+python -m scripts.muse_state_store save --root <holyhub> --run-id analytics-inputs-<UTC>   --revision <sha> --receipt <private receipt>
+python -m analytics.scripts.private_inputs save-sqlite --sqlite <holyhub.db> --receipt <private receipt>
+```
+
+A clean checkout rebuilds the seeds from R2 alone, verifying every restored
+file's SHA-256 against the manifest before running `build_seeds.py`:
+
+```
+python -m analytics.scripts.private_inputs restore-seeds --run-id <id>   --manifest-sha256 <sha> --private-dir <new private dir>
+python -m analytics.scripts.private_inputs restore-sqlite --sha256 <sha> --destination <new file>
+```
+
+The cloud job reads production, not the SQLite snapshot; the SQLite object is
+kept for local and historical rebuilds. Selected inputs are fixed until the
+owner saves a new snapshot and updates the two settings.
+
+### Weekly workflow
+
+`.github/workflows/analytics.yml` runs Mondays 11:23 UTC and on dispatch from
+`main`, with `concurrency: analytics-dbt, cancel-in-progress: false`. The first
+step fails and names any missing secret or variable. Steps: create
+`churchmap_run_<32 hex>` on the job's Postgres service; restore inputs and
+rebuild seeds; on a dispatch with `baseline_rows`, run the inspection and write
+the private baseline (`analytics/scripts/first_baseline.py`: identity and scope
+from the inspection, count only from the owner); `cloud_dbt --run`; then
+`public_numbers`. Private files (inspection, baseline, dbt logs, failure.json)
+stay in the runner temp directory and are destroyed with it. A failed or
+runner-cancelled run opens or comments on one `analytics-alert` issue; the next
+successful run closes it. Archiving the private run directory to R2 is not
+automated yet.
+
+First accepted run, once the reader login works:
+
+```
+gh workflow run analytics.yml --ref main -f baseline_rows=<owner count>
+```
+
+Scheduled runs never pass a baseline; without accepted.json they fail with
+`initial_baseline_required`.
+
+### Public numbers
+
+After acceptance, `analytics/scripts/public_numbers.py` writes counts only:
+funnel per geo_scope (`mart_coverage_snapshot`, summed over sources), the same
+funnel per priority metro (`backend/data/metro_demand.json`), stated-language
+supply (`mart_language_supply`, free-text labels bucketed), run id, revision,
+as_of_date, snapshot time and generation time, labelled
+`visit_ready_coverage: california_only`. The record is validated by
+`backend/public_numbers.py`, stored immutably at
+`analytics_private/v1/public_numbers/runs/<run_id>.json`, and
+`latest.json` is advanced by compare-and-swap only for a newer snapshot.
+`GET /api/coverage` re-validates and serves `latest.json` (404 before the first
+accepted run, 503 when R2 is unavailable or the object is invalid; both mean
+unknown, never zero), cached for 300 seconds. The backend reads it with its
+existing `R2_*` settings.

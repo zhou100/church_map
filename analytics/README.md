@@ -12,11 +12,15 @@ muse_handoff/returns/*.csv (gitignored) ──build_seeds.py──▶ seeds/*.cs
 denomination_scope.csv, fact_holds.csv (hand-maintained)                ─┘
 ```
 
-## Cloud snapshot and dbt (manual, not activated)
+## Cloud snapshot and dbt (weekly workflow)
 
-See [cloud ingestion runbook](../docs/plans/analytics_cloud_snapshot.md) for explicit
-first-load baselines, private reports, conditional R2 state and manual commands.
-No login, production write or scheduled run is enabled by these code changes.
+[`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml) runs weekly
+and on dispatch: it restores the private inputs from R2, rebuilds the seeds, captures
+the read-only production snapshot, builds dbt in a disposable database and writes
+the public aggregate served by `GET /api/coverage`. See the
+[cloud ingestion runbook](../docs/plans/analytics_cloud_snapshot.md) for the first
+baseline, private inputs, conditional R2 state and failure handling. It never
+publishes facts or writes production.
 
 ## Run it
 
@@ -147,7 +151,12 @@ analytics/.venv/bin/python analytics/scripts/recheck_sources.py muse_handoff/ret
 | `mart_language_supply` | language × city × origin | Where a service in a given language exists, and how much of it can be shown |
 | `mart_quality_audit` | field (+ all) | Owner's blind audit vs Muse |
 
-`visit_ready` = in scope, active per Muse, **an address stated to be where they meet**
+`visit_ready` is **California-only** (owner decision 2026-12-10, #124): a church
+outside California is outside its coverage and never counts, and every mart and the
+public aggregate that surface it carry `visit_ready_coverage = 'california_only'`.
+Drop the flag and the label together once geocoding acceptance is national.
+
+`visit_ready` = California, in scope, active per Muse, **an address stated to be where they meet**
 (`address_is_worship_location = yes`; an office or unknown address stays contact-only), from the church's own site or
 its denomination **whose excerpt our re-check found on the cited page**, or (D-3) from
 its fresh Facebook Page; valid coordinates; pin not off; and a verified website,
@@ -197,6 +206,7 @@ another source or another pass.
 - A street name without a house number is never a routable address.
 - Exactly one Muse verdict per manifest church; every Muse fact has a source.
 - D-1: hidden records are never visit-ready. D-2: personal phones are never kept.
+- Only California churches are visit-ready, and the label says so.
 - D-3: Facebook-only facts appear only for active rows with a Page post in the last 12 months, never when on hold.
 - A shown website or denomination fact was re-verified on its cited page (churches and candidates).
 - For every returned batch, each manifest church has exactly one verdict.

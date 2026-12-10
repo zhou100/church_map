@@ -49,6 +49,53 @@ unit_tests:
         - {church_id: 2, address_displayable: true, visit_ready: false}
         - {church_id: 3, address_displayable: true, visit_ready: false}
 
+  - name: visit_ready_is_california_only
+    description: >
+      Identical ready churches in and outside California. visit_ready is labelled
+      California-only (owner decision 2026-12-10, #124), so only the CA row counts.
+    model: int_location_readiness
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 2, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: Reno, state: NV, coords_ok: true}
+          - {church_id: 3, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: Somewhere, state: null, coords_ok: true}
+      - input: ref('int_scope')
+        rows:
+          - {church_id: 1, scope_status: in_scope}
+          - {church_id: 2, scope_status: in_scope}
+          - {church_id: 3, scope_status: in_scope}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 2, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 3, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: phone, is_verified: true}
+      - input: ref('fact_holds')
+        format: sql
+        rows: "select null::bigint as church_id, null::text as field, null::text as reason where false"
+      - input: ref('int_coordinate_clusters')
+        format: sql
+        rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
+      - input: ref('int_geocodes')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m where false"
+    expect:
+      rows:
+        - {church_id: 1, address_displayable: true, visit_ready: true, visit_ready_coverage: california_only}
+        - {church_id: 2, address_displayable: true, visit_ready: false, visit_ready_coverage: california_only}
+        - {church_id: 3, address_displayable: true, visit_ready: false, visit_ready_coverage: california_only}
+
   - name: profile_ready_requires_the_worship_location
     description: The same rule for congregations found outside the directory.
     model: int_candidate_readiness

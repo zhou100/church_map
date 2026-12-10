@@ -103,12 +103,12 @@ Ordered roughly by leverage. The detailed sequence and decision table live in
       no automatic apply path is active — apply stays owner-reviewed. Open:
       keep the role/policies current and record each applied run ID.
 
-- [ ] **Analytics/dbt is code-complete but not activated.** The sidecar builds
-      and tests locally ([analytics/README.md](analytics/README.md)); the cloud
-      snapshot path (#77) is merged but no cloud analytics database or scheduled
-      run is configured, and it was never run against production. Open: first
-      independent baseline, private-input recovery check, authorized
-      read-only role login, real R2 CAS and an archived run report
+- [ ] **Analytics/dbt activation (#124).** The weekly workflow
+      (`.github/workflows/analytics.yml`), R2 private-input recovery and the
+      public aggregate (`GET /api/coverage`) are in place; `visit_ready` is
+      labelled California-only. Open: the first dispatched run with the owner's
+      baseline, two consecutive green scheduled runs, private archiving of run
+      logs, and national geocoding
       ([analytics_cloud_snapshot.md](docs/plans/analytics_cloud_snapshot.md)).
 
 - [ ] **Crawler visit facts (the programs/address workstream).**

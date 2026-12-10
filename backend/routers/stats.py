@@ -16,11 +16,13 @@ is no reason to run them per request.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, HTTPException, Response
 
 from backend.db import pool
 from backend.db.repository import CrawlRepository, StatsRepository
@@ -269,3 +271,47 @@ async def stats(response: Response = None) -> dict:
     if response is not None:
         response.headers["Cache-Control"] = STATS_CACHE_CONTROL
     return value
+
+
+# ---------------------------------------------------------------------------
+# Coverage numbers from the latest accepted analytics run (#124, for #125).
+#
+# The analytics job writes one validated aggregate per accepted run to private
+# R2; this endpoint relays the latest one. It re-validates the object with the
+# same schema the job used, so a malformed or unexpected object is a 503, never
+# relayed. Absent means no accepted run yet (404), which the page must show as
+# unknown rather than zero. visit_ready counts cover California only, and the
+# record says so in `visit_ready_coverage`.
+# ---------------------------------------------------------------------------
+
+_coverage_cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+
+def _read_coverage() -> dict:
+    from backend.public_numbers import LATEST_KEY, MAX_BYTES, validate
+    from backend.scrapers_v2.r2 import R2Client
+
+    data = R2Client().get_html(LATEST_KEY)
+    if len(data) > MAX_BYTES:
+        raise ValueError("oversized coverage object")
+    return validate(json.loads(data))
+
+
+@router.get("/coverage")
+async def coverage(response: Response = None) -> dict:
+    from backend.scrapers_v2.r2 import R2NotFound
+
+    cached = _coverage_cache["value"]
+    if cached is None or (time.monotonic() - _coverage_cache["at"]) >= CACHE_TTL_S:
+        try:
+            cached = await asyncio.to_thread(_read_coverage)
+        except R2NotFound:
+            raise HTTPException(status_code=404, detail="No accepted analytics run yet")
+        except Exception:
+            # Missing R2 settings, an R2 outage or an invalid object: unknown.
+            raise HTTPException(status_code=503, detail="Coverage numbers unavailable")
+        _coverage_cache["at"] = time.monotonic()
+        _coverage_cache["value"] = cached
+    if response is not None:
+        response.headers["Cache-Control"] = STATS_CACHE_CONTROL
+    return cached

@@ -25,6 +25,7 @@ select
       + count(*) filter (where phone_displayable and phone_source_type = 'fb_page')
       + count(*) filter (where service_displayable and service_source_type = 'fb_page')
                                                                         as fb_only_facts_shown,
-    count(*) filter (where visit_ready)                                 as visit_ready
+    count(*) filter (where visit_ready)                                 as visit_ready,
+    'california_only'::text                                             as visit_ready_coverage
 from r
 group by rollup (last_pass)
