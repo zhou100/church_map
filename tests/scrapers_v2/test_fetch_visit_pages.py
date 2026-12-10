@@ -194,6 +194,48 @@ def test_visit_pages_match_next_gen_family_ministry_students_little_ones_and_und
     assert non_matches == {}
 
 
+def _links(*paths):
+    html = "".join(f'<a href="{p}">x</a>' for p in paths)
+    return fetch_mod.candidate_links(html, "https://a.example/")
+
+
+def test_a_kids_hub_listed_first_does_not_take_the_kids_slot():
+    # Nav parents often link a hub ("Family Ministry", "Next Gen") before the
+    # dedicated kids page; the dedicated page keeps the kids slot.
+    links = _links("/ministries", "/family-ministry", "/children")
+    assert links["kids"] == "https://a.example/children"
+    assert "https://a.example/family-ministry" not in links.values()
+
+    links = _links("/ministries", "/next-gen", "/kids")
+    assert links["kids"] == "https://a.example/kids"
+    assert "https://a.example/next-gen" not in links.values()
+
+    # Nested: the hub /next-gen/ does not displace /next-gen/kids.
+    links = _links("/ministries", "/next-gen/", "/next-gen/kids")
+    assert links["kids"] == "https://a.example/next-gen/kids"
+    # Without /ministries, v3 claims /next-gen/kids as before; the hub still
+    # does not take the kids slot because a kids page exists on the site.
+    links = _links("/next-gen/", "/next-gen/kids")
+    assert links == {"ministries": "https://a.example/next-gen/kids"}
+
+    # With no dedicated kids page, the hub is used.
+    assert _links("/ministries", "/next-gen")["kids"] == "https://a.example/next-gen"
+    # A hub v3 already claimed is not reused; a second, distinct hub is.
+    assert _links("/family-ministry", "/nextgen") == {
+        "ministries": "https://a.example/family-ministry", "kids": "https://a.example/nextgen"}
+
+
+def test_visit_pages_skip_slugs_that_are_not_that_audience():
+    assert "youth" not in _links("/ministries", "/teen-challenge")
+    assert "youth" not in _links("/ministries", "/teen-moms")
+    assert "kids" not in _links("/ministries", "/childrens-home")
+    assert "kids" not in _links("/ministries", "/young-adults-next-gen")
+    assert "childcare" not in _links("/ministries", "/school_of_ministry")
+    # The excluded link does not hide a later real page of that kind.
+    assert _links("/ministries", "/teen-challenge", "/teens")["youth"] == "https://a.example/teens"
+    assert _links("/ministries", "/childrens-home", "/kids")["kids"] == "https://a.example/kids"
+
+
 def test_repeated_navigation_does_not_hide_a_distinct_kids_page(monkeypatch):
     html = ('<a href="/kids">Kids</a><a href="https://grace.example/kids#mobile">Kids mobile</a>'
             '<a href="/children">Children</a><a href="/students">Students</a>'
