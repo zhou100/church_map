@@ -744,3 +744,134 @@ def test_v3_categories_are_dropped_by_name():
         checked = check_programs({"programs": [{"page": 1, "excerpt": nursery, "category": category, "name": "nursery"}]},
                                  [page], CHURCH)
         assert checked.dropped == {f"category_{category}": 1}
+
+
+# ----- 2026-12-10 sample (seed eval-20261210e, 12 of 187 wrong) and rollout
+# batches 13-15 (6 of 45 spot-checked wrong). Synthetic text for each class.
+
+def _dropped_as(html: bytes, excerpt: str, name: str | None, reason: str):
+    p, dropped = _one_page(html, {"excerpt": excerpt, "name": name})
+    assert p is None and dropped == {reason: 1}, dropped
+
+
+def _kept(html: bytes, excerpt: str, name: str | None):
+    p, dropped = _one_page(html, {"excerpt": excerpt, "name": name})
+    assert p is not None, dropped
+    return p
+
+
+def test_v4_prompt_moves_sacraments_out_of_program_and_names_the_new_classes():
+    from backend.scrapers_v2.prompts import programs_v4 as v4
+    assert mod.PROMPT_VERSION == v4.PROMPT_VERSION == "2026-12-10.programs.v4"
+    assert mod.EXTRACTOR_VERSION.endswith("+checks.v7")
+    program_rule = v4.SYSTEM_PROMPT.split('- "program":')[1].split('- "outreach":')[0]
+    assert "confirmation" not in program_rule.lower()
+    ceremony_rule = v4.SYSTEM_PROMPT.split('- "ceremony":')[1].split('- "advice":')[0]
+    assert "confirmation" in ceremony_rule and "OCIA" in ceremony_rule
+    for phrase in ("Kids Sunday", "altar servers", "catechist", "non-profit partners", "cry"):
+        assert phrase in v4.SYSTEM_PROMPT
+
+
+def test_one_off_events_and_special_days_are_dropped():
+    _dropped_as(b"<p>News</p><p>Vacation Bible School 2031</p><p>Contact us</p>",
+                "Vacation Bible School 2031\nContact us", "Vacation Bible School 2031", "one_off_event")
+    day = "Kid's Sunday celebrates the children of our parish; the day is a picture of hospitality."
+    _dropped_as(f"<p>{day}</p>".encode(), day, "Kid's Sunday", "one_off_event")
+    _dropped_as(b"<p>Learn more about the Spark Teen Summit for high school students.</p>",
+                "Learn more about the Spark Teen Summit for high school students.", "Spark Teen Summit", "one_off_event")
+    _dropped_as(b"<p>A Go Team Missions Trip lets older kids serve others far from home.</p>",
+                "A Go Team Missions Trip lets older kids serve others far from home.", "Go Team Missions Trip",
+                "one_off_event")
+    _dropped_as(b"<p>Art Camps: calling all kids ages 8-10! We are hosting 5 day camps this summer.</p>",
+                "Art Camps: calling all kids ages 8-10! We are hosting 5 day camps this summer.", "Art Camps",
+                "one_off_event")
+
+
+def test_recurring_special_days_and_sunday_school_names_are_kept():
+    _kept(b"<p>Each second Sunday of the month is Youth Sunday, when our youth lead worship.</p>",
+          "Each second Sunday of the month is Youth Sunday, when our youth lead worship.", "Youth Sunday")
+    _kept(b"<p>Children's Sunday School meets at 9:30 am for grades 1-5.</p>",
+          "Children's Sunday School meets at 9:30 am for grades 1-5.", "Children's Sunday School")
+    _kept(b"<p>Youth Group meets every Wednesday this fall at 7pm for grades 6-12.</p>",
+          "Youth Group meets every Wednesday this fall at 7pm for grades 6-12.", "Youth Group")
+
+
+def test_confirmation_and_other_sacramental_preparation_are_dropped():
+    _dropped_as(b"<p>Confirmation helps 7th and 8th graders make a commitment to their faith.</p>",
+                "Confirmation helps 7th and 8th graders make a commitment to their faith.", "Confirmation",
+                "sacrament_prep")
+    _dropped_as(b"<p>Masses: 9am</p><p>Confirmation - Phase II, 1:30-2:30pm for youth</p>",
+                "Confirmation - Phase II, 1:30-2:30pm for youth", "Confirmation - Phase II", "sacrament_prep")
+    _dropped_as(b"<p>First Communion classes for 2nd grade children meet in the hall.</p>",
+                "First Communion classes for 2nd grade children meet in the hall.", "First Communion classes",
+                "sacrament_prep")
+    # Faith formation that only mentions a sacrament is still a program.
+    _kept(b"<p>K-8 Faith Formation &amp; First Communion meets Sundays at 10am.</p>",
+          "K-8 Faith Formation & First Communion meets Sundays at 10am.", "K-8 Faith Formation & First Communion")
+
+
+def test_serving_roles_and_recruiting_are_dropped():
+    _dropped_as(b"<p>Altar servers assist the priest at Mass. Servers must be in the fourth grade or older.</p>",
+                "Altar servers assist the priest at Mass. Servers must be in the fourth grade or older.", "Altar servers",
+                "volunteer_role")
+    _dropped_as(b"<p>Catechists of Faith Formation. Thinking of becoming a Catechist? Children need role models.</p>",
+                "Catechists of Faith Formation. Thinking of becoming a Catechist? Children need role models.",
+                "Catechists of Faith Formation", "volunteer_role")
+    _dropped_as(b"<p>High schoolers learn leadership through the Day Camp Leaders Program for our kids.</p>",
+                "High schoolers learn leadership through the Day Camp Leaders Program for our kids.",
+                "Day Camp Leaders Program", "volunteer_role")
+    _dropped_as(b"<p>Kids Church needs volunteers! Interested in serving? Talk to us.</p>",
+                "Kids Church needs volunteers! Interested in serving? Talk to us.", "Kids Church", "volunteer_role")
+    _kept(b"<p>Our children's choir sings monthly; kids in grades 1-5 rehearse Wednesdays.</p>",
+          "Our children's choir sings monthly; kids in grades 1-5 rehearse Wednesdays.", "children's choir")
+
+
+def test_outreach_gifts_and_partner_programs_are_dropped():
+    _dropped_as(b"<p>Christmas Gifts: at Christmas we provide gifts for children birth to 16 in our town.</p>",
+                "Christmas Gifts: at Christmas we provide gifts for children birth to 16 in our town.",
+                "Christmas Gifts", "outreach")
+    _dropped_as(b"<p>Our Partners</p><p>Bright Paths Youth Art Mentorship</p><p>Prayer Requests</p>",
+                "Bright Paths Youth Art Mentorship", "Bright Paths Youth Art Mentorship", "partner_program")
+    _dropped_as(b"<p>The Hilltop Kids Club is run by the Pine County Library for children ages 5-10.</p>",
+                "The Hilltop Kids Club is run by the Pine County Library for children ages 5-10.", "Hilltop Kids Club",
+                "partner_program")
+    # Partnering with parents is the church's own program.
+    _kept(b"<p>Kids at Grace partners with parents so kids will know Jesus, Sundays at 10am.</p>",
+          "Kids at Grace partners with parents so kids will know Jesus, Sundays at 10am.", "Kids at Grace")
+    # A partners heading further up does not reach a program under its own heading.
+    _kept(b"<p>Our Partners</p><p>Food Bank</p><p>Youth Group</p><p>Youth Group meets Sundays at 6pm for grades 6-12.</p>",
+          "Youth Group meets Sundays at 6pm for grades 6-12.", "Youth Group")
+
+
+def test_rooms_and_figurative_children_are_not_programs():
+    _dropped_as(b"<p>A cry room with an audio feed is available for children who need a break.</p>",
+                "A cry room with an audio feed is available for children who need a break.", "cry room", "facility")
+    _dropped_as(b"<p>Children of the Light Prayer Group meets every Thursday at 7:00PM.</p>",
+                "Children of the Light Prayer Group meets every Thursday at 7:00PM.",
+                "Children of the Light Prayer Group", "not_kids")
+
+
+def test_new_rules_keep_their_near_misses():
+    # An event word in the church's own name is the name.
+    summit = {**CHURCH, "name": "Summit Church"}
+    p, dropped = _one_page(b"<p>Birth - 4th Grade Summit Kids</p>", {"excerpt": "Birth - 4th Grade Summit Kids",
+                                                                       "name": "Summit Kids"}, church=summit)
+    assert p is not None, dropped
+    # A rally that meets once a month recurs; a trip "each year" does not.
+    _kept(b"<p>Our middle schoolers join the high school group once a month in a Synergy Rally.</p>",
+          "Our middle schoolers join the high school group once a month in a Synergy Rally.", "Synergy Rally")
+    _dropped_as(b"<p>Each year our teens grow in their faith through our youth mission trips.</p>",
+                "Each year our teens grow in their faith through our youth mission trips.", "youth mission trips",
+                "one_off_event")
+    # "This year" describes a standing program's curriculum.
+    _kept(b"<p>This year Rock Kids will go from Genesis to Revelation, learning the stories of the Bible.</p>",
+          "This year Rock Kids will go from Genesis to Revelation, learning the stories of the Bible.", "Rock Kids")
+    # Partnering with students and parents, or a program sponsored by the church body, is its own.
+    _kept(b"<p>Hill Youth 6th-12th Grade: we partner with students and parents to grow in faith.</p>",
+          "Hill Youth 6th-12th Grade: we partner with students and parents to grow in faith.", "Hill Youth")
+    _kept(b"<p>Pathfinder Club is a scouting-type program sponsored by the Seventh-day Adventist Church for grades 5-12.</p>",
+          "Pathfinder Club is a scouting-type program sponsored by the Seventh-day Adventist Church for grades 5-12.",
+          "Pathfinder Club")
+    # "Children of Mary" is a girls' sodality, not a figure of speech.
+    _kept(b"<p>Our Children of Mary chapter is open to all girls of the parish, ages 5-12 years old.</p>",
+          "Our Children of Mary chapter is open to all girls of the parish, ages 5-12 years old.", "Children of Mary")
