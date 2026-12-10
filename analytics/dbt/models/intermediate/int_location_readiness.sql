@@ -52,6 +52,11 @@ joined as (
         (c.has_house_number or c.has_google_address)
             and c.city is not null and c.state is not null            as has_routable_directory_address,
         c.coords_ok,
+        -- visit_ready is California-only (owner decision 2026-12-10, #124): the Muse
+        -- research and Census pin acceptance behind it cover California, so a row
+        -- elsewhere is outside its coverage, not "not ready". Generalise with national
+        -- geocoding, then drop this flag and the label in the marts together.
+        coalesce(upper(c.state) = 'CA', false)                        as in_visit_ready_coverage,
         cl.church_id is not null                                      as in_repeated_cluster,
         m.muse_status,
         -- Active only on evidence that holds up: the dated activity quote re-verified on
@@ -108,7 +113,9 @@ rules as (
 )
 select
     *,
-    is_in_scope
+    'california_only'::text                                           as visit_ready_coverage,
+    in_visit_ready_coverage
+        and is_in_scope
         and verified_active
         and address_displayable
         -- The address must be where they meet. "no" (office, mailing) and "unknown"

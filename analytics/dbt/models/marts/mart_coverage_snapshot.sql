@@ -38,6 +38,7 @@ select
     count(*) filter (where address_displayable)                 as verified_address,
     count(*) filter (where kids_displayable)                    as kids_program_shown,
     count(*) filter (where visit_ready)                         as visit_ready,
+    'california_only'::text                                     as visit_ready_coverage,
     meta.snapshot_source,
     meta.snapshot_taken_at,
     '{{ var("as_of_date") }}'::date                             as as_of_date

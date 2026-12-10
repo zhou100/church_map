@@ -1,0 +1,241 @@
+name: analytics
+
+# Weekly analytics/dbt run against production, read-only (#124).
+#
+# One job, serially: restore the private research inputs from R2 and rebuild
+# the seeds, capture the sanitized production snapshot as
+# churchmap_snapshot_reader, build dbt in a fresh disposable database on the
+# runner's own Postgres service, conditionally advance the private accepted
+# state in R2, then write the public aggregate (counts only) that
+# GET /api/coverage serves. Nothing here publishes facts or writes production.
+#
+# Public logs carry step status and counts only. Rows, phones, excerpts,
+# tracebacks, the inspection report, the baseline and the dbt logs stay in the
+# runner's private temp directory and are destroyed with it; nothing is
+# uploaded as an artifact. Runbook: docs/plans/analytics_cloud_snapshot.md.
+#
+# Required configuration (the first step fails and names any that is missing):
+#   secrets  PROD_READONLY_DATABASE_URL       churchmap_snapshot_reader login
+#            R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+#            ANALYTICS_INPUTS_MANIFEST_SHA256 manifest hash of the input snapshot
+#   vars     ANALYTICS_INPUTS_RUN_ID          run id of that snapshot
+#            R2_PRIVATE_CONFIRMED=true
+
+on:
+  schedule:
+    - cron: '23 11 * * 1'   # Mondays 11:23 UTC
+  workflow_dispatch:
+    inputs:
+      baseline_rows:
+        description: >-
+          First accepted run only: the owner's independent count of public.churches
+          (scope all_congregations_v1). Leave blank once accepted.json exists.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# One analytics run at a time, never cancelling one that is already running.
+# The R2 compare-and-swap still guards accepted.json against any other writer.
+concurrency:
+  group: analytics-dbt
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: analytics_job
+          POSTGRES_PASSWORD: ephemeral-job-only
+          POSTGRES_DB: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U analytics_job -d postgres"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      R2_PRIVATE_CONFIRMED: ${{ vars.R2_PRIVATE_CONFIRMED }}
+      ANALYTICS_INPUTS_RUN_ID: ${{ vars.ANALYTICS_INPUTS_RUN_ID }}
+    steps:
+      - name: Require secrets and variables
+        env:
+          PROD_READONLY_DATABASE_URL: ${{ secrets.PROD_READONLY_DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          ANALYTICS_INPUTS_MANIFEST_SHA256: ${{ secrets.ANALYTICS_INPUTS_MANIFEST_SHA256 }}
+          BASELINE_ROWS: ${{ inputs.baseline_rows }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in PROD_READONLY_DATABASE_URL R2_ACCOUNT_ID R2_ACCESS_KEY_ID \
+                      R2_SECRET_ACCESS_KEY R2_BUCKET ANALYTICS_INPUTS_MANIFEST_SHA256 \
+                      ANALYTICS_INPUTS_RUN_ID; do
+            [ -n "${!name:-}" ] || missing+=("$name")
+          done
+          [ "${R2_PRIVATE_CONFIRMED:-}" = "true" ] || missing+=("R2_PRIVATE_CONFIRMED")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing analytics configuration: ${missing[*]}"
+            exit 1
+          fi
+          if [ -n "${BASELINE_ROWS:-}" ] && ! [[ "$BASELINE_ROWS" =~ ^[1-9][0-9]{0,8}$ ]]; then
+            echo "::error::baseline_rows must be a positive whole number"
+            exit 1
+          fi
+          echo '{"step":"configuration","status":"ok"}'
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install analytics dependencies
+        run: |
+          if python -m pip install boto3 -r analytics/requirements.txt > "$RUNNER_TEMP/install.log" 2>&1; then
+            echo '{"step":"dependencies","status":"ok"}'
+          else
+            echo '{"step":"dependencies","status":"failed"}'
+            exit 1
+          fi
+
+      - name: Create the disposable job database
+        run: |
+          set -euo pipefail
+          name="churchmap_run_$(python -c 'import secrets; print(secrets.token_hex(16))')"
+          python - "$name" <<'PY'
+          import sys, psycopg
+          with psycopg.connect('postgresql://analytics_job:ephemeral-job-only@127.0.0.1:5432/postgres',
+                               autocommit=True) as con:
+              con.execute('CREATE DATABASE ' + sys.argv[1])
+          PY
+          echo "ANALYTICS_DATABASE_URL=postgresql://analytics_job:ephemeral-job-only@127.0.0.1:5432/$name" >> "$GITHUB_ENV"
+          private="$RUNNER_TEMP/analytics-private"
+          mkdir -m 700 "$private"
+          echo "ANALYTICS_PRIVATE=$private" >> "$GITHUB_ENV"
+          echo '{"step":"job_database","status":"ok"}'
+
+      - name: Restore private inputs from R2 and rebuild seeds
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          ANALYTICS_INPUTS_MANIFEST_SHA256: ${{ secrets.ANALYTICS_INPUTS_MANIFEST_SHA256 }}
+        run: |
+          python -m analytics.scripts.private_inputs restore-seeds \
+            --run-id "$ANALYTICS_INPUTS_RUN_ID" \
+            --manifest-sha256 "$ANALYTICS_INPUTS_MANIFEST_SHA256" \
+            --private-dir "$ANALYTICS_PRIVATE/inputs"
+
+      - name: First run only — write the private baseline
+        if: inputs.baseline_rows != ''
+        env:
+          PROD_READONLY_DATABASE_URL: ${{ secrets.PROD_READONLY_DATABASE_URL }}
+          BASELINE_ROWS: ${{ inputs.baseline_rows }}
+        run: |
+          set -euo pipefail
+          python -m analytics.scripts.cloud_snapshot --report "$ANALYTICS_PRIVATE/inspection.json"
+          python -m analytics.scripts.first_baseline \
+            --inspection "$ANALYTICS_PRIVATE/inspection.json" \
+            --expected-rows "$BASELINE_ROWS" \
+            --out "$ANALYTICS_PRIVATE/baseline.json"
+
+      - name: Capture, build and accept (cloud_dbt)
+        env:
+          PROD_READONLY_DATABASE_URL: ${{ secrets.PROD_READONLY_DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          args=(--run --revision "$GITHUB_SHA" --private-dir "$ANALYTICS_PRIVATE/dbt")
+          if [ -f "$ANALYTICS_PRIVATE/baseline.json" ]; then
+            args+=(--baseline "$ANALYTICS_PRIVATE/baseline.json")
+          fi
+          python -m analytics.scripts.cloud_dbt "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Write the public aggregate
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          python -m analytics.scripts.public_numbers \
+            --receipt "$ANALYTICS_PRIVATE/dbt/accepted.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Same pattern as crawl.yml: a failed or runner-cancelled run opens (or comments
+  # on) one issue; a later successful run closes it.
+  alert:
+    needs: [run]
+    if: ${{ !cancelled() && (failure() || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the analytics-failure issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }}
+          RESULT: ${{ needs.run.result }}
+        run: |
+          set -euo pipefail
+          gh label create analytics-alert --color B60205 \
+            --description "Weekly analytics run failed" >/dev/null 2>&1 || true
+          body=$(printf '%s\n' \
+            "The weekly analytics run did not complete; accepted.json was not advanced." \
+            "" \
+            "- Run: $RUN_URL" \
+            "- Trigger: $TRIGGER" \
+            "- Result: $RESULT" \
+            "" \
+            "The run log names the failed step and a fixed error code (for example" \
+            "\`count_drop\`, \`initial_baseline_required\`, \`seed_missing\`), or the missing" \
+            "secret. A missing \`PROD_READONLY_DATABASE_URL\` or reader login fails the" \
+            "capture step. See docs/plans/analytics_cloud_snapshot.md before retrying;" \
+            "never reset accepted.json to get past a rejected count." \
+            "" \
+            "This closes itself after the next successful run. Further failures" \
+            "comment here instead of filing duplicates.")
+          existing=$(gh issue list --label analytics-alert --state open \
+            --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "analytics run failing" --label analytics-alert --body "$body"
+          fi
+
+  resolve:
+    needs: [run]
+    if: ${{ always() && needs.run.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close the analytics-failure issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          existing=$(gh issue list --label analytics-alert --state open \
+            --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "$existing" ]; then
+            echo "no open analytics-alert issue"
+            exit 0
+          fi
+          gh issue close "$existing" --reason completed \
+            --comment "Analytics run succeeded and was accepted: $RUN_URL"

@@ -29,7 +29,10 @@ select
     count(*) filter (where active)                   as active,
     count(*) filter (where service_displayable)      as with_shown_service_times,
     count(*) filter (where kids_displayable)         as with_shown_kids_program,
-    count(*) filter (where ready)                    as ready
+    count(*) filter (where ready)                    as ready,
+    -- ready = visit_ready (directory) or profile_ready (new congregations); both
+    -- come from California-only research and pin acceptance.
+    'california_only'::text                          as visit_ready_coverage
 from exploded
 where language <> ''
 group by 1, 2, 3

@@ -35,6 +35,7 @@ select
     r.service_displayable,
     r.kids_displayable,
     r.visit_ready,
+    r.visit_ready_coverage,
     r.proposed_pin_usable,
     r.proposed_latitude,
     r.proposed_longitude,
