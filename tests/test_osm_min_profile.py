@@ -101,11 +101,23 @@ def test_spatial_match_needs_name_and_distance():
     assert m.status == "below_threshold" and m.confidence < DEFAULT_THRESHOLD
 
 
-def test_subset_name_only_matches_close_by():
-    close = OsmIndex([el("way", 5, "Grace Church", 30)])
-    assert match_church(church(name="Grace Community Church"), close).matched
-    farther = OsmIndex([el("way", 5, "Grace Church", 160)])
-    assert not match_church(church(name="Grace Community Church"), farther).matched
+def test_subset_names_need_two_shared_words_and_proximity_to_match_spatially():
+    one_word = OsmIndex([el("way", 5, "Grace Church", 30)])
+    assert not match_church(church(name="Grace Community Church"), one_word).matched
+    two_words = OsmIndex([el("way", 5, "Geneva Presbyterian Church", 20)])
+    assert match_church(church(name="Geneva United Presbyterian Church"), two_words).matched
+    farther = OsmIndex([el("way", 5, "Geneva Presbyterian Church", 160)])
+    assert not match_church(church(name="Geneva United Presbyterian Church"), farther).matched
+
+
+def test_anchor_renamed_for_a_similar_but_different_congregation_is_refused():
+    # Same node id, a different congregation's name: neither anchor nor spatial.
+    idx = OsmIndex([el("node", 77, "Bethel Lutheran Church", 0)])
+    m = match_church(church(name="Bethany Lutheran Church", external_id="osm:77"), idx)
+    assert not m.matched
+    # A name that only grew keeps the anchor.
+    idx = OsmIndex([el("node", 78, "Grace Memorial Episcopal Church", 0)])
+    assert match_church(church(name="Grace Church", external_id="osm:78"), idx).method == "id_anchor"
 
 
 def test_conflicting_neighbour_is_never_a_candidate():

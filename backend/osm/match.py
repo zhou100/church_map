@@ -8,7 +8,10 @@ Two ways to reach a match, one confidence scale (0..1), one threshold:
   extract, is within :data:`ANCHOR_MAX_M` of the row and its name still agrees
   (similarity >= :data:`ANCHOR_MIN_NAME_SIM`, no denomination or ordinal
   conflict), the row was built from this element: confidence 0.97–0.99.
-  An id alone is not enough: a node can be retagged for another congregation.
+  An id alone is not enough: a node can be retagged for another congregation
+  ("Bethany Lutheran" -> "Bethel Lutheran" on the same node scores 0.84 and is
+  refused). 0.86 still admits a name that only grew ("Grace Church" -> "Grace
+  Memorial Episcopal Church"), since the id carries the rest.
 * **Spatial.** Otherwise every Christian place of worship within
   :data:`SPATIAL_MAX_M` is scored ``name_similarity x distance_factor``. The
   best candidate is accepted at :data:`DEFAULT_THRESHOLD` unless a *different*
@@ -31,9 +34,9 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from rapidfuzz import fuzz
 
-DEFAULT_THRESHOLD = 0.85
+DEFAULT_THRESHOLD = 0.90
 ANCHOR_MAX_M = 500.0
-ANCHOR_MIN_NAME_SIM = 0.6
+ANCHOR_MIN_NAME_SIM = 0.86
 SPATIAL_MAX_M = 250.0
 FULL_CREDIT_M = 75.0
 FAR_FACTOR = 0.75          # distance factor at SPATIAL_MAX_M
@@ -128,7 +131,8 @@ def name_similarity(a: Any, b: Any) -> float:
     filler ("St ... Church") cannot make "St Mary" look like "St Joseph";
     otherwise the ratio over all words. One name's core words all inside the
     other's ("Grace" / "Grace Community") counts 0.86 for a single shared word
-    (accepted only within ~80 m) and 0.92 for two or more (~125 m).
+    (enough for an id anchor, never for a spatial match at the 0.90 threshold)
+    and 0.92 for two or more (spatial within ~90 m).
     """
     ta, tb = name_tokens(a), name_tokens(b)
     if not ta or not tb:
