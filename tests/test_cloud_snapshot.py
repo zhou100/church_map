@@ -490,3 +490,29 @@ def test_private_failure_diagnostics_and_public_redaction(monkeypatch,tmp_path,c
     diagnostic=json.loads(path.read_text())
     assert diagnostic['exception_type']==type(errors[kind]).__name__
     assert str(errors[kind]) in diagnostic['traceback']
+
+
+def test_dispatch_baseline_never_overrides_accepted_state(seeds,monkeypatch,tmp_path):
+    """A workflow_dispatch baseline_rows is only for the first run (#124).
+
+    Once accepted.json exists, a baseline that exactly matches a dropped count
+    must not get past the count_drop gate or replace the accepted pointer.
+    """
+    store=state.AcceptanceStore(FakeS3(),'private');x=snap(10)
+    accepted(store,x)
+    before=store.client.objects[state.KEY]
+    dropped=replace(snap(7),identity=x.identity,taken_at=x.taken_at+timedelta(seconds=1))
+    monkeypatch.setattr(s,'capture',lambda _:dropped)
+    monkeypatch.setattr(d,'install',lambda *args:pytest.fail('install must not run'))
+    monkeypatch.setattr(d,'run_build',lambda *args:pytest.fail('dbt must not run'))
+    with pytest.raises(s.GateError,match='count_drop'):
+        d.run_job('postgresql://job@localhost/churchmap_run_abcdef12','private',store,
+                  tmp_path,baseline(dropped),'a'*40)
+    assert store.client.objects[state.KEY]==before
+    # A baseline for a different source identity cannot reset the scope check either.
+    other=replace(dropped,identity='other-source')
+    monkeypatch.setattr(s,'capture',lambda _:other)
+    with pytest.raises(s.GateError,match='source_scope_changed'):
+        d.run_job('postgresql://job@localhost/churchmap_run_abcdef12','private',store,
+                  tmp_path,baseline(other),'a'*40)
+    assert store.client.objects[state.KEY]==before
