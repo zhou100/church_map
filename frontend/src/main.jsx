@@ -15,10 +15,10 @@ const Privacy = lazy(() => import('./pages/Privacy'))
 
 // Each lazy route gets its own boundary. The prerendered landing page has no
 // Suspense markers, so a boundary above it would fail hydration.
-function lazyRoute(Page) {
+function lazyRoute(Page, props) {
   return (
     <Suspense fallback={<p className="loading">Loading…</p>}>
-      <Page />
+      <Page {...props} />
     </Suspense>
   )
 }
@@ -47,10 +47,23 @@ const app = (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<Landing exampleChurch={prerenderData.landingExample} />} />
+          <Route
+            path="/"
+            element={(
+              <Landing
+                exampleChurch={prerenderData.landingExample}
+                initialStats={prerenderData.landingStats}
+              />
+            )}
+          />
           <Route path="/search" element={lazyRoute(Search)} />
           <Route path="/church/:id" element={lazyRoute(ChurchDetail)} />
-          <Route path="/status" element={lazyRoute(Status)} />
+          <Route
+            path="/status"
+            element={lazyRoute(Status, {
+              initialStats: prerenderData.statusStats ?? prerenderData.landingStats ?? null,
+            })}
+          />
           <Route path="/privacy" element={lazyRoute(Privacy)} />
         </Routes>
       </BrowserRouter>

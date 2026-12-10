@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { directoryCounts } from './directoryCounts.js'
+import {
+  buildStatusSeo,
+  directoryCounts,
+  extractCoverage,
+  formatCount,
+  formatUtcTimestamp,
+  pipelineStages,
+} from './directoryCounts.js'
 
 const WHOLE_TABLE = { total: 134377, with_website: 9032, with_website_pct: 6.7, with_summary: 6008 }
 
@@ -15,4 +22,59 @@ test('an API without visible counts falls back to the whole table', () => {
   assert.deepEqual(directoryCounts(WHOLE_TABLE), {
     total: 134377, withWebsite: 9032, withWebsitePct: 6.7, withSummary: 6008,
   })
+})
+
+test('extractCoverage returns null when stats are missing, empty, or invalid', () => {
+  assert.equal(extractCoverage(null), null)
+  assert.equal(extractCoverage(undefined), null)
+  assert.equal(extractCoverage({}), null)
+  assert.equal(extractCoverage({ churches: { total: 0, with_summary: 0 } }), null)
+  assert.equal(extractCoverage({ churches: { total: 100, with_summary: -1 } }), null)
+  assert.equal(extractCoverage({ churches: { total: '100', with_summary: 10 } }), null)
+})
+
+test('extractCoverage reads visible counts when valid', () => {
+  const visible = { total: 133026, with_website: 8980, with_website_pct: 6.8, with_summary: 6213 }
+  assert.deepEqual(extractCoverage({ churches: { ...WHOLE_TABLE, visible } }), {
+    total: 133026, withWebsite: 8980, withWebsitePct: 6.8, withSummary: 6213,
+  })
+})
+
+test('formatCount and formatUtcTimestamp are locale/timezone deterministic', () => {
+  assert.equal(formatCount(133026), '133,026')
+  assert.equal(formatUtcTimestamp('2026-12-09T23:05:00+00:00'), 'Dec 9, 2026, 11:05 PM UTC')
+  assert.equal(formatUtcTimestamp('not-a-date'), null)
+  assert.equal(formatUtcTimestamp(null), null)
+})
+
+test('buildStatusSeo embeds live coverage numbers for link previews and falls back cleanly', () => {
+  const withStats = buildStatusSeo({
+    churches: {
+      ...WHOLE_TABLE,
+      visible: { total: 133026, with_website: 8980, with_website_pct: 6.8, with_summary: 6213 },
+    },
+  })
+  assert.match(withStats.description, /6,213/)
+  assert.match(withStats.description, /133,026/)
+  assert.match(withStats.description, /8,980/)
+
+  const fallback = buildStatusSeo(null)
+  assert.equal(fallback.title, 'Coverage & Status')
+  assert.doesNotMatch(fallback.description, /4,332|133,939/)
+})
+
+test('pipelineStages returns ordered stage freshness with UTC timestamps', () => {
+  const stages = pipelineStages({
+    stages: {
+      fetch: { stale: true, last_progress: '2026-12-09T17:57:45+00:00' },
+      extract: { stale: false, last_progress: '2026-12-09T15:24:32+00:00' },
+      tag: { stale: false, last_progress: null },
+    },
+  })
+  assert.deepEqual(stages, [
+    { name: 'fetch', label: 'Fetch', stale: true, lastProgress: 'Dec 9, 2026, 5:57 PM UTC' },
+    { name: 'extract', label: 'Extract', stale: false, lastProgress: 'Dec 9, 2026, 3:24 PM UTC' },
+    { name: 'tag', label: 'Tag', stale: false, lastProgress: null },
+  ])
+  assert.deepEqual(pipelineStages(null), [])
 })
