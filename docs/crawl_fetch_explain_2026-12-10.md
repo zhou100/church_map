@@ -57,8 +57,10 @@ What the plan shows:
    9,581 rows with a website.
 2. **Evaluating the city/state key is the largest single cost.** The seed hash
    join itself takes about 32 ms on main. On the branch it takes about 59 ms,
-   because the St./Ft./Mt. expansion adds three `regexp_replace` calls per row.
-   That accounts for the +27 ms.
+   because the key adds five `regexp_replace` calls per churches row: three
+   for the St./Ft./Mt. expansion and one zero-width deletion each for city and
+   state. That accounts for the +27 ms. Migration 0010 does not recover it: the
+   hash join recomputes both keys from the heap tuple whichever scan feeds it.
 3. **The seed is negligible.** The `jsonb_array_elements` scan takes 0.25 ms,
    and the 57 KB bind is a single parameter. Switching to
    `unnest(text[], text[], int[])` would save well under 1 ms of server time
