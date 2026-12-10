@@ -22,6 +22,16 @@ Subcommands:
   raw bytes under a private 0700 directory, evaluates every candidate through
   ``check_identity_pages`` + ``classify_identity``, and writes/updates private
   0600 JSONL records. Supports ``--offline`` for pre-archived HTML tests.
+  Requires a full directory corpus (``--directory-refs``, from ``sample
+  --directory-refs-output``) or an explicit ``--allow-partial-corpus``, which
+  marks every result and the report "partial corpus: match% is an upper bound".
+  The subject itself (website = candidate URL) is always in the corpus, as in
+  phase 2. Each result records corpus size + sha256 and, per candidate, the
+  archived page paths (default ``~/churchmap_private/123/archive``) and hashes.
+
+* ``evaluate --rejudge results.jsonl`` — Re-judges every church from the stored
+  candidate URLs and archived pages against a (full) corpus; no search, no fetch.
+  Writes a new results file; keeps queries, notes, timing, cost and reviews.
 
 * ``select-review`` — Deterministically selects at least ``--count`` (default 50)
   ``match`` records (stratified across metros where available) for manual
@@ -110,6 +120,7 @@ DEFAULT_SEED = 123
 DEFAULT_REVIEW_COUNT = 50
 DEFAULT_TARGET_SAMPLE_SIZE = 200
 DEFAULT_MAX_SUBPAGES = 2
+DEFAULT_ARCHIVE_DIR = Path.home() / "churchmap_private" / "123" / "archive"
 MAX_REDIRECTS = 5
 HOST_CONCURRENCY = 4
 ROBOTS_TIMEOUT_S = 10.0
@@ -562,8 +573,97 @@ def load_sample_jsonl(path: Path, metros: Sequence[Metro] | None = None) -> list
     return out
 
 
-def load_directory_corpus(path: Path) -> CorpusIndex:
-    """Build CorpusIndex from a private directory reference CSV (for C4a/C4b)."""
+PARTIAL_CORPUS_MARKER = "partial corpus: match% is an upper bound"
+DEFAULT_MIN_CORPUS_SIZE = 1000
+
+
+class SubjectCorpus:
+    """Directory reference corpus that always includes the subject being judged.
+
+    Phase 2 judges a discovered website with the subject itself (subject_type
+    ``candidate``, website = candidate URL) inside the corpus, so
+    ``site_shared_by`` counts the subject too (C1 at >= SHARED_SITE_LIMIT, C4a
+    at 2..9). ``for_subject`` returns exactly what
+    ``build_corpus_index(directory refs minus the subject's own row + subject)``
+    returns, without rebuilding a ~135k-row index for every candidate.
+    """
+
+    def __init__(self, directory_refs: Sequence[Mapping[str, Any]], *, sha256: str | None,
+                 min_size: int = DEFAULT_MIN_CORPUS_SIZE) -> None:
+        self.refs: list[Mapping[str, Any]] = list(directory_refs)
+        self.refs_by_id = {str(ref["subject_id"]): ref for ref in self.refs}
+        self.base = build_corpus_index(self.refs)  # raises on duplicate subject ids
+        self.sha256 = sha256
+        self.size = len(self.refs)
+        self.partial = self.size == 0 or self.size < min_size
+
+    @classmethod
+    def empty(cls) -> "SubjectCorpus":
+        return cls([], sha256=None)
+
+    def meta(self) -> dict[str, Any]:
+        return {
+            "corpus_directory_refs": self.size,
+            "corpus_sha256": self.sha256,
+            "corpus_partial": self.partial,
+            "corpus_note": PARTIAL_CORPUS_MARKER if self.partial else None,
+        }
+
+    def for_subject(self, subject_ref: Mapping[str, Any]) -> CorpusIndex:
+        subject = {**subject_ref, "subject_type": "candidate"}
+        sid = str(subject["subject_id"])
+        own = self.refs_by_id.get(sid)
+        if own is not None and _host_of(_clean_str(own.get("website"))):
+            # The subject's own directory row carries a website; host_org_keys
+            # cannot be decremented exactly, so rebuild (rare: the sample is
+            # no-website churches).
+            return build_corpus_index(
+                [ref for ref in self.refs if str(ref["subject_id"]) != sid] + [subject])
+        base = self.base
+        site = dict(base.site_shared_by)
+        addresses = dict(base.address_subjects)
+        phones = dict(base.phone_subjects)
+        states = dict(base.subject_states)
+        hosts = dict(base.subject_hosts)
+        orgs = dict(base.host_org_keys)
+        if own is not None:
+            removed = build_corpus_index([own])
+            for mapping, keys in ((addresses, removed.address_subjects), (phones, removed.phone_subjects)):
+                for key in keys:
+                    left = mapping.get(key, frozenset()) - {sid}
+                    if left:
+                        mapping[key] = left
+                    else:
+                        mapping.pop(key, None)
+            states.pop(sid, None)
+        added = build_corpus_index([subject])
+        for host, count in added.site_shared_by.items():
+            site[host] = site.get(host, 0) + count
+        for mapping, keys in ((addresses, added.address_subjects), (phones, added.phone_subjects)):
+            for key, ids in keys.items():
+                mapping[key] = mapping.get(key, frozenset()) | ids
+        states.update(added.subject_states)
+        hosts.update(added.subject_hosts)
+        for host, values in added.host_org_keys.items():
+            orgs[host] = orgs.get(host, frozenset()) | values
+        return CorpusIndex(
+            site_shared_by=site,
+            address_subjects=addresses,
+            phone_subjects=phones,
+            subject_states=states,
+            subject_hosts=hosts,
+            subject_count=base.subject_count - (1 if own is not None else 0) + 1,
+            host_org_keys=orgs,
+        )
+
+
+def load_directory_corpus(path: Path, *, min_size: int = DEFAULT_MIN_CORPUS_SIZE) -> SubjectCorpus:
+    """Load a private directory reference CSV (for C1 shared site, C4a/C4b)."""
+    refs = load_directory_refs(path)
+    return SubjectCorpus(refs, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), min_size=min_size)
+
+
+def load_directory_refs(path: Path) -> list[dict[str, Any]]:
     refs: list[dict[str, Any]] = []
     with path.open(encoding="utf-8-sig", newline="") as handle:
         for row in csv.DictReader(handle):
@@ -587,7 +687,7 @@ def load_directory_corpus(path: Path) -> CorpusIndex:
                     },
                 }
             )
-    return build_corpus_index(refs)
+    return refs
 
 
 def load_metro_pools(path: Path, metros: Sequence[Metro] | None = None) -> dict[str, int]:
@@ -860,12 +960,17 @@ def evaluate_candidate_pages(
     candidate_url: str,
     pages: Sequence[Mapping[str, Any]],
     *,
-    corpus: CorpusIndex | None = None,
+    corpus: SubjectCorpus | None = None,
     fetch_error: str | None = None,
 ) -> dict[str, Any]:
-    """Evaluate one candidate URL with archived page bytes through the offline checker."""
+    """Evaluate one candidate URL with archived page bytes through the offline checker.
+
+    The subject (website = candidate URL) is always part of the corpus, merged
+    with the directory refs; ``corpus=None`` means an empty (partial) corpus.
+    """
     subject_id = _church_id_key(sample_row.get("church_id"))
     reference = build_reference(sample_row, candidate_url)
+    corpus_index = (corpus or SubjectCorpus.empty()).for_subject(reference)
 
     # C1 hosts (Facebook, directories, .gov/.mil) are classified without needing HTML.
     if is_pre_c1_url(candidate_url):
@@ -879,7 +984,7 @@ def evaluate_candidate_pages(
             source_url=candidate_url,
             fetched_at=_utc_now_iso(),
         )
-        decision = classify_identity(subject_id, "church", dummy, reference, corpus)
+        decision = classify_identity(subject_id, "church", dummy, reference, corpus_index)
         return {
             "url": candidate_url,
             "final_url": candidate_url,
@@ -921,7 +1026,7 @@ def evaluate_candidate_pages(
         }
 
     identity_result = check_identity_pages(list(pages), reference)
-    decision = classify_identity(subject_id, "church", identity_result, reference, corpus)
+    decision = classify_identity(subject_id, "church", identity_result, reference, corpus_index)
     js_suspected = any(is_js_rendered_suspected(bytes(page["raw_html"])) for page in pages)
     return {
         "url": candidate_url,
@@ -1001,6 +1106,25 @@ def _save_archive_page(archive_dir: Path, church_id: str, index: int, raw: bytes
     return target
 
 
+def _page_record(page: Mapping[str, Any], archive_path: str | None) -> dict[str, Any]:
+    """What a later --rejudge needs to rebuild one checked page without fetching."""
+    record = {
+        "archive_path": archive_path,
+        "sha256": hashlib.sha256(bytes(page["raw_html"])).hexdigest(),
+        "source_url": page["source_url"],
+        "fetched_at": page["fetched_at"],
+    }
+    if page.get("requested_url"):
+        record["requested_url"] = page["requested_url"]
+    return record
+
+
+def _annotate(evaluation: dict[str, Any], judged_url: str, page_records: list[dict[str, Any]]) -> dict[str, Any]:
+    evaluation["judged_url"] = judged_url
+    evaluation["pages"] = page_records
+    return evaluation
+
+
 async def _fetch_candidate_with_subpages(
     fetcher: PoliteFetcher,
     sample_row: Mapping[str, Any],
@@ -1010,37 +1134,46 @@ async def _fetch_candidate_with_subpages(
     church_id: str,
     start_index: int,
     max_subpages: int,
-    corpus: CorpusIndex | None,
+    corpus: SubjectCorpus | None,
 ) -> tuple[dict[str, Any], int]:
     """Fetch homepage (+ up to max_subpages contact/services/about pages if needed)."""
     if is_pre_c1_url(candidate_url):
-        return evaluate_candidate_pages(sample_row, candidate_url, [], corpus=corpus), start_index
+        ev = evaluate_candidate_pages(sample_row, candidate_url, [], corpus=corpus)
+        return _annotate(ev, candidate_url, []), start_index
 
     home = await fetcher.fetch(candidate_url)
     if home.error is not None or home.raw_html is None:
         if home.error == "never_fetch_host" and is_pre_c1_url(home.source_url):
-            ev = evaluate_candidate_pages(sample_row, home.source_url, [], corpus=corpus)
+            ev = _annotate(evaluate_candidate_pages(sample_row, home.source_url, [], corpus=corpus),
+                           home.source_url, [])
             ev["url"] = candidate_url
             ev["final_url"] = home.source_url
             return ev, start_index
-        return (
-            evaluate_candidate_pages(sample_row, candidate_url, [], corpus=corpus, fetch_error=home.error),
-            start_index,
-        )
+        ev = evaluate_candidate_pages(sample_row, candidate_url, [], corpus=corpus, fetch_error=home.error)
+        return _annotate(ev, candidate_url, []), start_index
 
     idx = start_index
-    if archive_dir is not None:
-        _save_archive_page(archive_dir, church_id, idx, home.raw_html)
-    idx += 1
+    pages: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
 
-    pages: list[dict[str, Any]] = [
-        {
-            "raw_html": home.raw_html,
-            "source_url": home.source_url,
-            "requested_url": home.requested_url,
-            "fetched_at": home.fetched_at,
+    def keep(fetched: FetchedPage) -> None:
+        nonlocal idx
+        assert fetched.raw_html is not None
+        page = {
+            "raw_html": fetched.raw_html,
+            "source_url": fetched.source_url,
+            "requested_url": fetched.requested_url,
+            "fetched_at": fetched.fetched_at,
         }
-    ]
+        rel = None
+        if archive_dir is not None:
+            target = _save_archive_page(archive_dir, church_id, idx, fetched.raw_html)
+            rel = target.relative_to(archive_dir).as_posix()
+        idx += 1
+        pages.append(page)
+        records.append(_page_record(page, rel))
+
+    keep(home)
     evaluation = evaluate_candidate_pages(sample_row, candidate_url, pages, corpus=corpus)
 
     # If homepage already matched or is a hard conflict/C1, don't spend extra requests.
@@ -1060,26 +1193,21 @@ async def _fetch_candidate_with_subpages(
         for sub_url in extra_urls:
             sub = await fetcher.fetch(sub_url)
             if sub.error is None and sub.raw_html is not None:
-                if archive_dir is not None:
-                    _save_archive_page(archive_dir, church_id, idx, sub.raw_html)
-                idx += 1
-                pages.append(
-                    {
-                        "raw_html": sub.raw_html,
-                        "source_url": sub.source_url,
-                        "requested_url": sub.requested_url,
-                        "fetched_at": sub.fetched_at,
-                    }
-                )
+                keep(sub)
         if len(pages) > 1:
             evaluation = evaluate_candidate_pages(sample_row, candidate_url, pages, corpus=corpus)
 
-    return evaluation, idx
+    return _annotate(evaluation, candidate_url, records), idx
 
 
-def _load_prearchived_pages(base_dir: Path, raw_pages: Any) -> dict[str, list[dict[str, Any]]]:
-    """Group pre-archived local HTML pages by candidate_url for --offline evaluation."""
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+def _load_prearchived_pages(
+    base_dir: Path, raw_pages: Any
+) -> dict[str, list[tuple[dict[str, Any], dict[str, Any]]]]:
+    """Group pre-archived local HTML pages by candidate_url for --offline evaluation.
+
+    Each entry is (checker page, rejudge page record with the resolved path).
+    """
+    grouped: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
     if not isinstance(raw_pages, list):
         return grouped
     for page in raw_pages:
@@ -1101,7 +1229,7 @@ def _load_prearchived_pages(base_dir: Path, raw_pages: Any) -> dict[str, list[di
         }
         if isinstance(page.get("requested_url"), str) and page["requested_url"]:
             entry["requested_url"] = page["requested_url"]
-        grouped[candidate_key].append(entry)
+        grouped[candidate_key].append((entry, _page_record(entry, str(path.resolve()))))
     return grouped
 
 
@@ -1119,20 +1247,61 @@ def _dedupe_urls(urls: Any) -> list[str]:
     return out
 
 
+def _apply_resolution(record: dict[str, Any], evaluations: list[dict[str, Any]],
+                      corpus: SubjectCorpus) -> dict[str, Any]:
+    resolved = resolve_candidate_evaluations(evaluations)
+    record.update(
+        {
+            "checker_verdict": resolved["checker_verdict"],
+            "selected_url": resolved["selected_url"],
+            "conflict_class": resolved["conflict_class"],
+            "disposition": resolved["disposition"],
+            "reason": resolved["reason"],
+            "js_rendered_suspected": resolved["js_rendered_suspected"],
+            "checker_version": IDENTITY_VERSION,
+            "candidate_evaluations": evaluations,
+            **corpus.meta(),
+        }
+    )
+    return record
+
+
+def _ordered(sample_rows: Sequence[Mapping[str, Any]], merged: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sample order first, then any extra keys deterministically."""
+    ordered: list[dict[str, Any]] = []
+    seen_out: set[str] = set()
+    for row in sample_rows:
+        cid_key = _church_id_key(row["church_id"])
+        if cid_key in merged:
+            ordered.append(merged[cid_key])
+            seen_out.add(cid_key)
+    for cid_key in sorted(merged):
+        if cid_key not in seen_out:
+            ordered.append(merged[cid_key])
+    return ordered
+
+
 async def evaluate_candidates_batch(
     sample_rows: Sequence[Mapping[str, Any]],
     candidate_rows: Sequence[Mapping[str, Any]],
     *,
+    corpus: SubjectCorpus | None = None,
     existing_results: Mapping[str, Mapping[str, Any]] | None = None,
     archive_dir: Path | None = None,
-    corpus: CorpusIndex | None = None,
     offline: bool = False,
     candidates_base_dir: Path | None = None,
     max_subpages: int = DEFAULT_MAX_SUBPAGES,
     force: bool = False,
     fetcher: PoliteFetcher | None = None,
 ) -> list[dict[str, Any]]:
-    """Evaluate a batch of candidate entries and merge with any existing results."""
+    """Evaluate a batch of candidate entries and merge with any existing results.
+
+    ``corpus`` is required: a full directory corpus, or ``SubjectCorpus.empty()``
+    when the owner explicitly accepted a partial corpus (every record is then
+    marked with PARTIAL_CORPUS_MARKER).
+    """
+    if corpus is None:
+        raise SafeError("a directory reference corpus is required (or an explicit partial corpus)")
     sample_by_id = {_church_id_key(row["church_id"]): row for row in sample_rows}
     merged: dict[str, dict[str, Any]] = {
         _church_id_key(cid): dict(row) for cid, row in (existing_results or {}).items()
@@ -1166,16 +1335,16 @@ async def evaluate_candidates_batch(
                 if offline:
                     pre = _load_prearchived_pages(candidates_base_dir or Path("."), cand.get("pages"))
                     for url in candidate_urls:
-                        pages = pre.get(url) or pre.get(normalize_url(url) or url) or []
-                        evaluations.append(
-                            evaluate_candidate_pages(
-                                sample_row,
-                                url,
-                                pages,
-                                corpus=corpus,
-                                fetch_error=None if pages else "missing_offline_archive",
-                            )
+                        entries = pre.get(url) or pre.get(normalize_url(url) or url) or []
+                        pages = [page for page, _ in entries]
+                        ev = evaluate_candidate_pages(
+                            sample_row,
+                            url,
+                            pages,
+                            corpus=corpus,
+                            fetch_error=None if pages else "missing_offline_archive",
                         )
+                        evaluations.append(_annotate(ev, url, [rec for _, rec in entries]))
                 else:
                     assert active_fetcher is not None
                     page_idx = 0
@@ -1192,7 +1361,6 @@ async def evaluate_candidates_batch(
                         )
                         evaluations.append(ev)
 
-            resolved = resolve_candidate_evaluations(evaluations)
             prior_review = merged.get(cid_key, {}).get("manual_review")
             record: dict[str, Any] = {
                 "church_id": sample_row["church_id"],
@@ -1201,19 +1369,12 @@ async def evaluate_candidates_batch(
                 "metro_pool_size": sample_row.get("metro_pool_size"),
                 "queries_run": queries_run,
                 "candidate_urls": candidate_urls,
-                "checker_verdict": resolved["checker_verdict"],
                 "agent_note": agent_note,
                 "minutes_spent": minutes_spent,
                 "cost_estimate": cost_estimate,
-                "selected_url": resolved["selected_url"],
-                "conflict_class": resolved["conflict_class"],
-                "disposition": resolved["disposition"],
-                "reason": resolved["reason"],
-                "js_rendered_suspected": resolved["js_rendered_suspected"],
-                "checker_version": IDENTITY_VERSION,
                 "evaluated_at": _utc_now_iso(),
-                "candidate_evaluations": evaluations,
             }
+            _apply_resolution(record, evaluations, corpus)
             if prior_review is not None:
                 record["manual_review"] = prior_review
             merged[cid_key] = record
@@ -1221,18 +1382,80 @@ async def evaluate_candidates_batch(
         if client is not None:
             await client.aclose()
 
-    # Keep sample order first, then any extra keys deterministically.
-    ordered: list[dict[str, Any]] = []
-    seen_out: set[str] = set()
-    for row in sample_rows:
-        cid_key = _church_id_key(row["church_id"])
+    return _ordered(sample_rows, merged)
+
+
+def _rejudge_pages(ev: Mapping[str, Any], archive_dir: Path | None) -> tuple[list[dict[str, Any]], str | None]:
+    """(checker pages, error) rebuilt from one stored candidate evaluation; never fetches."""
+    records = ev.get("pages")
+    if records is None:
+        # Written before page records existed: cannot re-judge archived pages.
+        return [], ("rejudge_pages_not_recorded" if int(ev.get("page_count") or 0) > 0
+                    else ev.get("fetch_error"))
+    if not records:
+        return [], ev.get("fetch_error")
+    pages: list[dict[str, Any]] = []
+    for rec in records:
+        rel = rec.get("archive_path")
+        if not rel:
+            return [], "rejudge_page_not_archived"
+        path = Path(rel)
+        if not path.is_absolute():
+            if archive_dir is None:
+                return [], "rejudge_missing_archive"
+            path = archive_dir / path
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return [], "rejudge_missing_archive"
+        if hashlib.sha256(raw).hexdigest() != rec.get("sha256"):
+            return [], "rejudge_archive_hash_mismatch"
+        page = {"raw_html": raw, "source_url": rec["source_url"], "fetched_at": rec["fetched_at"]}
+        if rec.get("requested_url"):
+            page["requested_url"] = rec["requested_url"]
+        pages.append(page)
+    return pages, None
+
+
+def rejudge_results(
+    results: Sequence[Mapping[str, Any]],
+    sample_rows: Sequence[Mapping[str, Any]],
+    *,
+    corpus: SubjectCorpus,
+    archive_dir: Path | None,
+) -> list[dict[str, Any]]:
+    """Re-run the identity checker on stored candidates and archived pages, no search or fetch.
+
+    Keeps the agent's queries, notes, timing, cost and any manual review; replaces
+    every verdict and the corpus provenance. A page that is missing or whose bytes
+    no longer match the recorded sha256 makes that candidate C7.
+    """
+    sample_by_id = {_church_id_key(row["church_id"]): row for row in sample_rows}
+    merged: dict[str, dict[str, Any]] = {}
+    for prior in results:
+        cid_key = _church_id_key(prior.get("church_id"))
+        if cid_key not in sample_by_id:
+            raise SafeError("result church_id not present in sample")
         if cid_key in merged:
-            ordered.append(merged[cid_key])
-            seen_out.add(cid_key)
-    for cid_key in sorted(merged):
-        if cid_key not in seen_out:
-            ordered.append(merged[cid_key])
-    return ordered
+            raise SafeError("duplicate church_id in results")
+        sample_row = sample_by_id[cid_key]
+        evaluations: list[dict[str, Any]] = []
+        for old in prior.get("candidate_evaluations") or []:
+            url = str(old.get("url") or "")
+            judged = str(old.get("judged_url") or url)
+            pages, error = _rejudge_pages(old, archive_dir)
+            ev = evaluate_candidate_pages(sample_row, judged, pages, corpus=corpus,
+                                          fetch_error=None if pages else error)
+            ev["url"] = url
+            if not pages and judged != url:
+                ev["final_url"] = judged
+            evaluations.append(_annotate(ev, judged, list(old.get("pages") or [])))
+        record = dict(prior)
+        record["previous_checker_verdict"] = prior.get("checker_verdict")
+        record["previous_corpus_sha256"] = prior.get("corpus_sha256")
+        record["rejudged_at"] = _utc_now_iso()
+        merged[cid_key] = _apply_resolution(record, evaluations, corpus)
+    return _ordered(sample_rows, merged)
 
 
 # ---------------------------------------------------------------------------
@@ -1404,6 +1627,9 @@ def compute_report_summary(
     inferred_seed = sample_seed
     checker_versions: set[str] = set()
     evaluated_times: list[str] = []
+    corpora: set[tuple[str, int]] = set()
+    partial_rows = 0
+    unrecorded_corpus_rows = 0
 
     for row in results:
         cid_key = _church_id_key(row.get("church_id"))
@@ -1421,6 +1647,12 @@ def compute_report_summary(
             checker_versions.add(str(row["checker_version"]))
         if row.get("evaluated_at"):
             evaluated_times.append(str(row["evaluated_at"]))
+        if "corpus_partial" not in row:
+            unrecorded_corpus_rows += 1
+        else:
+            if row.get("corpus_partial"):
+                partial_rows += 1
+            corpora.add((str(row.get("corpus_sha256") or "none"), int(row.get("corpus_directory_refs") or 0)))
 
         js_note = "js" in _clean_str(row.get("agent_note")).lower() and any(
             tok in _clean_str(row.get("agent_note")).lower() for tok in ("js-only", "js only", "spa", "javascript")
@@ -1605,7 +1837,10 @@ def compute_report_summary(
     )
 
     # Go / No-Go recommendation against issue #123 thresholds
-    required_reviews = min(min_reviewed_matches, len(match_items))
+    # Issue #123 asks for at least 50 hand-reviewed `match` records; fewer
+    # matches than that cannot support GO, whatever their precision.
+    required_reviews = min_reviewed_matches
+    corpus_partial = partial_rows > 0 or unrecorded_corpus_rows > 0
     decision_reasons: list[str] = []
     if evaluated_n == 0:
         recommendation = "INCOMPLETE"
@@ -1630,6 +1865,12 @@ def compute_report_summary(
             decision_reasons.append(
                 f"Note: only {reviewed_n}/{required_reviews} matches reviewed, but confirmed rate already fails threshold even at 100% precision."
             )
+    elif len(match_items) < required_reviews:
+        recommendation = "INSUFFICIENT-REVIEWS"
+        decision_reasons.append(
+            f"Insufficient reviews: only {len(match_items)} `match` records exist, so at most "
+            f"{len(match_items)} can be reviewed; issue #123 requires >= {required_reviews} reviewed matches."
+        )
     elif reviewed_n < required_reviews:
         recommendation = "INCOMPLETE"
         decision_reasons.append(
@@ -1639,6 +1880,12 @@ def compute_report_summary(
         recommendation = "NO-GO"
         decision_reasons.append(
             f"Manual-review precision {strict_precision or 0.0:.1%} ({tp}/{reviewed_n}) is below the {min_precision:.0%} threshold."
+        )
+    elif corpus_partial:
+        recommendation = "INCOMPLETE"
+        decision_reasons.append(
+            f"Thresholds pass, but on a {PARTIAL_CORPUS_MARKER} (or an unrecorded corpus); "
+            "re-judge against the full directory corpus (`evaluate --rejudge`) before GO."
         )
     else:
         recommendation = "GO"
@@ -1672,6 +1919,12 @@ def compute_report_summary(
             "weighted_available": weighted_available,
             "covered_pool": covered_pool,
             "total_known_pool": total_known_pool,
+        },
+        "corpus": {
+            "partial": corpus_partial,
+            "partial_rows": partial_rows,
+            "unrecorded_rows": unrecorded_corpus_rows,
+            "corpora": [{"sha256": sha, "directory_refs": size} for sha, size in sorted(corpora)],
         },
         "thresholds": {
             "min_confirmed_rate": min_confirmed_rate,
@@ -1744,6 +1997,21 @@ def render_report_markdown(summary: Mapping[str, Any]) -> str:
     add("# Issue #123 Phase 1: Website Discovery Sample Report")
     add("")
     add("> Aggregate summary only — no church names, addresses, phone numbers, IDs, or URLs.")
+    add("")
+    corpus = summary.get("corpus") or {}
+    if corpus.get("partial"):
+        add(
+            f"> **WARNING — {PARTIAL_CORPUS_MARKER}.** {corpus.get('partial_rows', 0)} result(s) were judged "
+            f"without a full directory corpus and {corpus.get('unrecorded_rows', 0)} have no recorded corpus, "
+            "so shared denomination sites (C1) and cross-record collisions (C4) may be missed."
+        )
+        add("")
+    corpora = corpus.get("corpora") or []
+    if corpora:
+        parts = "; ".join(f"{c['directory_refs']:,} directory refs, sha256 `{c['sha256']}`" for c in corpora)
+        add(f"Reference corpus: {parts}" + (" (**mixed corpora across results**)" if len(corpora) > 1 else ""))
+    else:
+        add("Reference corpus: unrecorded")
     add("")
     add("## Recommendation")
     add("")
@@ -1959,36 +2227,64 @@ def _cmd_sample(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_run_corpus(args: argparse.Namespace) -> SubjectCorpus:
+    """Full directory corpus, or an explicitly accepted partial one; refuse otherwise."""
+    corpus = (load_directory_corpus(args.directory_refs, min_size=args.min_corpus_size)
+              if args.directory_refs is not None else SubjectCorpus.empty())
+    if corpus.partial and not args.allow_partial_corpus:
+        raise SafeError(
+            "a full directory reference corpus is required: pass --directory-refs with at least "
+            f"--min-corpus-size references (currently {corpus.size}); --allow-partial-corpus marks "
+            f"every result '{PARTIAL_CORPUS_MARKER}'"
+        )
+    return corpus
+
+
 def _cmd_evaluate(args: argparse.Namespace) -> int:
     metros = load_metros()
     sample_rows = load_sample_jsonl(args.sample, metros=metros)
-    candidate_rows = _read_jsonl(args.candidates)
+    corpus = _load_run_corpus(args)
+    archive_dir = args.archive_dir if args.archive_dir is not None else DEFAULT_ARCHIVE_DIR
 
-    existing: dict[str, dict[str, Any]] = {}
-    if args.output.exists():
-        for row in _read_jsonl(args.output):
-            existing[_church_id_key(row["church_id"])] = row
+    if args.rejudge is not None:
+        if args.output.exists() or args.output.resolve() == args.rejudge.resolve():
+            raise SafeError("refusing to overwrite: --rejudge needs a new --output path")
+        records = rejudge_results(_read_jsonl(args.rejudge), sample_rows, corpus=corpus, archive_dir=archive_dir)
+    else:
+        if args.candidates is None:
+            raise SafeError("--candidates is required unless --rejudge is given")
+        candidate_rows = _read_jsonl(args.candidates)
 
-    corpus: CorpusIndex | None = None
-    if args.directory_refs is not None:
-        corpus = load_directory_corpus(args.directory_refs)
+        existing: dict[str, dict[str, Any]] = {}
+        if args.output.exists():
+            for row in _read_jsonl(args.output):
+                existing[_church_id_key(row["church_id"])] = row
+        if existing and not args.force:
+            stale = [row for row in existing.values()
+                     if row.get("corpus_sha256", "missing") != corpus.sha256
+                     or row.get("corpus_partial") != corpus.partial]
+            if stale:
+                raise SafeError(
+                    "existing results were judged with a different or unrecorded corpus; "
+                    "use a new --output, --force, or --rejudge"
+                )
 
-    if args.archive_dir is not None:
-        _ensure_private_dir(args.archive_dir)
+        if not args.offline:
+            _ensure_private_dir(archive_dir)
 
-    records = asyncio.run(
-        evaluate_candidates_batch(
-            sample_rows,
-            candidate_rows,
-            existing_results=existing,
-            archive_dir=args.archive_dir,
-            corpus=corpus,
-            offline=args.offline,
-            candidates_base_dir=args.candidates.parent,
-            max_subpages=args.max_subpages,
-            force=args.force,
+        records = asyncio.run(
+            evaluate_candidates_batch(
+                sample_rows,
+                candidate_rows,
+                existing_results=existing,
+                archive_dir=None if args.offline else archive_dir,
+                corpus=corpus,
+                offline=args.offline,
+                candidates_base_dir=args.candidates.parent,
+                max_subpages=args.max_subpages,
+                force=args.force,
+            )
         )
-    )
     _write_private_jsonl(args.output, records, overwrite=True)
 
     counts = Counter(row["checker_verdict"] for row in records)
@@ -1997,6 +2293,9 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
         json.dumps(
             {
                 "evaluated": len(records),
+                "corpus_directory_refs": corpus.size,
+                "corpus_partial": corpus.partial,
+                "rejudged": args.rejudge is not None,
                 "buckets": {k: buckets.get(k, 0) for k in ("confirmed", "ambiguous", "none")},
                 "verdicts": dict(sorted(counts.items())),
                 "js_rendered_suspected": sum(1 for r in records if r.get("js_rendered_suspected")),
@@ -2096,10 +2395,25 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_eval = sub.add_parser("evaluate", help="Fetch candidates and run offline website identity checker")
     p_eval.add_argument("--sample", type=Path, required=True, help="Private sample.jsonl")
-    p_eval.add_argument("--candidates", type=Path, required=True, help="Private candidates.jsonl")
+    p_eval.add_argument("--candidates", type=Path, default=None, help="Private candidates.jsonl (not with --rejudge)")
     p_eval.add_argument("--output", type=Path, required=True, help="Private 0600 results JSONL (resumable)")
-    p_eval.add_argument("--archive-dir", type=Path, default=None, help="Private 0700 dir for archived raw HTML")
-    p_eval.add_argument("--directory-refs", type=Path, default=None, help="Optional directory refs CSV for C4a/C4b")
+    p_eval.add_argument(
+        "--archive-dir", type=Path, default=None,
+        help=f"Private 0700 dir for archived raw HTML (default {DEFAULT_ARCHIVE_DIR})",
+    )
+    p_eval.add_argument(
+        "--directory-refs", type=Path, default=None,
+        help="Full directory refs CSV (sample --directory-refs-output); required unless --allow-partial-corpus",
+    )
+    p_eval.add_argument("--min-corpus-size", type=int, default=DEFAULT_MIN_CORPUS_SIZE)
+    p_eval.add_argument(
+        "--allow-partial-corpus", action="store_true",
+        help=f"Run without a full corpus; every result and the report say '{PARTIAL_CORPUS_MARKER}'",
+    )
+    p_eval.add_argument(
+        "--rejudge", type=Path, default=None,
+        help="Re-judge an earlier results JSONL from its stored candidates and archived pages (no search, no fetch)",
+    )
     p_eval.add_argument("--max-subpages", type=int, default=DEFAULT_MAX_SUBPAGES)
     p_eval.add_argument("--offline", action="store_true", help="Evaluate pre-archived local HTML only (no network)")
     p_eval.add_argument("--force", action="store_true", help="Re-evaluate church_ids already present in --output")
