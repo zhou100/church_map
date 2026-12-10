@@ -49,12 +49,16 @@ CANDIDATE_PATHS = [
 # in priority order; website_v3 never reads them (repository.WEBSITE_V3_KINDS).
 # A link the four kinds above already claimed stays theirs.
 VISIT_PATHS = [
-    ("kids",      ["kids", "kidz", "kidzone", "children", "childrens-ministry", "kids-ministry", "nursery",
-                   "sunday-school", "ninos", "vbs", "vacation-bible-school"]),
-    ("youth",     ["youth", "youthministry", "students", "student-ministry", "youth-ministry", "teens",
-                   "middle-school", "high-school", "jovenes"]),
-    ("childcare", ["preschool", "daycare", "day-care", "childcare", "child-care", "early-learning",
-                   "early-childhood", "earlychildhood", "mothers-day-out", "mdo", "school"]),
+    ("kids",      ["kids", "kidz", "kidzone", "kidsministry", "children", "childrens",
+                   "childrens-ministry", "childrensministry", "kids-ministry", "nursery",
+                   "sunday-school", "awana", "ninos", "vbs", "vacation-bible-school"]),
+    ("youth",     ["youth", "youthministry", "youthgroup", "students", "student-ministry",
+                   "student-ministries", "studentministry", "youth-ministry", "teen", "teens",
+                   "middle-school", "middleschool", "junior-high", "jr-high",
+                   "high-school", "highschool", "senior-high", "sr-high", "jovenes"]),
+    ("childcare", ["preschool", "pre-k", "prek", "daycare", "day-care", "childcare", "child-care",
+                   "early-learning", "early-childhood", "earlychildhood", "little-ones",
+                   "littleones", "toddlers", "mothers-day-out", "mdo", "school"]),
     ("contact",   ["contact", "contact-us", "location", "locations", "directions", "find-us", "im-new",
                    "new-here", "plan-a-visit", "plan-your-visit", "what-to-expect", "first-time"]),
     ("events",    ["events", "calendar", "upcoming-events", "whats-happening"]),
@@ -63,6 +67,17 @@ VISIT_PATHS = [
 ]
 
 _VISIT_KINDS = {k for k, _ in VISIT_PATHS}
+# Hub pages that often parent a kids page in the nav ("Next Gen" > "Kids").
+# They fill the kids slot only when no link on the page matches a kids needle
+# above, so a hub listed first does not displace the dedicated kids page.
+KIDS_UMBRELLA = ["next-gen", "nextgen", "next-generation", "nextgeneration",
+                 "family-ministry", "family-ministries", "familyministry"]
+# Slugs that match a visit needle but are not that audience's page.
+VISIT_EXCLUDE = {
+    "kids":      ("childrens-home", "young-adult"),
+    "youth":     ("teen-challenge", "teen-mom"),
+    "childcare": ("school-of-minist",),
+}
 _PAGE_SUFFIX = re.compile(r"\.(htm|html|php|asp|aspx)$")
 
 _LINK_RE = re.compile(r'href=[\'"]([^\'"#?]+)', re.I)
@@ -96,8 +111,15 @@ def normalize_url(raw: str) -> str | None:
         return None
 
 
+def _slug_matches(last: str, needles) -> bool:
+    return any(n == last or last.startswith(n + "-") or last.endswith("-" + n) for n in needles)
+
+
 def candidate_links(html: str, base: str) -> dict[str, str]:
     found: dict[str, str] = {}
+    kids_needles = dict(VISIT_PATHS)["kids"]
+    kids_core_seen = False
+    kids_umbrella: list[str] = []
     parsed_base = urllib.parse.urlparse(base)
     for href in _LINK_RE.findall(html or ""):
         try:
@@ -109,6 +131,12 @@ def candidate_links(html: str, base: str) -> dict[str, str]:
             if not path_lower:
                 continue
             url = urllib.parse.urlunparse((au.scheme, au.netloc, au.path, "", "", ""))
+            visit_last = _PAGE_SUFFIX.sub("", path_lower.rsplit("/", 1)[-1]).replace("_", "-")
+            kids_ok = not any(x in visit_last for x in VISIT_EXCLUDE["kids"])
+            if kids_ok and _slug_matches(visit_last, kids_needles):
+                kids_core_seen = True  # even if a v3 kind claims this link
+            elif kids_ok and _slug_matches(visit_last, KIDS_UMBRELLA):
+                kids_umbrella.append(url)  # a v3 kind may still claim it below
             for kind, needles in CANDIDATE_PATHS + VISIT_PATHS:
                 if kind in found:
                     continue
@@ -118,12 +146,18 @@ def candidate_links(html: str, base: str) -> dict[str, str]:
                     # spend a visit slot on it or hide a later distinct page.
                     if url in found.values():
                         continue
-                    last = _PAGE_SUFFIX.sub("", last)
-                if any(n == last or last.startswith(n + "-") or last.endswith("-" + n) for n in needles):
+                    last = visit_last
+                    if any(x in last for x in VISIT_EXCLUDE.get(kind, ())):
+                        continue
+                if _slug_matches(last, needles):
                     found[kind] = url
                     break
         except Exception:
             continue
+    if "kids" not in found and not kids_core_seen:
+        hub = next((u for u in kids_umbrella if u not in found.values()), None)
+        if hub:
+            found["kids"] = hub
     return found
 
 

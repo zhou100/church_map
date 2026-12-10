@@ -120,8 +120,120 @@ def test_visit_pages_match_with_a_file_suffix_and_run_together_names():
         "https://a.example/")
     assert links["kids"].endswith("/children.html")
     assert links["youth"].endswith("/youthministry") and links["childcare"].endswith("/earlychildhood")
-    # website_v3's kinds still need the bare slug: "about.html" stays unmatched as before.
+    # website_v3's kinds still need the bare slug: "about.html" and "about_us" stay unmatched as before.
     assert "about" not in fetch_mod.candidate_links('<a href="/about.html">A</a>', "https://a.example/")
+    assert "about" not in fetch_mod.candidate_links('<a href="/about_us">A</a>', "https://a.example/")
+
+
+def test_visit_pages_match_next_gen_family_ministry_students_little_ones_and_underscores():
+    # Issue #127 audit patterns: Next Gen, Family Ministry, Students variants,
+    # Little Ones, Nursery, childrens/run-together variants, and underscore slugs.
+    # Include /ministries first (as on typical church homepages) so *-ministry /
+    # *-ministries slugs are tested against VISIT_PATHS rather than v3's ministries slot.
+    cases = [
+        ("/next-gen", "kids"),
+        ("/nextgen", "kids"),
+        ("/next-generation", "kids"),
+        ("/next-generation-ministry", "kids"),
+        ("/next_gen.html", "kids"),
+        ("/family-ministry", "kids"),
+        ("/family-ministries", "kids"),
+        ("/family_ministry", "kids"),
+        ("/familyministry", "kids"),
+        ("/childrens-church", "kids"),
+        ("/childrensministry", "kids"),
+        ("/kidsministry", "kids"),
+        ("/nursery_care", "kids"),
+        ("/awana", "kids"),
+        ("/student-ministries", "youth"),
+        ("/studentministry", "youth"),
+        ("/student_ministry", "youth"),
+        ("/teen-ministry", "youth"),
+        ("/jr-high", "youth"),
+        ("/senior-high", "youth"),
+        ("/youthgroup", "youth"),
+        ("/little-ones", "childcare"),
+        ("/littleones", "childcare"),
+        ("/little_ones.php", "childcare"),
+        ("/pre-k", "childcare"),
+        ("/toddlers", "childcare"),
+    ]
+    for path, expected_kind in cases:
+        html = f'<a href="/ministries">Ministries</a><a href="{path}">Link</a>'
+        links = fetch_mod.candidate_links(html, "https://a.example/")
+        assert links.get(expected_kind) == f"https://a.example{path}", (path, links)
+
+    # Without /ministries, v3 still claims *-ministry first (unchanged website_v3 invariant),
+    # while standalone visit slugs match their visit kind directly.
+    assert fetch_mod.candidate_links(
+        '<a href="/family-ministry">FM</a>', "https://a.example/"
+    ) == {"ministries": "https://a.example/family-ministry"}
+    assert fetch_mod.candidate_links(
+        '<a href="/next-gen">NG</a><a href="/little-ones">LO</a><a href="/studentministry">SM</a>',
+        "https://a.example/",
+    ) == {
+        "kids": "https://a.example/next-gen",
+        "childcare": "https://a.example/little-ones",
+        "youth": "https://a.example/studentministry",
+    }
+
+    # A site with both /kids and /little-ones keeps both (kids + childcare).
+    both = fetch_mod.candidate_links(
+        '<a href="/ministries">M</a><a href="/kids">K</a><a href="/little-ones">L</a>',
+        "https://a.example/",
+    )
+    assert both["kids"].endswith("/kids")
+    assert both["childcare"].endswith("/little-ones")
+
+    # Guard against false positives: bare family/church-family and substring "teen" words stay unmatched.
+    non_matches = fetch_mod.candidate_links(
+        '<a href="/our-family">F</a><a href="/church-family">CF</a>'
+        '<a href="/canteen">C</a><a href="/fifteen">15</a>',
+        "https://a.example/",
+    )
+    assert non_matches == {}
+
+
+def _links(*paths):
+    html = "".join(f'<a href="{p}">x</a>' for p in paths)
+    return fetch_mod.candidate_links(html, "https://a.example/")
+
+
+def test_a_kids_hub_listed_first_does_not_take_the_kids_slot():
+    # Nav parents often link a hub ("Family Ministry", "Next Gen") before the
+    # dedicated kids page; the dedicated page keeps the kids slot.
+    links = _links("/ministries", "/family-ministry", "/children")
+    assert links["kids"] == "https://a.example/children"
+    assert "https://a.example/family-ministry" not in links.values()
+
+    links = _links("/ministries", "/next-gen", "/kids")
+    assert links["kids"] == "https://a.example/kids"
+    assert "https://a.example/next-gen" not in links.values()
+
+    # Nested: the hub /next-gen/ does not displace /next-gen/kids.
+    links = _links("/ministries", "/next-gen/", "/next-gen/kids")
+    assert links["kids"] == "https://a.example/next-gen/kids"
+    # Without /ministries, v3 claims /next-gen/kids as before; the hub still
+    # does not take the kids slot because a kids page exists on the site.
+    links = _links("/next-gen/", "/next-gen/kids")
+    assert links == {"ministries": "https://a.example/next-gen/kids"}
+
+    # With no dedicated kids page, the hub is used.
+    assert _links("/ministries", "/next-gen")["kids"] == "https://a.example/next-gen"
+    # A hub v3 already claimed is not reused; a second, distinct hub is.
+    assert _links("/family-ministry", "/nextgen") == {
+        "ministries": "https://a.example/family-ministry", "kids": "https://a.example/nextgen"}
+
+
+def test_visit_pages_skip_slugs_that_are_not_that_audience():
+    assert "youth" not in _links("/ministries", "/teen-challenge")
+    assert "youth" not in _links("/ministries", "/teen-moms")
+    assert "kids" not in _links("/ministries", "/childrens-home")
+    assert "kids" not in _links("/ministries", "/young-adults-next-gen")
+    assert "childcare" not in _links("/ministries", "/school_of_ministry")
+    # The excluded link does not hide a later real page of that kind.
+    assert _links("/ministries", "/teen-challenge", "/teens")["youth"] == "https://a.example/teens"
+    assert _links("/ministries", "/childrens-home", "/kids")["kids"] == "https://a.example/kids"
 
 
 def test_repeated_navigation_does_not_hide_a_distinct_kids_page(monkeypatch):
