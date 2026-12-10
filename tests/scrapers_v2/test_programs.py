@@ -760,21 +760,26 @@ def _kept(html: bytes, excerpt: str, name: str | None):
     return p
 
 
-def test_v4_prompt_moves_sacraments_out_of_program_and_names_the_new_classes():
+def test_v4_prompt_keeps_v3_program_scope_and_names_the_new_classes():
     from backend.scrapers_v2.prompts import programs_v4 as v4
     assert mod.PROMPT_VERSION == v4.PROMPT_VERSION == "2026-12-10.programs.v4"
     assert mod.EXTRACTOR_VERSION.endswith("+checks.v7")
     program_rule = v4.SYSTEM_PROMPT.split('- "program":')[1].split('- "outreach":')[0]
-    assert "confirmation" not in program_rule.lower()
-    ceremony_rule = v4.SYSTEM_PROMPT.split('- "ceremony":')[1].split('- "advice":')[0]
-    assert "confirmation" in ceremony_rule and "OCIA" in ceremony_rule
-    for phrase in ("Kids Sunday", "altar servers", "catechist", "non-profit partners", "cry"):
+    # Same scope as v3, so v4's wrong-program rate stays comparable.
+    assert "confirmation or first communion classes" in program_rule
+    assert "VBS (even one named with its year" in program_rule
+    event_rule = v4.SYSTEM_PROMPT.split('- "one_time_event":')[1].split('- "other_location":')[0]
+    assert "VBS is a \"program\"" in event_rule and "VBS 2026" not in event_rule
+    adult_rule = v4.SYSTEM_PROMPT.split('- "adult":')[1].split('- "ceremony":')[0]
+    assert "OCIA" in adult_rule
+    for phrase in ("Kids Sunday", "altar servers", "catechist", "non-profit partners", "cry", "every other year"):
         assert phrase in v4.SYSTEM_PROMPT
 
 
 def test_one_off_events_and_special_days_are_dropped():
-    _dropped_as(b"<p>News</p><p>Vacation Bible School 2031</p><p>Contact us</p>",
-                "Vacation Bible School 2031\nContact us", "Vacation Bible School 2031", "one_off_event")
+    _dropped_as(b"<p>College Prep Day 2031: for high school seniors heading to college.</p>",
+                "College Prep Day 2031: for high school seniors heading to college.", "College Prep Day 2031",
+                "one_off_event")
     day = "Kid's Sunday celebrates the children of our parish; the day is a picture of hospitality."
     _dropped_as(f"<p>{day}</p>".encode(), day, "Kid's Sunday", "one_off_event")
     _dropped_as(b"<p>Learn more about the Spark Teen Summit for high school students.</p>",
@@ -796,18 +801,28 @@ def test_recurring_special_days_and_sunday_school_names_are_kept():
           "Youth Group meets every Wednesday this fall at 7pm for grades 6-12.", "Youth Group")
 
 
-def test_confirmation_and_other_sacramental_preparation_are_dropped():
-    _dropped_as(b"<p>Confirmation helps 7th and 8th graders make a commitment to their faith.</p>",
-                "Confirmation helps 7th and 8th graders make a commitment to their faith.", "Confirmation",
-                "sacrament_prep")
-    _dropped_as(b"<p>Masses: 9am</p><p>Confirmation - Phase II, 1:30-2:30pm for youth</p>",
-                "Confirmation - Phase II, 1:30-2:30pm for youth", "Confirmation - Phase II", "sacrament_prep")
-    _dropped_as(b"<p>First Communion classes for 2nd grade children meet in the hall.</p>",
-                "First Communion classes for 2nd grade children meet in the hall.", "First Communion classes",
-                "sacrament_prep")
-    # Faith formation that only mentions a sacrament is still a program.
+def test_confirmation_classes_stay_programs_but_biennial_and_adult_initiation_do_not():
+    # Weekly confirmation and first communion classes stay programs, as in v3.
+    _kept(b"<p>Confirmation classes for 8th grade youth meet Sundays at 10:15 am.</p>",
+          "Confirmation classes for 8th grade youth meet Sundays at 10:15 am.", "Confirmation classes")
+    _kept(b"<p>First Communion classes for 2nd grade children meet in the hall.</p>",
+          "First Communion classes for 2nd grade children meet in the hall.", "First Communion classes")
     _kept(b"<p>K-8 Faith Formation &amp; First Communion meets Sundays at 10am.</p>",
           "K-8 Faith Formation & First Communion meets Sundays at 10am.", "K-8 Faith Formation & First Communion")
+    # A class held every other year, said in the next sentence, is one occurrence.
+    _dropped_as(b"<p>Confirmation helps 7th and 8th graders make a commitment to their faith. "
+                b"Confirmation is held in the spring every other year.</p>",
+                "Confirmation helps 7th and 8th graders make a commitment to their faith.", "Confirmation",
+                "one_off_event")
+    # The day that celebrates the rite.
+    _dropped_as(b"<p>Confirmation Sunday is a great day: young people profess their faith.</p>",
+                "Confirmation Sunday is a great day: young people profess their faith.", "Confirmation",
+                "one_off_event")
+    # Adult initiation is not a kids program; RCIA adapted for children is.
+    _dropped_as(b"<p>The Rector teaches the Inquirer's Class for those seeking confirmation.</p>",
+                "The Rector teaches the Inquirer's Class for those seeking confirmation.", "Inquirer's Class", "adult")
+    _kept(b"<p>RCIA for Children: older children prepare for the sacraments on Sundays at 9am.</p>",
+          "RCIA for Children: older children prepare for the sacraments on Sundays at 9am.", "RCIA for Children")
 
 
 def test_serving_roles_and_recruiting_are_dropped():
@@ -820,8 +835,9 @@ def test_serving_roles_and_recruiting_are_dropped():
     _dropped_as(b"<p>High schoolers learn leadership through the Day Camp Leaders Program for our kids.</p>",
                 "High schoolers learn leadership through the Day Camp Leaders Program for our kids.",
                 "Day Camp Leaders Program", "volunteer_role")
-    _dropped_as(b"<p>Kids Church needs volunteers! Interested in serving? Talk to us.</p>",
-                "Kids Church needs volunteers! Interested in serving? Talk to us.", "Kids Church", "volunteer_role")
+    _dropped_as(b"<p>Kids Ministry: thinking of becoming a Kids Ministry volunteer? Children need you.</p>",
+                "Kids Ministry: thinking of becoming a Kids Ministry volunteer? Children need you.", "Kids Ministry",
+                "volunteer_role")
     _kept(b"<p>Our children's choir sings monthly; kids in grades 1-5 rehearse Wednesdays.</p>",
           "Our children's choir sings monthly; kids in grades 1-5 rehearse Wednesdays.", "children's choir")
 
@@ -875,3 +891,50 @@ def test_new_rules_keep_their_near_misses():
     # "Children of Mary" is a girls' sodality, not a figure of speech.
     _kept(b"<p>Our Children of Mary chapter is open to all girls of the parish, ages 5-12 years old.</p>",
           "Our Children of Mary chapter is open to all girls of the parish, ages 5-12 years old.", "Children of Mary")
+
+
+def test_review_of_pr_132_real_weekly_programs_are_kept():
+    # Recruiting, giving or a partner in another sentence is about something else.
+    _kept(b"<p>Kids Church meets Sundays at 10am for kids K-5. Interested in serving? Contact our office.</p>",
+          "Kids Church meets Sundays at 10am for kids K-5. Interested in serving? Contact our office.", "Kids Church")
+    _kept(b"<p>Our nursery is open during both services for infants through age 3. We need more volunteers.</p>",
+          "Our nursery is open during both services for infants through age 3. We need more volunteers.", "nursery")
+    _kept(b"<p>Youth Group meets Sundays at 6pm for grades 6-12 and collects coats for children each winter.</p>",
+          "Youth Group meets Sundays at 6pm for grades 6-12 and collects coats for children each winter.",
+          "Youth Group")
+    _kept(b"<p>Youth Group meets Sundays at 6pm for grades 6-12. Each winter we collect coats for children.</p>",
+          "Youth Group meets Sundays at 6pm for grades 6-12. Each winter we collect coats for children.",
+          "Youth Group")
+    # Partnering with parents or families, in any case.
+    _kept(b"<p>Grace Kids: We Partner With Parents to help kids K-5 know Jesus, Sundays at 10am.</p>",
+          "Grace Kids: We Partner With Parents to help kids K-5 know Jesus, Sundays at 10am.", "Grace Kids")
+    _kept(b"<p>Grace Youth partners with Families of students in grades 6-12, Wednesdays at 7pm.</p>",
+          "Grace Youth partners with Families of students in grades 6-12, Wednesdays at 7pm.", "Grace Youth")
+    # A school-year range or a year with a weekly meeting is a standing program.
+    _kept(b"<p>AWANA 2026-2027 meets Wednesdays at 6:30pm for kids in grades K-6.</p>",
+          "AWANA 2026-2027 meets Wednesdays at 6:30pm for kids in grades K-6.", "AWANA 2026-2027")
+    _kept(b"<p>Children's Sunday School 2026-27 for grades 1-5 meets every Sunday at 9am.</p>",
+          "Children's Sunday School 2026-27 for grades 1-5 meets every Sunday at 9am.",
+          "Children's Sunday School 2026-27")
+    # An event word with a plural weekday recurs.
+    _kept(b"<p>The Summit Student Ministry meets Wednesdays at 7pm for grades 6-12.</p>",
+          "The Summit Student Ministry meets Wednesdays at 7pm for grades 6-12.", "Summit Student Ministry")
+    _kept(b"<p>Kids Rally meets Sundays at 5pm for kids in grades 1-5.</p>",
+          "Kids Rally meets Sundays at 5pm for kids in grades 1-5.", "Kids Rally")
+    _kept(b"<p>Friday Night Youth Party: high school students meet Fridays at 7pm for games and worship.</p>",
+          "Friday Night Youth Party: high school students meet Fridays at 7pm for games and worship.",
+          "Friday Night Youth Party")
+    # VBS stays a program even with its year or season (owner decision).
+    _kept(b"<p>Vacation Bible School 2031 is for kids ages 4 to 11.</p>",
+          "Vacation Bible School 2031 is for kids ages 4 to 11.", "Vacation Bible School 2031")
+    _kept(b"<p>VBS: kids ages 4-11 join us for Vacation Bible School this summer.</p>",
+          "VBS: kids ages 4-11 join us for Vacation Bible School this summer.", "VBS")
+
+
+def test_replay_near_misses_for_initiation_and_confirmation_terms_are_kept():
+    # The name lacks a child word, but its own sentence says it is for children.
+    _kept(b"<p>R.C.I.A. PROCESS (Rite of Christian Initiation for Children) meets Sundays.</p>",
+          "R.C.I.A. PROCESS (Rite of Christian Initiation for Children) meets Sundays.", "R.C.I.A. PROCESS")
+    # A confirmation class "beginning this fall" is a class's term, not a one-season event.
+    _kept(b"<p>Youth Confirmation: a Youth Confirmation class for grades 7-8 begins this fall.</p>",
+          "Youth Confirmation: a Youth Confirmation class for grades 7-8 begins this fall.", "Youth Confirmation")

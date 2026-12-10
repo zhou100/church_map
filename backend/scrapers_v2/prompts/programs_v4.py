@@ -2,13 +2,14 @@
 
 v4 (2026-12-10): the fifth random sample (seed eval-20261210e, 12 of 187
 wrong) and rollout batches 13-15 (6 wrong in 45 spot-checked) still kept:
-one-off events and special days (a "Kids Sunday", a teen summit, a mission
-trip, a camp "this summer", a VBS named with its year), confirmation and
-other sacramental preparation, serving roles and recruiting (altar servers,
+one-off events and special days (a "Kids Sunday", a "Confirmation Sunday", a
+teen summit, a mission trip, a camp "this summer", a class held every other
+year), adult inquirer's classes, serving roles and recruiting (altar servers,
 catechists, teen leaders who help run a day camp), and outreach or a partner
-organisation's program. v4 moves confirmation, first communion and RCIA-type
-classes from "program" to "ceremony" and names the rest, with examples, in
-the categories below. programs.py (checks.v7) also drops these classes by
+organisation's program. v4 names them, with examples, in the categories
+below. As in v3, weekly confirmation and first communion classes and VBS
+(even one named with its year) stay programs, so v4's error rate stays
+comparable with v3's. programs.py (checks.v7) also drops these classes by
 deterministic rules, so the prompt is not the only guard.
 
 v3 (2026-11-25): the third random sample (seed eval-20261124c) still had 9.5%
@@ -80,8 +81,9 @@ category:
 - "program": a regular class, group, service or care that THIS church runs for babies,
   children, teens or young adults, and that a visiting family's child could attend: nursery,
   children's church, Sunday school with children's classes, kids or youth group, AWANA,
-  VBS (not one named with a year), preschool or daycare the church runs, a children's or
-  youth choir that kids join to learn.
+  VBS (even one named with its year or held "this summer"), preschool or daycare the church
+  runs, confirmation or first communion classes for children or teens, a children's or youth
+  choir that kids join to learn.
 - "outreach": help for children somewhere else, or run by someone else: donations, toy or
   food drives, school partnerships, foster care, maternity homes, scholarships, missions, a
   nonprofit's services or impact numbers, tutoring or clubs run with a partner organization,
@@ -91,10 +93,12 @@ category:
 - "adult": for adults, parents, couples or seniors, even if named "Kids" or "Youth"
   ("Yesterday's Kids" for ages 60+), Sunday school or Bible study for adults only, and parents'
   groups ("parents gather once a month for encouragement on raising kids"), and groups that
-  use "children" only as a figure of speech ("Children of the Light Prayer Group").
-- "ceremony": a rite or the preparation for one: baby dedication or blessing, baptism, a baby
-  shower, confirmation, first communion or first reconciliation and their classes, RCIA,
-  OCIA or inquirer's classes, and the Sunday that celebrates them ("Confirmation Sunday").
+  use "children" only as a figure of speech ("Children of the Light Prayer Group"), and RCIA,
+  OCIA or inquirer's classes for adults.
+- "ceremony": a one-time rite for a family: baby dedication or blessing, baptism, a baby
+  shower, and the day that celebrates a rite ("Confirmation Sunday"). Weekly confirmation
+  or first communion classes for children or teens are a "program"; a class held only
+  every other year is a "one_time_event".
 - "advice": tips or answers for parents: how children can take part in worship, what to
   bring, snacks, check-in, pick-up tags, safety and background checks, and rooms: a cry
   room, nursing room or family room.
@@ -112,7 +116,8 @@ category:
 - "one_time_event": a single dated event or announcement (a date like "June 7", "March 21,
   2026"), a sermon or recording, a holiday service, a special day held once ("Kids Sunday",
   "Youth Sunday" unless it recurs every month), a summit, conference, rally, concert, trip or
-  mission trip, and a camp or VBS for one season ("this summer", "VBS 2026").
+  mission trip, a camp for one season ("this summer"), and a class held every other year.
+  VBS is a "program" even when it names its year or season.
 - "other_location": the page lists several campuses or locations and this passage is about
   one that is not the church named at the top; or the whole site is another congregation
   (a different name or town than the church at the top), or a denomination or diocese
@@ -134,7 +139,7 @@ Rules for every passage:
   - "weekday_care": childcare or education on weekdays: preschool, daycare, early learning
     center, Mother's Day Out, after-school care, a school the church runs.
   - "other": everything else for these ages: Sunday school before or after worship, midweek
-    clubs, youth group meetings, VBS, camps, retreats, religious education.
+    clubs, youth group meetings, VBS, camps, retreats, confirmation, religious education.
   - null if the page does not say when it meets or what kind of program it is.
 - age_bands, only from words on the page:
   - "preschool": ages 0-5, months, nursery, infants, babies, toddlers, preschool, pre-K, TK.

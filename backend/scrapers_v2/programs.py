@@ -32,10 +32,12 @@ programs they state, and keeps only what the archive itself supports
     sentence about every age ("from kids to seniors"), a staff title and a name
     that puts the program for adults are dropped; "during the service" is
     blanked when the excerpt puts the program before or after it;
-  * one-off events and special days (a name with a year, "Kids Sunday", a
-    summit or trip, a camp "this summer"), confirmation and other sacramental
-    preparation, serving roles and recruiting (altar servers, catechists,
-    "Thinking of becoming..."), outreach gifts, a partner's program (run by
+  * one-off events and special days ("Kids Sunday", a summit or trip, a camp
+    "this summer", a class held every other year, a single year in the name
+    with no meeting day; never VBS, nor anything said to meet weekly), adult
+    inquirer/RCIA classes, serving roles and recruiting in the program's own
+    sentence (altar servers, catechists, "Thinking of becoming..."), a gift
+    named as the program, a partner's program (run by
     someone else, or listed under a "Partners" heading), a room such as a cry
     room, and "children of the light"-style names are dropped (checks.v7).
 
@@ -385,30 +387,45 @@ _DURING = re.compile(r"\b(?:during|same\s+time)\b", re.I)
 # rite, a job, a gift or someone else's program. Each pattern is narrow on
 # purpose: the prompt (v4) names the same classes, and these catch what it misses.
 
-# One occurrence. A program named with a year is that year's instance
-# ("Vacation Bible School 2026"); a named special day ("Kid's Sunday") is held
-# once unless the excerpt says it recurs; event nouns in the name; a camp
-# "this summer" with no weekly meeting.
-_NAMED_YEAR = re.compile(r"\b20\d\d\b")
+# One occurrence: a named special day ("Kid's Sunday"), an event noun in the
+# name, a single year in the name with no meeting day or time ("College Prep Day
+# 2026"; a school-year range like "2026-27" is a standing program's term), a camp
+# "this summer", or a class held every other year. Each only when the excerpt
+# does not say it meets weekly or monthly. VBS stays a program even with a year
+# or season: families look for it (owner decision, 2026-12-10).
+_NAMED_YEAR = re.compile(r"\b20\d\d\b(?!\s*[-–/]\s*(?:20)?\d\d\b)")
+_SCHOOL_YEAR = re.compile(r"\b20\d\d\s*[-–/]\s*(?:20)?\d\d\b")
+_VBS = re.compile(r"\b(?:vbs|vacation\s+bible\s+school)\b", re.I)
+_EVERY_OTHER_YEAR = re.compile(r"\b(?:every\s+other\s+year|every\s+two\s+years|biennial(?:ly)?)\b", re.I)
+_AFTER_CHARS = 200
 _SPECIAL_DAY = re.compile(
     r"\b(?:kid'?s'?|kidz|children'?s'?|youth|students?|confirmation|graduation|promotion|rally|"
     r"dedication|family)\s+sunday\b(?!\s+(?:school|class|classes|morning|evening|night|service|worship|"
     r"program|fellowship))", re.I)
-# Recurs weekly or monthly ("each second Sunday", "4th Sunday", "once a month");
-# "each year" or "every summer" is still one occurrence a year.
+# Recurs weekly or monthly ("each second Sunday", "4th Sunday", "once a month",
+# "meets Wednesdays": a plural weekday is a standing day); "each year" or
+# "every summer" is still one occurrence a year.
 _WEEKDAY = r"(?:sun|mon|tues|wednes|thurs|fri|satur)days?"
 _RECURS = re.compile(
     rf"\b(?:(?:every|each)\s+(?:(?:other|1st|2nd|3rd|4th|first|second|third|fourth|last)\s+)?"
     rf"(?:week|month|{_WEEKDAY})|weekly|monthly|bi-?weekly|once\s+a\s+(?:week|month)|"
-    rf"(?:1st|2nd|3rd|4th|5th|first|second|third|fourth|fifth|last)\s+{_WEEKDAY})\b", re.I)
+    rf"(?:1st|2nd|3rd|4th|5th|first|second|third|fourth|fifth|last)\s+{_WEEKDAY}|"
+    rf"(?:sun|mon|tues|wednes|thurs|fri|satur)days)\b", re.I)
 _EVENT_NAME = re.compile(
     r"\b(?:summit|conference|convention|rally|trips?|lock-?ins?|concert|festival|pageant|party|"
     r"fundraiser|kick-?off|gala|banquet)\b", re.I)
 _THIS_SEASON = re.compile(r"\bthis\s+(?:coming\s+)?(?:summer|fall|autumn|winter|spring)\b", re.I)
-# A rite and its preparation, not a standing program a visiting child joins.
-_SACRAMENT_NAME = re.compile(
-    r"^\W*(?:confirmation|first\s+(?:holy\s+)?(?:communion|eucharist|reconciliation|penance)|"
-    r"r\.?c\.?i\.?a\b|o\.?c\.?i\.?a\b|inquirer'?s?|baptism(?:al)?\b|sacramental\s+prep)", re.I)
+# Adult initiation (inquirer's class, RCIA, OCIA), unless its name says it is for
+# children ("RCIA for Children"). Weekly confirmation and first communion classes
+# for children or teens stay programs, as in v3 (owner decision, 2026-12-10).
+_ADULT_INITIATION = re.compile(r"^\W*(?:inquirer'?s?\b|r\.?c\.?i\.?a\b|o\.?c\.?i\.?a\b)", re.I)
+# Says it is for children ("Rite of Christian Initiation for Children"). Not
+# _KIDS_WORDS: "confirmation" there would make every inquirer's class a kids one.
+_CHILD_WORD = re.compile(r"\b(?:child(?:ren)?|kids?|youth|teens?|students?|grades?|\d{1,2}(?:st|nd|rd|th)\s+grade)\b",
+                         re.I)
+# A confirmation or first communion class "beginning this fall" is a class's
+# term, not a one-season event.
+_SACRAMENT_CLASS = re.compile(r"\b(?:confirmation|first\s+(?:holy\s+)?communion)\b", re.I)
 # A serving role, even one children fill, and a call for volunteers.
 _SERVING_ROLE = re.compile(
     r"\b(?:altar\s+servers?|acolytes?|catechists?|lectors?|ushers?|greeters?|"
@@ -417,16 +434,27 @@ _RECRUITING = re.compile(
     r"\b(?:thinking\s+(?:of|about)\s+becoming|become\s+an?\s+(?:catechist|volunteer|teacher|leader|helper)|"
     r"need\s+(?:more\s+)?(?:volunteers|teachers|leaders|helpers|catechists)|"
     r"interested\s+in\s+(?:serving|volunteering|teaching)|sign\s+up\s+to\s+(?:serve|volunteer|help))\b", re.I)
-# Help for children, not a program they attend.
+# Help for children, not a program they attend. Only when the program's own
+# name is the gift: a youth group that also collects coats is still a youth group.
 _GIVING = re.compile(
     r"\b(?:gifts?|toys?|coats?|clothing|backpacks?|school\s+supplies|food\s+box(?:es)?)\s+(?:for|to)\s+"
     r"(?:\w+\s+){0,2}(?:children|kids|families|youth|students)\b", re.I)
+_GIFT_NAME = re.compile(r"\b(?:gifts?|toys?|coats?|clothing|backpacks?|school\s+supplies|food\s+box(?:es)?|drive)\b",
+                        re.I)
 # Run by a named organisation ("partner with Hilltop Young Life", "run by the
-# County Library"). Partnering with parents or students is lower case and the
-# church's own work; a church, parish or diocese named there is its own body.
+# County Library"). Partnering with parents, families or students is the
+# church's own work, in any case ("We Partner With Parents"); a church, parish
+# or diocese named there is its own body.
 _PARTNER = re.compile(
     r"(?i:\b(?:in\s+partnership\s+with|partner(?:s|ed|ing)?\s+with|(?:run|operated|sponsored)\s+by))"
-    r"\s+(?:the\s+)?(?=[A-Z])((?:\S+\s*){1,5})")
+    r"\s+(?:the\s+)?"
+    r"(?!(?i:(?:our\s+|your\s+|their\s+)?(?:parents?|famil(?:y|ies)|students?|youth|kids|children|"
+    r"caregivers|guardians|you|volunteers|members)\b))"
+    r"(?=[A-Z])((?:\S+\s*){1,5})")
+# The program's own sentence: recruiting or a partner named in another sentence
+# of the excerpt ("Kids Church meets Sundays. Interested in serving?") is about
+# something else.
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _OWN_BODY = re.compile(r"\b(?:church|parish|congregation|diocese|archdiocese|synod|conference)\b", re.I)
 # The line right above the excerpt is a partners heading ("Community Non-Profit Partners").
 _PARTNER_HEADING = re.compile(
@@ -456,26 +484,53 @@ def heading_above(text: str, start: int) -> str:
     return ""
 
 
+def own_sentence(name: str | None, excerpt: str) -> str:
+    """The sentence of `excerpt` that names the program (the first one when
+    there is no name or it is not found)."""
+    sentences = _SENTENCE_END.split(excerpt)
+    if name:
+        for s in sentences:
+            if name.lower() in s.lower():
+                return s
+        # A name with internal full stops ("R.C.I.A. PROCESS") straddles the
+        # split: take the name and the rest of the sentence that follows it.
+        at = excerpt.lower().find(name.lower())
+        if at >= 0:
+            rest = excerpt[at + len(name):]
+            return excerpt[at:at + len(name)] + _SENTENCE_END.split(rest, maxsplit=1)[0]
+    return sentences[0] if sentences else excerpt
+
+
 def not_a_weekly_program(name: str | None, excerpt: str, heading: str = "",
-                         church_name: str | None = None) -> str | None:
+                         church_name: str | None = None, after: str = "") -> str | None:
     """Why this is not a program a visiting child could join, or None: a
-    one-off event, a rite, a serving role, outreach, a partner's program or a room.
-    An event word that is also in the church's name ("Summit Kids" at Summit
-    Church) is the name, not an event."""
+    one-off event, adult initiation, a serving role, outreach, a partner's
+    program or a room. `after` is the page text right after the excerpt (a
+    class "held every other year" is often said in the next sentence). An event
+    word that is also in the church's name ("Summit Kids" at Summit Church) is
+    the name, not an event."""
     nm = name or ""
+    sentence = own_sentence(name, excerpt)
     church = (church_name or "").lower()
-    event = next((m for m in _EVENT_NAME.finditer(nm) if m.group(0).lower() not in church), None)
-    if nm and (_NAMED_YEAR.search(nm) or ((event or _SPECIAL_DAY.search(nm)) and not _RECURS.search(excerpt))):
-        return "one_off_event"
-    if _THIS_SEASON.search(excerpt) and not _RECURS.search(excerpt) and not _MEETS.search(excerpt):
-        return "one_off_event"
-    if nm and _SACRAMENT_NAME.search(nm):
-        return "sacrament_prep"
-    if (nm and _SERVING_ROLE.search(nm)) or _RECRUITING.search(excerpt):
+    recurs = bool(_RECURS.search(excerpt))
+    if not _VBS.search(nm) and not _VBS.search(sentence) and not recurs:
+        event = next((m for m in _EVENT_NAME.finditer(nm) if m.group(0).lower() not in church), None)
+        single_year = (_NAMED_YEAR.search(nm) and not _SCHOOL_YEAR.search(nm)
+                       and not _MEETS.search(excerpt))
+        if event or single_year or _SPECIAL_DAY.search(nm) or _SPECIAL_DAY.search(sentence):
+            return "one_off_event"
+        if _THIS_SEASON.search(excerpt) and not _MEETS.search(excerpt) and not _SACRAMENT_CLASS.search(sentence):
+            return "one_off_event"
+        next_sentence = re.split(r"(?<=[.!?])\s+|\n", after.lstrip(" "), maxsplit=1)[0]
+        if _EVERY_OTHER_YEAR.search(excerpt + " " + next_sentence):
+            return "one_off_event"
+    if nm and _ADULT_INITIATION.search(nm) and not _CHILD_WORD.search(sentence):
+        return "adult"
+    if (nm and _SERVING_ROLE.search(nm)) or _RECRUITING.search(sentence):
         return "volunteer_role"
-    if _GIVING.search(excerpt):
+    if _GIFT_NAME.search(nm) and _GIVING.search(sentence):
         return "outreach"
-    partner = _PARTNER.search(excerpt)
+    partner = _PARTNER.search(sentence)
     if (partner and not _OWN_BODY.search(partner.group(1))) or (heading and _PARTNER_HEADING.search(heading)):
         return "partner_program"
     if nm and _FACILITY_NAME.search(nm):
@@ -837,7 +892,8 @@ def check_programs(obj: Any, pages: list[Page], church: dict) -> Checked:
         if _PAUSED.search(clause) or is_status_next(name, page.text[start:end]):
             out.drop("paused")
             continue
-        reason = not_a_weekly_program(name, excerpt, heading_above(page.text, start), church.get("name"))
+        reason = not_a_weekly_program(name, excerpt, heading_above(page.text, start), church.get("name"),
+                                      after=page.text[end:end + _AFTER_CHARS])
         if reason:
             out.drop(reason)
             continue
