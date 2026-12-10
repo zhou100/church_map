@@ -924,6 +924,15 @@ def test_review_of_pr_132_real_weekly_programs_are_kept():
     _kept(b"<p>Friday Night Youth Party: high school students meet Fridays at 7pm for games and worship.</p>",
           "Friday Night Youth Party: high school students meet Fridays at 7pm for games and worship.",
           "Friday Night Youth Party")
+    # A weekday with a plural part of the day is a standing day too.
+    _kept(b"<p>Summit Youth meets Wednesday nights for grades 6-12.</p>",
+          "Summit Youth meets Wednesday nights for grades 6-12.", "Summit Youth")
+    _kept(b"<p>Kids Rally meets Sunday evenings for kids in grades 1-5.</p>",
+          "Kids Rally meets Sunday evenings for kids in grades 1-5.", "Kids Rally")
+    # A single evening is not: one summit on one Saturday night is still one event.
+    _dropped_as(b"<p>Spark Teen Summit is on Saturday night for high school students.</p>",
+                "Spark Teen Summit is on Saturday night for high school students.", "Spark Teen Summit",
+                "one_off_event")
     # VBS stays a program even with its year or season (owner decision).
     _kept(b"<p>Vacation Bible School 2031 is for kids ages 4 to 11.</p>",
           "Vacation Bible School 2031 is for kids ages 4 to 11.", "Vacation Bible School 2031")

@@ -403,14 +403,15 @@ _SPECIAL_DAY = re.compile(
     r"dedication|family)\s+sunday\b(?!\s+(?:school|class|classes|morning|evening|night|service|worship|"
     r"program|fellowship))", re.I)
 # Recurs weekly or monthly ("each second Sunday", "4th Sunday", "once a month",
-# "meets Wednesdays": a plural weekday is a standing day); "each year" or
-# "every summer" is still one occurrence a year.
+# "meets Wednesdays" or "Wednesday nights": a plural weekday or part of the day
+# is a standing day); "each year" or "every summer" is still one occurrence a year.
 _WEEKDAY = r"(?:sun|mon|tues|wednes|thurs|fri|satur)days?"
 _RECURS = re.compile(
     rf"\b(?:(?:every|each)\s+(?:(?:other|1st|2nd|3rd|4th|first|second|third|fourth|last)\s+)?"
     rf"(?:week|month|{_WEEKDAY})|weekly|monthly|bi-?weekly|once\s+a\s+(?:week|month)|"
     rf"(?:1st|2nd|3rd|4th|5th|first|second|third|fourth|fifth|last)\s+{_WEEKDAY}|"
-    rf"(?:sun|mon|tues|wednes|thurs|fri|satur)days)\b", re.I)
+    rf"(?:sun|mon|tues|wednes|thurs|fri|satur)days|"
+    rf"(?:sun|mon|tues|wednes|thurs|fri|satur)day\s+(?:mornings|afternoons|evenings|nights))\b", re.I)
 _EVENT_NAME = re.compile(
     r"\b(?:summit|conference|convention|rally|trips?|lock-?ins?|concert|festival|pageant|party|"
     r"fundraiser|kick-?off|gala|banquet)\b", re.I)
