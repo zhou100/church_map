@@ -6,14 +6,37 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { renderLanding } from './renderLanding.js'
 
-test('homepage prerender preserves adjacent text boundaries for hydration', async () => {
+const SAMPLE_CHURCH = {
+  id: 7,
+  name: 'Grace & Peace',
+  city: 'Brooklyn',
+  state: 'NY',
+  denomination: 'Baptist',
+}
+
+const SAMPLE_STATS = {
+  churches: {
+    total: 134987,
+    with_website: 9581,
+    with_website_pct: 7.1,
+    with_summary: 6586,
+    visible: {
+      total: 133026,
+      with_website: 8980,
+      with_website_pct: 6.8,
+      with_summary: 6213,
+    },
+  },
+}
+
+async function withSsrServer(fn) {
   const root = fileURLToPath(new URL('../', import.meta.url))
   const routerShim = fileURLToPath(new URL('./prerenderRouterShim.js', import.meta.url))
   const server = await createServer({
     root,
     appType: 'custom',
     logLevel: 'error',
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, ws: false },
     plugins: [{
       name: 'test-prerender-router-shim',
       enforce: 'pre',
@@ -26,14 +49,16 @@ test('homepage prerender preserves adjacent text boundaries for hydration', asyn
     }],
   })
   try {
+    return await fn(server)
+  } finally {
+    await server.close()
+  }
+}
+
+test('homepage prerender preserves adjacent text boundaries and omits hard-coded counts', async () => {
+  await withSsrServer(async server => {
     const { default: Landing } = await server.ssrLoadModule('/src/pages/Landing.jsx')
-    const markup = renderLanding(Landing, {
-      id: 7,
-      name: 'Grace & Peace',
-      city: 'Brooklyn',
-      state: 'NY',
-      denomination: 'Baptist',
-    })
+    const markup = renderLanding(Landing, SAMPLE_CHURCH)
     // These are distinct text children in Landing. Static rendering merges
     // them, producing React 425/418 and a full client render during hydration.
     assert.ok(markup.includes('<p>Brooklyn, NY<!-- --> · Baptist</p>'))
@@ -74,7 +99,29 @@ test('homepage prerender preserves adjacent text boundaries for hydration', asyn
       prefs: { languages: [], worship: [], kids: [] },
     }))
     assert.equal(noPrefsHtml, '')
-  } finally {
-    await server.close()
-  }
+    assert.doesNotMatch(markup, /4,332|133,939/)
+    assert.match(markup, /We read church websites across the U\.S\./)
+  })
+})
+
+test('homepage renders live visible coverage counts from /api/stats', async () => {
+  await withSsrServer(async server => {
+    const { default: Landing } = await server.ssrLoadModule('/src/pages/Landing.jsx')
+    const markup = renderLanding(Landing, SAMPLE_CHURCH, SAMPLE_STATS)
+    assert.ok(markup.includes('<strong>6,213</strong>'))
+    assert.ok(markup.includes('<strong>133,026</strong>'))
+    assert.doesNotMatch(markup, /4,332|133,939|134,987/)
+  })
+})
+
+test('CoverageBand shows degraded fallback copy when /api/stats fails', async () => {
+  await withSsrServer(async server => {
+    const { default: CoverageBand } = await server.ssrLoadModule('/src/components/CoverageBand.jsx')
+    const markup = renderToStaticMarkup(
+      React.createElement(CoverageBand, { coverage: null, failed: true }),
+    )
+    assert.match(markup, /Live coverage counts are temporarily unavailable\./)
+    assert.doesNotMatch(markup, /4,332|133,939|0 church websites/)
+    assert.ok(markup.includes('href="/status"'))
+  })
 })

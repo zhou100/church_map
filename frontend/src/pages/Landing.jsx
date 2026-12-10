@@ -20,13 +20,13 @@ import {
 import { EMPTY_PREFERENCES, hasPreferences, loadPreferences, savePreferences } from '../preferences'
 import { prefetchFirstPage } from '../searchScope'
 import { previewKey, previewStatus as previewStatusOf, previewStep } from '../landingPreview'
-import { directoryCounts } from '../directoryCounts'
+import { extractCoverage } from '../directoryCounts'
+import CoverageBand from '../components/CoverageBand'
 import DenominationLabel from '../components/DenominationLabel'
 
 const PREVIEW_LIMIT = 100
 const NO_CHURCHES = []
 const TOP_PICKS = 3
-const AUDITED_COVERAGE = { withSummary: 4332, total: 133939 }
 const DEMO_DIMENSIONS = {
   worship_energy: 4.6,
   community_warmth: 4.8,
@@ -50,12 +50,13 @@ function searchUrl(place) {
   return `/search?${searchParams(place)}`
 }
 
-export default function Landing({ exampleChurch }) {
+export default function Landing({ exampleChurch, initialStats = null }) {
   const navigate = useNavigate()
   const [location, setLocation] = useState('')
   const [locationError, setLocationError] = useState('')
   const [locating, setLocating] = useState(false)
-  const [coverage, setCoverage] = useState(AUDITED_COVERAGE)
+  const [coverage, setCoverage] = useState(() => extractCoverage(initialStats))
+  const [coverageFailed, setCoverageFailed] = useState(false)
   // The map renders client-side only (see LandingMap); the prerendered page
   // and the first hydration pass both show the placeholder.
   const [LandingMap, setLandingMap] = useState(null)
@@ -152,10 +153,15 @@ export default function Landing({ exampleChurch }) {
 
     getStats()
       .then(data => {
-        const { withSummary, total } = directoryCounts(data.churches)
-        setCoverage({ withSummary, total })
+        const next = extractCoverage(data)
+        if (next) {
+          setCoverage(next)
+          setCoverageFailed(false)
+        } else {
+          setCoverageFailed(true)
+        }
       })
-      .catch(() => {})
+      .catch(() => setCoverageFailed(true))
 
     setPrefs(loadPreferences())
 
@@ -380,14 +386,7 @@ export default function Landing({ exampleChurch }) {
           </div>
         </section>
 
-        <section className="coverage-band" aria-label="ChurchMap coverage">
-          <p>
-            We&apos;ve read <strong>{coverage.withSummary.toLocaleString()}</strong> church websites
-            so far, out of <strong>{coverage.total.toLocaleString()}</strong> churches we know about.
-            We&apos;re adding more every day.
-          </p>
-          <a href="/status">See coverage and pipeline status <Icon name="arrow" /></a>
-        </section>
+        <CoverageBand coverage={coverage} failed={coverageFailed} />
 
         <section className="dimensions-invitation" id="about" aria-labelledby="dimensions-title">
           <div>

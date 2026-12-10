@@ -4,6 +4,8 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { renderLanding } from './renderLanding.js'
+import { renderStatus } from './renderStatus.js'
+import { loadStatsOrNull } from './prerenderStats.js'
 
 const SITE_NAME = 'ChurchMap'
 const SITE_URL = process.env.VITE_SITE_URL || 'https://churchmap.vercel.app'
@@ -163,22 +165,42 @@ const server = await createServer({
 
 try {
   const { default: Landing } = await server.ssrLoadModule('/src/pages/Landing.jsx')
+  const { default: Status } = await server.ssrLoadModule('/src/pages/Status.jsx')
   const { default: PrerenderedChurch } = await server.ssrLoadModule(
     '/src/components/PrerenderedChurch.jsx',
   )
   const { buildChurchSeo } = await server.ssrLoadModule('/src/seo/church.js')
-  const exampleChurch = await fetchJson(`/api/churches/${EXAMPLE_CHURCH_ID}`)
+  const { buildStatusSeo } = await server.ssrLoadModule('/src/directoryCounts.js')
+  const [exampleChurch, stats] = await Promise.all([
+    fetchJson(`/api/churches/${EXAMPLE_CHURCH_ID}`),
+    loadStatsOrNull(fetchJson),
+  ])
   const profiles = await loadPrerenderProfiles(exampleChurch)
   const distUrl = new URL('../dist/', import.meta.url)
   const indexUrl = new URL('index.html', distUrl)
   const baseHtml = await readFile(indexUrl, 'utf8')
 
-  const landingMarkup = renderLanding(Landing, exampleChurch)
+  const landingMarkup = renderLanding(Landing, exampleChurch, stats)
   await writeFile(
     indexUrl,
     withPrerenderData(withRoot(baseHtml, landingMarkup), {
       landingExample: exampleChurch,
+      landingStats: stats,
     }),
+  )
+
+  const statusMarkup = renderStatus(Status, stats)
+  const statusSeo = buildStatusSeo(stats)
+  await writeRoute(
+    distUrl,
+    '/status',
+    withPrerenderData(
+      withRoot(
+        withSeo(baseHtml, { ...statusSeo, canonicalPath: '/status' }),
+        statusMarkup,
+      ),
+      { statusStats: stats },
+    ),
   )
 
   const staticRoutes = [
@@ -186,11 +208,6 @@ try {
       route: '/search',
       title: 'Search churches',
       description: 'Search ChurchMap by city, state, or church name.',
-    },
-    {
-      route: '/status',
-      title: 'Coverage and pipeline status',
-      description: 'See ChurchMap data coverage and website-reading pipeline status.',
     },
     {
       route: '/privacy',
