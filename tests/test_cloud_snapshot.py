@@ -605,3 +605,10 @@ def test_cli_reports_url_problem_by_code(monkeypatch, tmp_path, capsys):
     assert json.loads(out) == {'step': 'cloud_snapshot', 'status': 'failed',
                                'error_code': 'source_url_invalid'}
     assert 'topsecret' not in out and not (tmp_path / 'r.json').exists()
+
+
+def test_password_with_a_space_is_allowed_but_not_a_control_character(monkeypatch):
+    monkeypatch.setattr(s.psycopg, 'connect', lambda url, **k: 'con')
+    assert s.connect('postgresql://reader.ref:pa%20ss@pooler.example.com:5432/postgres') == 'con'
+    with pytest.raises(s.GateError, match='source_url_invalid'):
+        s.connect('postgresql://reader.ref:pa%0Ass@pooler.example.com:5432/postgres')

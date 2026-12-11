@@ -105,9 +105,11 @@ def public_error_detail(error):
 def check_conninfo(info):
     # Surrounding whitespace is stripped before parsing (source_url, connect).
     # Whitespace or control characters still inside a field (a %0A in the URI,
-    # a quoted trailing space) are refused rather than guessed at.
-    for value in info.values():
-        if value != value.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+    # a quoted trailing space) are refused rather than guessed at. A password may
+    # legitimately contain a space, so it is only checked for control characters.
+    for key, value in info.items():
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value) or (
+                key != 'password' and any(ch.isspace() for ch in value)):
             raise GateError('source_url_invalid')
     return info
 
