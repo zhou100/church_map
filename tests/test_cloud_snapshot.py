@@ -522,15 +522,52 @@ def test_dispatch_baseline_never_overrides_accepted_state(seeds,monkeypatch,tmp_
 # --- reader DSN hygiene and public-safe failure detail (run 48669157445) ------
 
 @pytest.mark.parametrize('url', [
-    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres\n',
     'postgresql://reader.ref:pw@pooler.example.com:5432/postgres%0A',
-    ' postgresql://reader.ref:pw@pooler.example.com:5432/postgres',
+    'postgresql://reader.ref:pw@pooler.example.com:5432/post%20gres\n',
+    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres%09',
     'host=pooler.example.com dbname=\'postgres \' user=reader',
 ])
-def test_whitespace_or_control_characters_in_the_reader_url_fail_before_connecting(url, monkeypatch):
+def test_whitespace_or_control_characters_inside_the_reader_url_fail_before_connecting(url, monkeypatch):
     monkeypatch.setattr(s.psycopg, 'connect', lambda *a, **k: pytest.fail('must not connect'))
     with pytest.raises(s.GateError, match='source_url_invalid'):
         s.connect(url)
+
+
+@pytest.mark.parametrize('raw', [
+    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres\n',
+    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres\r\n',
+    '  postgresql://reader.ref:pw@pooler.example.com:5432/postgres \t',
+])
+def test_surrounding_whitespace_is_stripped_before_parsing(raw, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(s.psycopg, 'connect', lambda url, **k: seen.update(url=url, **k) or 'con')
+    assert s.connect(raw) == 'con'
+    assert seen['url'] == 'postgresql://reader.ref:pw@pooler.example.com:5432/postgres'
+    assert seen['sslmode'] == 'require'
+    monkeypatch.setenv('PROD_READONLY_DATABASE_URL', raw)
+    assert s.source_url() == seen['url']
+
+
+def test_both_jobs_read_the_stripped_reader_url(monkeypatch, tmp_path):
+    monkeypatch.setenv('PROD_READONLY_DATABASE_URL',
+                       'postgresql://reader.ref:pw@pooler.example.com:5432/postgres\n')
+    seen = []
+
+    def fake_capture(url):
+        seen.append(url)
+        raise s.GateError('empty_snapshot')
+    monkeypatch.setattr(s, 'capture', fake_capture)
+    assert s.main(['--report', str(tmp_path / 'r.json')]) == 1
+
+    def fake_run_job(url, source, *rest):
+        seen.append(source)
+        raise s.GateError('empty_snapshot')
+    monkeypatch.setattr(d, 'run_job', fake_run_job)
+    monkeypatch.setattr(d, 'R2Client', lambda: type('R', (), {'_ensure': lambda self: None, 'bucket': 'b'})())
+    monkeypatch.setenv('R2_PRIVATE_CONFIRMED', 'true')
+    monkeypatch.setenv('ANALYTICS_DATABASE_URL', 'postgresql://u@127.0.0.1/churchmap_run_aaaaaaaa')
+    assert d.main(['--run', '--private-dir', str(tmp_path / 'p'), '--revision', 'a' * 40]) == 1
+    assert seen == ['postgresql://reader.ref:pw@pooler.example.com:5432/postgres'] * 2
 
 
 def test_clean_reader_url_still_connects_with_tls(monkeypatch):
@@ -562,7 +599,7 @@ def test_public_error_detail_never_includes_the_message():
 
 def test_cli_reports_url_problem_by_code(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv('PROD_READONLY_DATABASE_URL',
-                       'postgresql://reader.ref:topsecret@pooler.example.com:5432/postgres\n')
+                       'postgresql://reader.ref:topsecret@pooler.example.com:5432/postgres%0A\n')
     assert s.main(['--report', str(tmp_path / 'r.json')]) == 1
     out = capsys.readouterr().out
     assert json.loads(out) == {'step': 'cloud_snapshot', 'status': 'failed',

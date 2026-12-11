@@ -103,9 +103,9 @@ def public_error_detail(error):
 
 
 def check_conninfo(info):
-    # A secret pasted with a trailing newline put a newline in the database
-    # name (run 48669157445: 3D000 after a successful login). Refuse whitespace
-    # or control characters in any field rather than guessing a correction.
+    # Surrounding whitespace is stripped before parsing (source_url, connect).
+    # Whitespace or control characters still inside a field (a %0A in the URI,
+    # a quoted trailing space) are refused rather than guessed at.
     for value in info.values():
         if value != value.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
             raise GateError('source_url_invalid')
@@ -117,9 +117,18 @@ def encoded(value):
                       ensure_ascii=False, allow_nan=False).encode()
 
 
+def source_url():
+    """The reader URL from the environment, without surrounding whitespace.
+
+    A secret pasted with a trailing newline is common (run 48669157445); the
+    newline is not part of the URL, so it is stripped here rather than making
+    every job fail. Whitespace left inside the URL is still refused by connect.
+    """
+    return os.environ['PROD_READONLY_DATABASE_URL'].strip()
+
+
 def connect(url):
-    if url != url.strip():
-        raise GateError('source_url_invalid')
+    url = url.strip()
     info = check_conninfo(conninfo_to_dict(url))
     # Local synthetic tests only; all remote connections enforce TLS regardless
     # of sslmode embedded in the URL. No credentials appear in identity/report.
@@ -246,7 +255,7 @@ def main(argv=None):
             args = p.parse_args(argv)
             if args.report.exists() or args.report.is_symlink():
                 raise GateError('report_exists')
-            snapshot = capture(os.environ['PROD_READONLY_DATABASE_URL'])
+            snapshot = capture(source_url())
             write_report(args.report, {**metadata(snapshot), 'accepted': False})
         print(json.dumps({'step': 'cloud_snapshot', 'status': 'ok',
                           'rows': len(snapshot.rows)}))
