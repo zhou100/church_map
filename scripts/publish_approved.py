@@ -7,6 +7,7 @@ publishes an approved part of it without rebuilding the marts:
 
     python -m scripts.publish_approved approve --run-dir DIR --sections A,B,C
     python -m scripts.publish_approved approve --run-dir DIR --sections D,E --exclude-subjects 96132
+    python -m scripts.publish_approved approve --run-dir DIR --sections A,B --full-review-file reviewed.txt
     PUBLISH_DATABASE_URL=... BACKEND_URL=... python -m scripts.publish_approved apply --run-dir DIR
     PUBLISH_DATABASE_URL=... BACKEND_URL=... python -m scripts.publish_approved apply --run-dir DIR --apply
     PUBLISH_DATABASE_URL=... python -m scripts.publish_verified --revert <run_id>
@@ -22,6 +23,11 @@ Sections, as in the owner's review list:
 Anything else (coordinate moves, other replacements, several fields at once) stays
 with publish_verified's full review. --exclude-subjects leaves named rows of an
 approved section out; the approval records them.
+
+--full-review-file names rows outside every section, one subject per line, that a
+reviewer checked one by one against their sources. Only rows of the reviewed run
+that no section covers can be named this way (a section row needs --sections), and
+the approval records them apart from the sectioned ones.
 
 `apply` writes nothing unless every check passes:
   * plan.json, rows.json, run.json, approval.json and the diff name one run, and
@@ -86,26 +92,53 @@ def section(row: dict, run_reasons: set[str]) -> str | None:
     return None
 
 
-def approve(run_dir: Path, sections: set[str], exclude: frozenset = frozenset()) -> dict:
+def read_subjects(path: Path) -> frozenset:
+    """One subject per line; blank lines and '#' comments are ignored."""
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            out.append(line)
+    if len(out) != len(set(out)):
+        raise SystemExit(f"{path}: a subject is listed twice")
+    return frozenset(out)
+
+
+def approve(run_dir: Path, sections: set[str], exclude: frozenset = frozenset(),
+            full_review: frozenset = frozenset()) -> dict:
     run, rows = _load(run_dir / "run.json"), _load(run_dir / "rows.json")
     if run["run_id"] != rows["run_id"] or run["diff_sha256"] != rows["diff_sha256"]:
         raise SystemExit("run.json and rows.json describe different runs")
     run_reasons = set(run["run_reasons"])
     if run_reasons & BLOCKING:
         raise SystemExit(f"this run cannot be approved: {sorted(run_reasons & BLOCKING)}")
-    picked, excluded = {}, set()
+    if full_review & exclude:
+        raise SystemExit(f"both approved and excluded: {sorted(full_review & exclude)}")
+    picked, excluded, reviewed = {}, set(), set()
     for row in rows["rows"]:
         s = section(row, run_reasons)
-        if s in sections:
+        if row["subject"] in full_review:
+            if s is not None:
+                raise SystemExit(f"{row['subject']} is in section {s}; approve it with --sections")
+            reviewed.add(row["subject"])
+            picked[row["subject"]] = "full_review"
+        elif s in sections:
             if row["subject"] in exclude:
                 excluded.add(row["subject"])
             else:
                 picked[row["subject"]] = s
+    if full_review - reviewed:
+        raise SystemExit(f"not a row of this run: {sorted(full_review - reviewed)}")
     if exclude - excluded:
         raise SystemExit(f"not in an approved section of this run: {sorted(exclude - excluded)}")
+    if not picked and not excluded:
+        raise SystemExit("nothing to approve")
     counts = {s: sum(v == s for v in picked.values()) for s in sorted(sections)}
+    if full_review:
+        counts["full_review"] = len(reviewed)
     approval = {"run_id": run["run_id"], "diff_sha256": run["diff_sha256"], "sections": sorted(sections),
-                "subjects": sorted(picked), "excluded": sorted(excluded), "counts": counts,
+                "subjects": sorted(picked), "excluded": sorted(excluded),
+                "full_review_subjects": sorted(reviewed), "counts": counts,
                 "approved_at": dt.datetime.now(dt.timezone.utc).isoformat()}
     path = run_dir / "approval.json"
     with path.open("x", encoding="utf-8") as out:
@@ -143,12 +176,19 @@ def verified_entries(run_dir: Path, max_age_hours: float, now: dt.datetime | Non
     by_subject = {e["subject"]: e for e in entries}
     if set(approval["subjects"]) & set(approval.get("excluded", [])):
         raise SystemExit("approval both includes and excludes a subject")
+    reviewed = set(approval.get("full_review_subjects", []))
+    if not reviewed <= set(approval["subjects"]):
+        raise SystemExit("a full-review subject is missing from the approved subjects")
     approved = []
     for subject in approval["subjects"]:
         entry, decision = by_subject.get(subject), decisions.get(subject)
         if entry is None or decision is None:
             raise SystemExit(f"approved subject {subject} is not in the reviewed run")
-        if section(decision, run_reasons) not in set(approval["sections"]):
+        s = section(decision, run_reasons)
+        if subject in reviewed:
+            if s is not None:
+                raise SystemExit(f"approved subject {subject} is in section {s}, not a full-review row")
+        elif s not in set(approval["sections"]):
             raise SystemExit(f"approved subject {subject} is not in an approved section")
         if _changes(decision) != entry["changes"]:
             raise SystemExit(f"{subject}: the gate decision and the plan disagree")
@@ -233,8 +273,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     a = sub.add_parser("approve", help="record the owner's approval of whole review sections")
     a.add_argument("--run-dir", type=Path, required=True)
-    a.add_argument("--sections", required=True, help="comma-separated, e.g. A,B,C or D,E")
+    a.add_argument("--sections", default="", help="comma-separated, e.g. A,B,C or D,E")
     a.add_argument("--exclude-subjects", default="", help="comma-separated subjects to leave out")
+    a.add_argument("--full-review-file", type=Path, default=None,
+                   help="file of reviewed full-review subjects (rows outside every section), one per line")
     p = sub.add_parser("apply", help="check (default) or publish the approved rows")
     p.add_argument("--run-dir", type=Path, required=True)
     p.add_argument("--apply", action="store_true", help="write to production (default: checks only)")
@@ -242,10 +284,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.command == "approve":
         sections = {s.strip().upper() for s in args.sections.split(",") if s.strip()}
-        if not sections or not sections <= {"A", "B", "C", "D", "E"}:
+        full_review = read_subjects(args.full_review_file) if args.full_review_file else frozenset()
+        if not sections and not full_review:
+            raise SystemExit("give --sections, --full-review-file or both")
+        if not sections <= {"A", "B", "C", "D", "E"}:
             raise SystemExit("sections must be among A, B, C, D, E")
         exclude = frozenset(x.strip() for x in args.exclude_subjects.split(",") if x.strip())
-        print(json.dumps(approve(args.run_dir, sections, exclude), sort_keys=True))
+        print(json.dumps(approve(args.run_dir, sections, exclude, full_review), sort_keys=True))
         return 0
     url = os.environ.get("PUBLISH_DATABASE_URL")
     if not url:

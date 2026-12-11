@@ -46,6 +46,86 @@ def test_only_two_kinds_of_update_are_approvable():
     assert pa.section(decision("x", changes=scope), RUN) is None
 
 
+# ── Full-review rows approved one by one (no database) ────────────────────────
+
+def _offline_run(tmp_path):
+    """A reviewed run with one A insert, one E update and two full-review updates."""
+    from scripts import publish_verified as publisher
+    run_id = "pub-offline"
+    plan = [
+        {"kind": "insert", "subject": "ap-a", "church_id": None,
+         "changes": [["name", "fill", None, "Alpha"]], "row": {"name": "Alpha"}},
+        {"kind": "update", "subject": "7", "church_id": 7,
+         "changes": [["scope_status", "fill", None, "out_of_scope"]], "row": {}},
+        {"kind": "update", "subject": "8", "church_id": 8,
+         "changes": [["service_times", "fill", None, "Sun 10am"], ["phone", "fill", None, "1"]], "row": {}},
+        {"kind": "update", "subject": "9", "church_id": 9,
+         "changes": [["address", "replace", "Main St", "1 Main St"]], "row": {}},
+    ]
+    diff = publisher.write_diff(plan, run_id, tmp_path)
+    sha = pa._digest(diff.read_bytes())
+    reasons = {"ap-a": [], "7": [], "8": [], "9": ["replace"]}
+    rows = [{**{k: e[k] for k in ("kind", "subject", "church_id", "changes")},
+             "reasons": sorted(reasons[e["subject"]] + ["d1_write"])} for e in plan]
+    (tmp_path / "plan.json").write_text(json.dumps({"run_id": run_id, "diff_sha256": sha, "plan": plan}))
+    (tmp_path / "rows.json").write_text(json.dumps({"run_id": run_id, "diff_sha256": sha, "rows": rows}))
+    (tmp_path / "run.json").write_text(json.dumps({
+        "run_id": run_id, "diff_sha256": sha, "run_reasons": ["d1_write"], "publish_log": [],
+        "observed_at": dt.datetime.now(dt.timezone.utc).isoformat()}))
+    return tmp_path
+
+
+def test_full_review_rows_are_approved_by_name_only(tmp_path):
+    d = _offline_run(tmp_path)
+    approval = pa.approve(d, {"A"}, full_review=frozenset({"8", "9"}))
+    assert (approval["A"], approval["full_review"], approval["approved"]) == (1, 2, 3)
+    stored = json.loads((d / "approval.json").read_text())
+    assert stored["full_review_subjects"] == ["8", "9"] and stored["subjects"] == ["8", "9", "ap-a"]
+    _, entries = pa.verified_entries(d, 96)
+    assert sorted(e["subject"] for e in entries) == ["8", "9", "ap-a"]  # section E row 7 not approved
+
+
+def test_full_review_file_may_name_only_full_review_rows_of_the_run(tmp_path):
+    d = _offline_run(tmp_path)
+    with pytest.raises(SystemExit, match="section E; approve it with --sections"):
+        pa.approve(d, set(), full_review=frozenset({"7"}))
+    with pytest.raises(SystemExit, match="not a row of this run"):
+        pa.approve(d, set(), full_review=frozenset({"8", "404"}))
+    with pytest.raises(SystemExit, match="both approved and excluded"):
+        pa.approve(d, {"E"}, exclude=frozenset({"8"}), full_review=frozenset({"8"}))
+    assert not (d / "approval.json").exists()
+
+
+@pytest.mark.parametrize("tamper, message", [
+    ("subject_without_listing", "not in an approved section"),   # full-review row slipped into subjects
+    ("listing_a_section_row", "not a full-review row"),          # a section row relabelled as reviewed
+    ("listing_not_in_subjects", "missing from the approved subjects"),
+])
+def test_apply_rechecks_full_review_approval(tmp_path, tamper, message):
+    d = _offline_run(tmp_path)
+    pa.approve(d, {"A"}, full_review=frozenset({"8"}))
+    approval = json.loads((d / "approval.json").read_text())
+    if tamper == "subject_without_listing":
+        approval["subjects"].append("9")
+    elif tamper == "listing_a_section_row":
+        approval["subjects"].append("7")
+        approval["full_review_subjects"].append("7")
+    else:
+        approval["full_review_subjects"].append("9")
+    (d / "approval.json").write_text(json.dumps(approval))
+    with pytest.raises(SystemExit, match=message):
+        pa.verified_entries(d, 96)
+
+
+def test_read_subjects_skips_comments_and_refuses_repeats(tmp_path):
+    f = tmp_path / "s.txt"
+    f.write_text("# reviewed 2026-12-11\n8\n\n9  # address adds a house number\n")
+    assert pa.read_subjects(f) == frozenset({"8", "9"})
+    f.write_text("8\n8\n")
+    with pytest.raises(SystemExit, match="twice"):
+        pa.read_subjects(f)
+
+
 # ── Real SQL: the full path from a gate dry run to production rows ─────────────
 
 def _url():
