@@ -10,6 +10,8 @@ import { churchMarkerIcon } from './mapMarker'
 import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
 import DenominationLabel from './DenominationLabel'
+import DenominationDefaults from './DenominationDefaults'
+import OsmFacts from './OsmFacts'
 import { denominationLabel } from '../churchProfile'
 
 function Stars({ rating }) {
@@ -186,6 +188,10 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
                   </ul>
                 </div>
               )}
+
+              <OsmFacts church={church} />
+
+              <DenominationDefaults church={church} />
             </div>
 
             <ProgramsSection church={church} prefs={prefs} />

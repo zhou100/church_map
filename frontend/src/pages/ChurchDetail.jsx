@@ -14,6 +14,8 @@ import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
 import { buildChurchSeo } from '../seo/church'
 import DenominationLabel from '../components/DenominationLabel'
+import DenominationDefaults from '../components/DenominationDefaults'
+import OsmFacts from '../components/OsmFacts'
 import { denominationLabel } from '../churchProfile'
 import { EMPTY_PREFERENCES, loadPreferences } from '../preferences'
 
@@ -231,6 +233,10 @@ export default function ChurchDetail() {
                   </ul>
                 </div>
               )}
+
+              <OsmFacts church={church} />
+
+              <DenominationDefaults church={church} />
             </div>
 
             <ProgramsSection church={church} prefs={prefs} />

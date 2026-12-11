@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "about": "What churches of a denominational family generally hold (#133). Shown only as 'inferred from denomination', never as a church's own statement, and never used for fit, ranking, filters or scope. Families are matched in order (more specific patterns first). A denomination with no family here shows nothing: unknown stays unknown. Where practice differs between bodies in one family, the entry says it varies rather than picking one.",
+  "families": [
+    {
+      "key": "catholic",
+      "label": "Catholic",
+      "patterns": ["roman catholic", "catholic"],
+      "exclude": ["old catholic", "national catholic", "ecumenical catholic", "liberal catholic", "independent catholic", "anglican", "anglo catholic", "catholic apostolic", "assyrian", "church of the east"],
+      "traits": [
+        {"topic": "Worship", "typical": "Liturgical Mass with the Eucharist at every service"},
+        {"topic": "Baptism", "typical": "Infants and adults are baptized"},
+        {"topic": "Leadership", "typical": "Priests and bishops; priests are men"},
+        {"topic": "Authority", "typical": "Scripture and Church tradition, with the Pope as head of the Church"}
+      ]
+    },
+    {
+      "key": "orthodox",
+      "label": "Eastern Orthodox",
+      "patterns": ["greek orthodox", "russian orthodox", "antiochian", "serbian orthodox", "romanian orthodox", "orthodox church in america", "eastern orthodox", "orthodox"],
+      "exclude": ["oriental orthodox", "coptic", "ethiopian", "eritrean", "armenian", "syriac", "syrian", "malankara", "indian orthodox", "jacobite", "orthodox presbyterian", "orthodox jewish", "jewish"],
+      "traits": [
+        {"topic": "Worship", "typical": "Liturgical Divine Liturgy, often partly in a traditional language"},
+        {"topic": "Baptism", "typical": "Infants are baptized and receive communion"},
+        {"topic": "Leadership", "typical": "Priests and bishops; priests are men"}
+      ]
+    },
+    {
+      "key": "methodist",
+      "label": "Methodist",
+      "patterns": ["african methodist episcopal zion", "african methodist episcopal", "christian methodist episcopal", "united methodist", "free methodist", "wesleyan", "methodist"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Worship", "typical": "Hymns and a set order of worship; communion regularly"},
+        {"topic": "Baptism", "typical": "Infants and adults are baptized"},
+        {"topic": "Leadership", "typical": "Women and men can be pastors in most Methodist bodies"},
+        {"topic": "Governance", "typical": "Pastors are appointed through a regional conference"}
+      ]
+    },
+    {
+      "key": "pentecostal",
+      "label": "Pentecostal",
+      "patterns": ["church of god in christ", "assemblies of god", "assembly of god", "foursquare", "apostolic", "pentecostal"],
+      "exclude": ["armenian apostolic", "new apostolic", "apostolic christian", "apostolic lutheran", "catholic", "orthodox"],
+      "traits": [
+        {"topic": "Worship", "typical": "Contemporary or gospel music, expressive praise"},
+        {"topic": "Baptism", "typical": "Believer's baptism by immersion"},
+        {"topic": "Beliefs", "typical": "Emphasis on the Holy Spirit, including speaking in tongues and healing"},
+        {"topic": "Leadership", "typical": "Women's ordination varies by church body"}
+      ]
+    },
+    {
+      "key": "baptist",
+      "label": "Baptist",
+      "patterns": ["baptist"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Baptism", "typical": "Believer's baptism by immersion, not infant baptism"},
+        {"topic": "Governance", "typical": "Each congregation governs itself"},
+        {"topic": "Authority", "typical": "The Bible as the final authority"},
+        {"topic": "Leadership", "typical": "Women's ordination varies by convention and congregation"}
+      ]
+    },
+    {
+      "key": "lutheran",
+      "label": "Lutheran",
+      "patterns": ["evangelical lutheran", "lutheran"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Worship", "typical": "Liturgical service with hymns; communion often weekly"},
+        {"topic": "Baptism", "typical": "Infants and adults are baptized"},
+        {"topic": "Leadership", "typical": "Women can be pastors in the ELCA; not in the Missouri or Wisconsin Synods"}
+      ]
+    },
+    {
+      "key": "anglican",
+      "label": "Episcopal / Anglican",
+      "patterns": ["episcopal", "anglican"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Worship", "typical": "Liturgical service from the Book of Common Prayer; communion weekly"},
+        {"topic": "Baptism", "typical": "Infants and adults are baptized"},
+        {"topic": "Leadership", "typical": "Bishops, priests and deacons; women's ordination varies by body"}
+      ]
+    },
+    {
+      "key": "presbyterian",
+      "label": "Presbyterian",
+      "patterns": ["presbyterian"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Worship", "typical": "Reformed worship centered on preaching; hymns"},
+        {"topic": "Baptism", "typical": "Infants and adults are baptized"},
+        {"topic": "Governance", "typical": "Led by elected elders (session) and regional presbyteries"},
+        {"topic": "Leadership", "typical": "Women's ordination varies: yes in PC(USA), no in the PCA"}
+      ]
+    },
+    {
+      "key": "reformed",
+      "label": "Reformed",
+      "patterns": ["christian reformed", "reformed church", "reformed"],
+      "exclude": ["reform judaism", "jewish"],
+      "traits": [
+        {"topic": "Worship", "typical": "Worship centered on preaching; hymns and psalms"},
+        {"topic": "Baptism", "typical": "Infants and adults are baptized"},
+        {"topic": "Governance", "typical": "Led by elders and a regional classis"}
+      ]
+    },
+    {
+      "key": "adventist",
+      "label": "Seventh-day Adventist",
+      "patterns": ["seventh day adventist", "seventh-day adventist", "adventist"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Worship", "typical": "Main worship on Saturday (Sabbath)"},
+        {"topic": "Baptism", "typical": "Believer's baptism by immersion"}
+      ]
+    },
+    {
+      "key": "church_of_christ",
+      "label": "Church of Christ",
+      "patterns": ["churches of christ", "church of christ"],
+      "exclude": ["united church of christ", "church of jesus christ", "christ scientist", "scientist", "church of god in christ", "disciples of christ"],
+      "traits": [
+        {"topic": "Worship", "typical": "Often a cappella singing, communion every Sunday"},
+        {"topic": "Baptism", "typical": "Believer's baptism by immersion"},
+        {"topic": "Governance", "typical": "Each congregation governs itself"}
+      ]
+    },
+    {
+      "key": "ucc",
+      "label": "United Church of Christ / Congregational",
+      "patterns": ["united church of christ", "congregational"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Governance", "typical": "Each congregation governs itself"},
+        {"topic": "Baptism", "typical": "Infants and adults are baptized"},
+        {"topic": "Leadership", "typical": "Women and men can be pastors"}
+      ]
+    },
+    {
+      "key": "disciples",
+      "label": "Disciples of Christ",
+      "patterns": ["disciples of christ", "christian church (disciples"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Worship", "typical": "Communion every Sunday, open to all"},
+        {"topic": "Baptism", "typical": "Believer's baptism, usually by immersion"},
+        {"topic": "Leadership", "typical": "Women and men can be pastors"}
+      ]
+    },
+    {
+      "key": "nazarene",
+      "label": "Nazarene",
+      "patterns": ["nazarene"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Beliefs", "typical": "Wesleyan holiness tradition"},
+        {"topic": "Baptism", "typical": "Infants or believers may be baptized"},
+        {"topic": "Leadership", "typical": "Women and men can be pastors"}
+      ]
+    },
+    {
+      "key": "mennonite",
+      "label": "Mennonite / Anabaptist",
+      "patterns": ["mennonite", "brethren in christ", "church of the brethren", "anabaptist"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Baptism", "typical": "Believer's baptism"},
+        {"topic": "Beliefs", "typical": "Emphasis on peace, nonviolence and community"}
+      ]
+    },
+    {
+      "key": "quaker",
+      "label": "Quaker (Friends)",
+      "patterns": ["quaker", "religious society of friends", "friends meeting"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Worship", "typical": "Many meetings worship in silence without a pastor; some have programmed services"},
+        {"topic": "Baptism", "typical": "No outward sacraments"}
+      ]
+    },
+    {
+      "key": "nondenominational",
+      "label": "Non-denominational",
+      "patterns": ["non-denominational", "nondenominational", "non denominational", "calvary chapel"],
+      "exclude": [],
+      "traits": [
+        {"topic": "Governance", "typical": "Independent congregation, not part of a denomination"},
+        {"topic": "Worship", "typical": "Often contemporary music"},
+        {"topic": "Baptism", "typical": "Usually believer's baptism"}
+      ]
+    }
+  ]
+}

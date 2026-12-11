@@ -107,6 +107,9 @@ def test_detail_carries_fact_sources(monkeypatch):
                      "source_url": "https://grace.example.org/kids", "page_fetched_at": when,
                      "evidence_class": "website_claim"}]
 
+        async def osm_profile(self, church_id):
+            return {}
+
     class Pool:
         def acquire(self):
             class Ctx:

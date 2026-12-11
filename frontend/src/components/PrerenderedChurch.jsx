@@ -1,5 +1,6 @@
 import AboutSection from './AboutSection'
 import DenominationLabel from './DenominationLabel'
+import OsmFacts from './OsmFacts'
 import { denominationLabel } from '../churchProfile'
 
 export default function PrerenderedChurch({ church }) {
@@ -16,6 +17,7 @@ export default function PrerenderedChurch({ church }) {
           {church.website && (
             <p><a className="info-link" href={church.website}>Church website</a></p>
           )}
+          <OsmFacts church={church} />
         </header>
         <AboutSection
           summary={church.website_summary}
