@@ -75,6 +75,9 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         "service_languages": _split_languages(row.get("service_languages")),
         "display_tradition": row.get("display_tradition") or None,
         "verified_at": _iso(row.get("verified_at")),
+        # Source types of the published facts, for "Verified · source · date".
+        "verified_source_types": list(row.get("verified_source_types") or [])
+        if row.get("verified_at") is not None else [],
         # Programs stated on the church's archived pages (migration 0007). The
         # list carries type, bands and name; the detail adds the evidence.
         "kids_programs": row.get("kids_programs") or [],

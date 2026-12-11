@@ -185,6 +185,7 @@ def _endpoint(monkeypatch, read):
     from backend.routers import stats as stats_mod
     monkeypatch.setattr(stats_mod, "_coverage_cache", {"at": 0.0, "value": None})
     monkeypatch.setattr(stats_mod, "_read_coverage", read)
+    monkeypatch.setattr(stats_mod, "_read_previous_week", lambda latest: {"status": "none"})
     return stats_mod
 
 
@@ -199,6 +200,9 @@ def test_coverage_serves_the_validated_record_from_cache(monkeypatch):
     first = asyncio.run(stats_mod.coverage())
     assert asyncio.run(stats_mod.coverage()) == first and calls["n"] == 1
     assert first["visit_ready_coverage"] == "california_only"
+    # last week's figure sits beside the record; the record itself is unchanged
+    assert first["previous_week"] == {"status": "none"}
+    assert schema.validate({k: v for k, v in first.items() if k != "previous_week"})
 
 
 def test_coverage_absent_is_404_not_zero(monkeypatch):
@@ -239,3 +243,107 @@ def test_coverage_reads_the_latest_key(monkeypatch):
     monkeypatch.setattr(r2.R2Client, "get_html", get)
     assert stats_mod._read_coverage()["run_id"] == RUN
     assert seen == [schema.LATEST_KEY]
+
+
+# --- change since last week (#125) ---------------------------------------------
+
+def _run(run_id, taken, visit_ready=103):
+    funnel = [(scope, *counts[:-1], visit_ready if scope == "national" else counts[-1])
+              for scope, *counts in FUNNEL]
+    return pn.build_record({**RECEIPT, "run_id": run_id, "taken_at": taken,
+                            "as_of_date": taken[:10]}, funnel, CITY, LANGS, load_metros(), now=NOW)
+
+
+LATEST = _run("a" * 32, "2026-12-14T11:30:00+00:00", visit_ready=110)
+
+
+def test_previous_week_takes_the_newest_run_six_to_thirteen_days_back():
+    earlier = [_run("b" * 32, "2026-12-07T11:00:00+00:00", 100),   # 7 days: in the window
+               _run("c" * 32, "2026-12-06T11:00:00+00:00", 90),    # 8 days: older
+               _run("d" * 32, "2026-12-12T11:00:00+00:00", 108),   # 2 days: not last week
+               _run("e" * 32, "2026-11-20T11:00:00+00:00", 50)]    # 24 days: too old
+    prev = schema.previous_week(LATEST, earlier)
+    assert prev == {"status": "found", "run_id": "b" * 32, "as_of_date": "2026-12-07",
+                    "snapshot_taken_at": "2026-12-07T11:00:00+00:00", "visit_ready": 100}
+
+
+def test_previous_week_is_none_without_a_run_in_the_window():
+    assert schema.previous_week(LATEST, []) == {"status": "none"}
+    assert schema.previous_week(LATEST, [LATEST, _run("d" * 32, "2026-12-12T11:00:00+00:00")]) == \
+        {"status": "none"}
+    assert schema.previous_week(LATEST, [_run("e" * 32, "2026-11-20T11:00:00+00:00")]) == {"status": "none"}
+
+
+class _Listing:
+    def __init__(self, objects, truncated=False):
+        self.objects, self.truncated, self.calls = objects, truncated, []
+
+    def list_objects_v2(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"IsTruncated": self.truncated,
+                "Contents": [{"Key": k, "LastModified": m} for k, m, _ in self.objects]}
+
+
+def _r2_with(monkeypatch, listing):
+    from backend.scrapers_v2 import r2
+    bodies = {k: json.dumps(rec).encode() if isinstance(rec, dict) else rec
+              for k, _, rec in listing.objects}
+    reads = []
+
+    def get(self, key):
+        reads.append(key)
+        return bodies[key]
+
+    monkeypatch.setattr(r2.R2Client, "_ensure", lambda self: listing)
+    monkeypatch.setattr(r2.R2Client, "get_html", get)
+    return reads
+
+
+def _key(record):
+    return f"{schema.RUNS_PREFIX}{record['run_id']}.json"
+
+
+def _at(iso):
+    return datetime.fromisoformat(iso)
+
+
+def test_read_previous_week_lists_runs_and_skips_objects_older_than_the_window(monkeypatch):
+    from backend.routers import stats as stats_mod
+    week = _run("b" * 32, "2026-12-07T11:00:00+00:00", 100)
+    ancient = _run("e" * 32, "2026-11-01T11:00:00+00:00", 10)
+    listing = _Listing([(_key(LATEST), _at("2026-12-14T12:00:00+00:00"), LATEST),
+                        (_key(week), _at("2026-12-07T12:00:00+00:00"), week),
+                        (_key(ancient), _at("2026-11-01T12:00:00+00:00"), ancient)])
+    reads = _r2_with(monkeypatch, listing)
+    prev = stats_mod._read_previous_week(LATEST)
+    assert prev["status"] == "found" and prev["visit_ready"] == 100
+    assert reads == [_key(week)]  # neither the latest run nor one modified before the window
+    assert listing.calls[0]["Prefix"] == schema.RUNS_PREFIX
+
+
+@pytest.mark.parametrize("damage", ["truncated", "invalid", "too_many", "no_store"])
+def test_read_previous_week_is_unavailable_never_a_guess(monkeypatch, damage):
+    from backend.routers import stats as stats_mod
+    week = _run("b" * 32, "2026-12-07T11:00:00+00:00", 100)
+    objects = [(_key(week), _at("2026-12-07T12:00:00+00:00"), week)]
+    if damage == "invalid":
+        objects.append((schema.RUNS_PREFIX + "f" * 32 + ".json", _at("2026-12-08T12:00:00+00:00"),
+                        json.dumps({**week, "rows": [{"phone": "650-555-0100"}]}).encode()))
+    if damage == "too_many":
+        objects += [(f"{schema.RUNS_PREFIX}{i:032x}.json", _at("2026-12-10T12:00:00+00:00"), week)
+                    for i in range(schema.MAX_PREVIOUS_READS)]
+    listing = _Listing(objects, truncated=damage == "truncated")
+    _r2_with(monkeypatch, listing)
+    if damage == "no_store":
+        from backend.scrapers_v2 import r2
+        monkeypatch.setattr(r2.R2Client, "_ensure", lambda self: (_ for _ in ()).throw(r2.R2Error("x")))
+    assert stats_mod._read_previous_week(LATEST) == {"status": "unavailable"}
+
+
+def test_coverage_still_serves_the_record_when_last_week_is_unavailable(monkeypatch):
+    from backend.routers import stats as stats_mod
+    monkeypatch.setattr(stats_mod, "_coverage_cache", {"at": 0.0, "value": None})
+    monkeypatch.setattr(stats_mod, "_read_coverage", lambda: LATEST)
+    monkeypatch.setattr(stats_mod, "_read_previous_week", lambda latest: {"status": "unavailable"})
+    body = asyncio.run(stats_mod.coverage())
+    assert body["run_id"] == LATEST["run_id"] and body["previous_week"] == {"status": "unavailable"}

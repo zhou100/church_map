@@ -122,6 +122,12 @@ export function getStats() {
   return request('/api/stats', { errorMessage: 'Coverage is temporarily unavailable' })
 }
 
+// The latest accepted analytics run (#124/#125). 404 means no accepted run yet
+// (the page says so); any failure leaves the numbers unknown, never zero.
+export function getCoverage() {
+  return request('/api/coverage', { errorMessage: 'Coverage numbers are unavailable right now' })
+}
+
 export async function detectLocation() {
   const response = await fetch('https://ipapi.co/json/')
   if (!response.ok) throw new ApiError('Could not detect your location', response.status)

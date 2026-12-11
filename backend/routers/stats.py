@@ -281,7 +281,8 @@ async def stats(response: Response = None) -> dict:
 # same schema the job used, so a malformed or unexpected object is a 503, never
 # relayed. Absent means no accepted run yet (404), which the page must show as
 # unknown rather than zero. visit_ready counts cover California only, and the
-# record says so in `visit_ready_coverage`.
+# record says so in `visit_ready_coverage`. `previous_week` is added beside the
+# record (never inside it): last week's visit_ready, or why it is unknown.
 # ---------------------------------------------------------------------------
 
 _coverage_cache: dict[str, Any] = {"at": 0.0, "value": None}
@@ -297,6 +298,41 @@ def _read_coverage() -> dict:
     return validate(json.loads(data))
 
 
+def _read_previous_week(latest: dict) -> dict:
+    """Last week's visit_ready from the immutable per-run objects.
+
+    Never fails the endpoint: no earlier run in the window is ``none``; a
+    listing or read problem (or more candidates than the read cap) is
+    ``unavailable``, which the page shows as unknown, not as zero change.
+    """
+    from backend.public_numbers import (MAX_BYTES, MAX_PREVIOUS_READS, RUNS_PREFIX,
+                                        WEEK_MAX, previous_week, validate)
+    from backend.scrapers_v2.r2 import R2Client
+
+    try:
+        r2 = R2Client()
+        listing = r2._ensure().list_objects_v2(Bucket=r2.bucket, Prefix=RUNS_PREFIX, MaxKeys=1000)
+        if listing.get("IsTruncated"):
+            return {"status": "unavailable"}
+        # An object is written after its snapshot was taken, so anything last
+        # modified before the window opened cannot be in it.
+        opens = datetime.fromisoformat(latest["snapshot_taken_at"]) - WEEK_MAX
+        latest_key = f"{RUNS_PREFIX}{latest['run_id']}.json"
+        keys = [o["Key"] for o in listing.get("Contents", [])
+                if o["Key"] != latest_key and o["LastModified"] >= opens]
+        if len(keys) > MAX_PREVIOUS_READS:
+            return {"status": "unavailable"}
+        earlier = []
+        for key in keys:
+            data = r2.get_html(key)
+            if len(data) > MAX_BYTES:
+                return {"status": "unavailable"}
+            earlier.append(validate(json.loads(data)))
+        return previous_week(latest, earlier)
+    except Exception:
+        return {"status": "unavailable"}
+
+
 @router.get("/coverage")
 async def coverage(response: Response = None) -> dict:
     from backend.scrapers_v2.r2 import R2NotFound
@@ -304,12 +340,14 @@ async def coverage(response: Response = None) -> dict:
     cached = _coverage_cache["value"]
     if cached is None or (time.monotonic() - _coverage_cache["at"]) >= CACHE_TTL_S:
         try:
-            cached = await asyncio.to_thread(_read_coverage)
+            latest = await asyncio.to_thread(_read_coverage)
         except R2NotFound:
             raise HTTPException(status_code=404, detail="No accepted analytics run yet")
         except Exception:
             # Missing R2 settings, an R2 outage or an invalid object: unknown.
             raise HTTPException(status_code=503, detail="Coverage numbers unavailable")
+        # The validated record, plus last week's figure for the hero's change.
+        cached = {**latest, "previous_week": await asyncio.to_thread(_read_previous_week, latest)}
         _coverage_cache["at"] = time.monotonic()
         _coverage_cache["value"] = cached
     if response is not None:

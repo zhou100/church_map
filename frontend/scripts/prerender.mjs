@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { renderLanding } from './renderLanding.js'
 import { renderStatus } from './renderStatus.js'
-import { loadStatsOrNull } from './prerenderStats.js'
+import { loadCoverageOrNull, loadStatsOrNull } from './prerenderStats.js'
 
 const SITE_NAME = 'ChurchMap'
 const SITE_URL = process.env.VITE_SITE_URL || 'https://churchmap.vercel.app'
@@ -170,11 +170,14 @@ try {
     '/src/components/PrerenderedChurch.jsx',
   )
   const { buildChurchSeo } = await server.ssrLoadModule('/src/seo/church.js')
-  const { buildStatusSeo } = await server.ssrLoadModule('/src/directoryCounts.js')
-  const [exampleChurch, stats] = await Promise.all([
+  const { buildCoverageSeo, readCoverage } = await server.ssrLoadModule('/src/coverage.js')
+  const [exampleChurch, stats, coverageRecord] = await Promise.all([
     fetchJson(`/api/churches/${EXAMPLE_CHURCH_ID}`),
     loadStatsOrNull(fetchJson),
+    loadCoverageOrNull(fetchJson),
   ])
+  // Only a record the page can read is baked in; anything else loads live.
+  const coverage = readCoverage(coverageRecord) ? coverageRecord : null
   const profiles = await loadPrerenderProfiles(exampleChurch)
   const distUrl = new URL('../dist/', import.meta.url)
   const indexUrl = new URL('index.html', distUrl)
@@ -189,8 +192,8 @@ try {
     }),
   )
 
-  const statusMarkup = renderStatus(Status, stats)
-  const statusSeo = buildStatusSeo(stats)
+  const statusMarkup = renderStatus(Status, stats, coverage)
+  const statusSeo = buildCoverageSeo(stats, readCoverage(coverage))
   await writeRoute(
     distUrl,
     '/status',
@@ -199,7 +202,7 @@ try {
         withSeo(baseHtml, { ...statusSeo, canonicalPath: '/status' }),
         statusMarkup,
       ),
-      { statusStats: stats },
+      { statusStats: stats, statusCoverage: coverage },
     ),
   )
 

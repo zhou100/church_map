@@ -99,6 +99,13 @@ _DIM_SELECT = """
         c.service_languages,
         c.display_tradition,
         c.verified_at,
+        -- Where the facts behind the Verified badge were stated (own_site,
+        -- denomination, fb_page): only for a church the publisher stamped.
+        CASE WHEN c.verified_at IS NOT NULL THEN
+            (SELECT array_agg(DISTINCT s.source_type ORDER BY s.source_type)
+               FROM church_fact_sources s
+              WHERE s.church_id = c.church_id AND s.source_type IS NOT NULL)
+        END                                        AS verified_source_types,
         (SELECT jsonb_agg(jsonb_build_object(
                     'program_type', p.program_type, 'age_bands', to_jsonb(p.age_bands),
                     'name_stated', LEFT(p.name_stated, 60)) ORDER BY p.id)

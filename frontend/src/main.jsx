@@ -62,6 +62,7 @@ const app = (
             path="/status"
             element={lazyRoute(Status, {
               initialStats: prerenderData.statusStats ?? prerenderData.landingStats ?? null,
+              initialCoverage: prerenderData.statusCoverage ?? null,
             })}
           />
           <Route path="/privacy" element={lazyRoute(Privacy)} />

@@ -145,3 +145,24 @@ def test_website_denomination_is_its_own_field_on_every_read():
                        "detail": lambda r: r.get(1), "prerender": lambda r: r.list_prerender_profiles(5, 0),
                        "similar": lambda r: r.similar(1)}.items():
         assert "c.extracted_denomination" in _sql(call), name
+
+
+def test_verified_badge_sources_ride_on_list_and_detail_reads():
+    """#125: cards and profiles show "Verified · source · date" only for a church
+    the publisher stamped; the source types come from church_fact_sources."""
+    for name, call in {"city": lambda r: r.list_by_city_state("San Mateo", "CA", 5, 0),
+                       "zip": lambda r: r.list_by_zip("94110", 5, 0),
+                       "name": lambda r: r.search_by_name("grace", 5, 0),
+                       "detail": lambda r: r.get(1)}.items():
+        sql = _sql(call)
+        assert "AS verified_source_types" in sql, name
+        assert "CASE WHEN c.verified_at IS NOT NULL" in sql, name
+
+    when = datetime(2026, 10, 21, 18, 0, tzinfo=timezone.utc)
+    stamped = {**BASE, "verified_at": when, "verified_source_types": ["fb_page", "own_site"]}
+    for shape in (router_mod._row_to_church, router_mod._row_to_list_church):
+        assert shape(dict(stamped))["verified_source_types"] == ["fb_page", "own_site"]
+        # No stamp, no badge: stray source types never make an unverified row look verified.
+        unstamped = shape({**BASE, "verified_source_types": ["own_site"]})
+        assert unstamped["verified_source_types"] == [] and unstamped["verified_at"] is None
+        assert shape(dict(BASE))["verified_source_types"] == []

@@ -14,6 +14,7 @@ import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
 import { buildChurchSeo } from '../seo/church'
 import DenominationLabel from '../components/DenominationLabel'
+import VerifiedBadge from '../components/VerifiedBadge'
 import DenominationDefaults from '../components/DenominationDefaults'
 import OsmFacts from '../components/OsmFacts'
 import OsmDataNotice from '../components/OsmDataNotice'
@@ -161,6 +162,7 @@ export default function ChurchDetail() {
             <div className="detail-header">
               <h1>{church.name}</h1>
               {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
+              <VerifiedBadge church={church} linked />
               {(church.address || church.city) && (
                 <p className="address">
                   {[church.address, church.city, church.state].filter(Boolean).join(', ')}

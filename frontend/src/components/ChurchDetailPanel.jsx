@@ -10,6 +10,7 @@ import { churchMarkerIcon } from './mapMarker'
 import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
 import DenominationLabel from './DenominationLabel'
+import VerifiedBadge from './VerifiedBadge'
 import DenominationDefaults from './DenominationDefaults'
 import OsmFacts from './OsmFacts'
 import OsmDataNotice from './OsmDataNotice'
@@ -122,6 +123,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
             <div className="detail-header" style={{ marginTop: '0.75rem' }}>
               <h1>{church.name}</h1>
               {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
+              <VerifiedBadge church={church} linked />
               {(church.address || church.city) && (
                 <p className="address">
                   {[church.address, church.city, church.state].filter(Boolean).join(', ')}

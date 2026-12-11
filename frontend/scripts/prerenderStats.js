@@ -13,3 +13,18 @@ export async function loadStatsOrNull(fetchJson, warn = console.warn) {
     return null
   }
 }
+
+// /api/coverage relays the latest accepted analytics run. 404 (none accepted
+// yet), 503 or a timeout leave /status to load the numbers in the browser;
+// the static page then says it is loading rather than showing zeros.
+export async function loadCoverageOrNull(fetchJson, warn = console.warn) {
+  try {
+    return await fetchJson('/api/coverage')
+  } catch (error) {
+    warn(
+      `/api/coverage unavailable (${error?.message ?? error}); `
+      + 'prerendering /status without visit-ready numbers.',
+    )
+    return null
+  }
+}

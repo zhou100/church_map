@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import Icon from './Icon'
 import { languageSignals, programHighlights } from '../churchProfile'
 import DenominationLabel from './DenominationLabel'
+import VerifiedBadge from './VerifiedBadge'
 
 const DENOM_COLORS = {
   baptist:     '#9A3412',
@@ -62,6 +63,7 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown }
     <div className="card-body">
       <h3>{church.name}</h3>
       <p className="card-denom"><DenominationLabel church={church} fallback="Church" /></p>
+      <VerifiedBadge church={church} />
       {showLocation && (church.city || church.state) && (
         <p className="card-location">
           {[church.city, church.state].filter(Boolean).join(', ')}
