@@ -158,9 +158,12 @@ CAND_COLS = [
 # WP0028-015, WP0028-017 and WP0028-018: same street and website as a directory church
 # in the known list Muse was given (same dbt test; -017 surfaced once WP-0036 verified
 # its address).
+# L-045: same name, website, ZIP, city and matched address as a directory church, once the
+# WP-0059 identity re-check corrected its address (same dbt test; owner decision 2026-12-11).
 CANDIDATE_DUPLICATES = {"CN-025": "78022", "C-030": "76688", "C-064": "77437",
                         "WP0026-004": "76313", "WP0026-026": "76294",
-                        "WP0028-015": "76396", "WP0028-017": "78028", "WP0028-018": "77612"}
+                        "WP0028-015": "76396", "WP0028-017": "78028", "WP0028-018": "77612",
+                        "L-045": "77752"}
 CANDIDATE_DUPLICATES_BY_NAME = {("B", "Bridge City Church"): "76692"}
 # A candidate found again after its first candidate was published (source = 'muse'
 # in production, so not a directory church_id): the later one points at the first.
@@ -170,7 +173,18 @@ CANDIDATE_DUPLICATES_OF_CANDIDATE = {
     "WP0028-031": "D-082",  # Calvary Chapel Fremont, 42986 Osgood Rd: same ZIP and website
     "WP0028-007": "F-022",  # First Presbyterian Church of Berkeley, 2407 Dana St: same ZIP, website, phone
     "WP0028-027": "F-069",  # Walnut Creek Presbyterian Church, 1801 Lacassie Ave: same denomination
+    "L-016": "D-043",  # same street, city, ZIP, website and phone (seen once the 2026-12-11 snapshot had D-043)
 }
+
+# Verification packages that listed a congregation already published from Muse
+# (source = 'muse' in production) as if it were a directory record. The candidate owns
+# that row's facts (stg_published_candidates), so these church_ids are dropped from the
+# package manifests and from muse_results. WP-0070 (no-website pilot, Los Angeles):
+# 10 rows; owner decision 2026-12-11. The no-website pool query now excludes source = 'muse'.
+PUBLISHED_MUSE_IN_MANIFESTS = frozenset({
+    "134413", "134607", "134608", "134641", "134655",
+    "134669", "134688", "134763", "134765", "134768",
+})
 
 # Facts cited only from a source older than 12 months (brief v3.5, N6: leave blank). Muse kept
 # these and flagged them for us (WP-0037 run log). Keyed on the cited URL, so a later pass that
@@ -308,6 +322,8 @@ def build_manifest() -> dict[str, str]:
             continue
         with path.open(encoding="utf-8") as f:
             for r in csv.DictReader(f):
+                if r["church_id"] in PUBLISHED_MUSE_IN_MANIFESTS:
+                    continue
                 r["batch"] = r.get("batch") or batch
                 r["handling"] = r.get("handling") or "full"
                 batch_of[r["church_id"]] = r["batch"]
@@ -417,6 +433,8 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
             continue
         bulk = frozenset(bulk_stamps(rows))
         for raw in rows:
+            if raw["church_id"] in PUBLISHED_MUSE_IN_MANIFESTS:
+                continue
             raw = apply_overlays(raw, "church", raw["church_id"], overlays, used)
             for g, fp in raw_fingerprints(raw, GROUPS).items():
                 fps[(raw["church_id"], g)] = fp
