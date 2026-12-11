@@ -157,7 +157,7 @@ def main(argv=None):
             r2 = R2Client()
             store = AcceptanceStore(r2._ensure(), r2.bucket)
             count = run_job(os.environ['ANALYTICS_DATABASE_URL'],
-                            os.environ['PROD_READONLY_DATABASE_URL'], store,
+                            snapshot.source_url(), store,
                             args.private_dir, snapshot.load_json(args.baseline), args.revision)
         print(json.dumps({'step': 'cloud_dbt', 'status': 'ok', 'rows': count}))
         return 0
@@ -173,7 +173,7 @@ def main(argv=None):
             except Exception:
                 pass  # Filesystem failure must not leak the original exception.
         print(json.dumps({'step': 'cloud_dbt', 'status': 'failed',
-                          'error_code': snapshot.public_error_code(error)}))
+                          **snapshot.public_error_detail(error)}))
         return 1
     finally:
         logging.disable(previous_logging)

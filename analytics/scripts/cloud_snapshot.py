@@ -14,6 +14,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -64,6 +65,7 @@ PUBLIC_GATE_CODES = frozenset({
     'seed_invalid',
     'seed_missing',
     'snapshot_limit',
+    'source_url_invalid',
     'source_not_readonly',
     'source_scope_changed',
     'source_shape_changed',
@@ -79,13 +81,57 @@ def public_error_code(error):
     return code if code in PUBLIC_GATE_CODES else 'job_failed'
 
 
+_SAFE_TYPES = {'builtins', 'socket', 'ssl', 'json.decoder'}
+
+
+def public_error_detail(error):
+    """Public-safe class of a failure: exception type and SQLSTATE, never text.
+
+    The message, DSN and traceback can carry credentials or private rows; the
+    class name of a psycopg/builtin exception and a five-character SQLSTATE
+    cannot. Anything else is reported as its error code alone.
+    """
+    detail = {'error_code': public_error_code(error)}
+    cls = type(error)
+    module = cls.__module__ or ''
+    if (module.split('.')[0] == 'psycopg' or module in _SAFE_TYPES) and cls.__name__.isidentifier():
+        detail['exception_type'] = cls.__name__
+    sqlstate = getattr(error, 'sqlstate', None)
+    if isinstance(sqlstate, str) and re.fullmatch(r'[0-9A-Z]{5}', sqlstate):
+        detail['sqlstate'] = sqlstate
+    return detail
+
+
+def check_conninfo(info):
+    # Surrounding whitespace is stripped before parsing (source_url, connect).
+    # Whitespace or control characters still inside a field (a %0A in the URI,
+    # a quoted trailing space) are refused rather than guessed at. A password may
+    # legitimately contain a space, so it is only checked for control characters.
+    for key, value in info.items():
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value) or (
+                key != 'password' and any(ch.isspace() for ch in value)):
+            raise GateError('source_url_invalid')
+    return info
+
+
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'),
                       ensure_ascii=False, allow_nan=False).encode()
 
 
+def source_url():
+    """The reader URL from the environment, without surrounding whitespace.
+
+    A secret pasted with a trailing newline is common (run 48669157445); the
+    newline is not part of the URL, so it is stripped here rather than making
+    every job fail. Whitespace left inside the URL is still refused by connect.
+    """
+    return os.environ['PROD_READONLY_DATABASE_URL'].strip()
+
+
 def connect(url):
-    info = conninfo_to_dict(url)
+    url = url.strip()
+    info = check_conninfo(conninfo_to_dict(url))
     # Local synthetic tests only; all remote connections enforce TLS regardless
     # of sslmode embedded in the URL. No credentials appear in identity/report.
     local = info.get('host') in {'127.0.0.1', '::1', 'localhost'}
@@ -211,14 +257,14 @@ def main(argv=None):
             args = p.parse_args(argv)
             if args.report.exists() or args.report.is_symlink():
                 raise GateError('report_exists')
-            snapshot = capture(os.environ['PROD_READONLY_DATABASE_URL'])
+            snapshot = capture(source_url())
             write_report(args.report, {**metadata(snapshot), 'accepted': False})
         print(json.dumps({'step': 'cloud_snapshot', 'status': 'ok',
                           'rows': len(snapshot.rows)}))
         return 0
     except Exception as error:
         print(json.dumps({'step': 'cloud_snapshot', 'status': 'failed',
-                          'error_code': public_error_code(error)}))
+                          **public_error_detail(error)}))
         return 1
     finally:
         logging.disable(previous_logging)

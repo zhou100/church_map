@@ -82,7 +82,8 @@ def test_failure_output_never_echoes_client_or_credential(monkeypatch, capsys, t
     monkeypatch.setattr(s, 'capture', fail)
     assert s.main(['--report', str(tmp_path/'private.json')]) == 1
     out = capsys.readouterr()
-    assert out.err == '' and json.loads(out.out) == {'step':'cloud_snapshot','status':'failed','error_code':'job_failed'}
+    assert out.err == '' and json.loads(out.out) == {'step':'cloud_snapshot','status':'failed','error_code':'job_failed','exception_type':'RuntimeError'}
+    assert 'PRIVATE' not in out.out
     assert not (tmp_path/'private.json').exists()
     monkeypatch.setattr(s, 'capture', lambda _: snap())
     assert s.main(['--report', str(tmp_path/'private.json')]) == 0
@@ -516,3 +517,98 @@ def test_dispatch_baseline_never_overrides_accepted_state(seeds,monkeypatch,tmp_
         d.run_job('postgresql://job@localhost/churchmap_run_abcdef12','private',store,
                   tmp_path,baseline(other),'a'*40)
     assert store.client.objects[state.KEY]==before
+
+
+# --- reader DSN hygiene and public-safe failure detail (run 48669157445) ------
+
+@pytest.mark.parametrize('url', [
+    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres%0A',
+    'postgresql://reader.ref:pw@pooler.example.com:5432/post%20gres\n',
+    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres%09',
+    'host=pooler.example.com dbname=\'postgres \' user=reader',
+])
+def test_whitespace_or_control_characters_inside_the_reader_url_fail_before_connecting(url, monkeypatch):
+    monkeypatch.setattr(s.psycopg, 'connect', lambda *a, **k: pytest.fail('must not connect'))
+    with pytest.raises(s.GateError, match='source_url_invalid'):
+        s.connect(url)
+
+
+@pytest.mark.parametrize('raw', [
+    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres\n',
+    'postgresql://reader.ref:pw@pooler.example.com:5432/postgres\r\n',
+    '  postgresql://reader.ref:pw@pooler.example.com:5432/postgres \t',
+])
+def test_surrounding_whitespace_is_stripped_before_parsing(raw, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(s.psycopg, 'connect', lambda url, **k: seen.update(url=url, **k) or 'con')
+    assert s.connect(raw) == 'con'
+    assert seen['url'] == 'postgresql://reader.ref:pw@pooler.example.com:5432/postgres'
+    assert seen['sslmode'] == 'require'
+    monkeypatch.setenv('PROD_READONLY_DATABASE_URL', raw)
+    assert s.source_url() == seen['url']
+
+
+def test_both_jobs_read_the_stripped_reader_url(monkeypatch, tmp_path):
+    monkeypatch.setenv('PROD_READONLY_DATABASE_URL',
+                       'postgresql://reader.ref:pw@pooler.example.com:5432/postgres\n')
+    seen = []
+
+    def fake_capture(url):
+        seen.append(url)
+        raise s.GateError('empty_snapshot')
+    monkeypatch.setattr(s, 'capture', fake_capture)
+    assert s.main(['--report', str(tmp_path / 'r.json')]) == 1
+
+    def fake_run_job(url, source, *rest):
+        seen.append(source)
+        raise s.GateError('empty_snapshot')
+    monkeypatch.setattr(d, 'run_job', fake_run_job)
+    monkeypatch.setattr(d, 'R2Client', lambda: type('R', (), {'_ensure': lambda self: None, 'bucket': 'b'})())
+    monkeypatch.setenv('R2_PRIVATE_CONFIRMED', 'true')
+    monkeypatch.setenv('ANALYTICS_DATABASE_URL', 'postgresql://u@127.0.0.1/churchmap_run_aaaaaaaa')
+    assert d.main(['--run', '--private-dir', str(tmp_path / 'p'), '--revision', 'a' * 40]) == 1
+    assert seen == ['postgresql://reader.ref:pw@pooler.example.com:5432/postgres'] * 2
+
+
+def test_clean_reader_url_still_connects_with_tls(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(s.psycopg, 'connect', lambda url, **k: seen.update(k) or 'con')
+    assert s.connect('postgresql://reader.ref:pw@pooler.example.com:5432/postgres') == 'con'
+    assert seen['sslmode'] == 'require' and seen['prepare_threshold'] is None
+
+
+def test_public_error_detail_never_includes_the_message():
+    error = psycopg.OperationalError('connection to postgresql://u:secret@h/db failed: 650-555-0100')
+    detail = s.public_error_detail(error)
+    assert detail == {'error_code': 'job_failed', 'exception_type': 'OperationalError'}
+    assert 'secret' not in json.dumps(detail)
+
+    class Coded(psycopg.errors.InvalidCatalogName):
+        pass
+    coded = psycopg.errors.InvalidCatalogName('database "postgres\n" does not exist')
+    assert s.public_error_detail(coded) == {'error_code': 'job_failed',
+                                            'exception_type': 'InvalidCatalogName',
+                                            'sqlstate': '3D000'}
+    assert s.public_error_detail(s.GateError('source_url_invalid')) == {
+        'error_code': 'source_url_invalid'}
+
+    class Private(Exception):
+        sqlstate = 'x; secret'
+    assert s.public_error_detail(Private('secret')) == {'error_code': 'job_failed'}
+
+
+def test_cli_reports_url_problem_by_code(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv('PROD_READONLY_DATABASE_URL',
+                       'postgresql://reader.ref:topsecret@pooler.example.com:5432/postgres%0A\n')
+    assert s.main(['--report', str(tmp_path / 'r.json')]) == 1
+    out = capsys.readouterr().out
+    assert json.loads(out) == {'step': 'cloud_snapshot', 'status': 'failed',
+                               'error_code': 'source_url_invalid'}
+    assert 'topsecret' not in out and not (tmp_path / 'r.json').exists()
+
+
+def test_password_with_a_space_is_allowed_but_not_a_control_character(monkeypatch):
+    monkeypatch.setattr(s.psycopg, 'connect', lambda url, **k: 'con')
+    assert s.connect('postgresql://reader.ref:pa%20ss@pooler.example.com:5432/postgres') == 'con'
+    with pytest.raises(s.GateError, match='source_url_invalid'):
+        s.connect('postgresql://reader.ref:pa%0Ass@pooler.example.com:5432/postgres')
