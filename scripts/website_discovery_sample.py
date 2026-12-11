@@ -388,6 +388,7 @@ _ELIGIBLE_NO_WEBSITE_SQL = f"""
        AND {city_key_sql("c.city")} = d.city_key
      WHERE {VISIBLE}
        AND (c.website IS NULL OR BTRIM(c.website) = '')
+       AND c.source IS DISTINCT FROM 'muse'  -- published Muse congregations: the candidate owns their facts
      ORDER BY d.metro_rank ASC, c.church_id ASC
 """
 
