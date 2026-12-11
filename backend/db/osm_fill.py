@@ -6,9 +6,9 @@ Sync psycopg: used by ``scripts/osm_min_profile.py``, never by a route.
   UPDATE only touches the row while the column is still NULL/blank, and the
   ``osm_fills`` provenance row is inserted from the UPDATE's RETURNING, so a
   field is never written without its log row and never overwrites a value.
-* :meth:`OsmFillRepository.revert_run` clears a run's values only where the
-  column still holds exactly what the run wrote; a value someone changed since
-  is kept. Either way the log row is marked reverted, so attribution stops.
+* :meth:`OsmFillRepository.revert_run` puts back the logged ``prior_value``
+  (NULL, ``''`` or blanks, exactly as it was) only where the column still holds
+  exactly what the run wrote; a value someone changed since is kept. Either way the log row is marked reverted, so attribution stops.
 
 Column names come only from :data:`backend.osm.fields.FIELD_COLUMNS` and are
 quoted with ``psycopg.sql.Identifier``; every value is a ``%s`` parameter.
@@ -48,22 +48,33 @@ class OsmFillRepository:
     def apply_fill(self, run_id: str, fill: Mapping[str, Any]) -> bool:
         """Write one field if still empty; True when written (and logged)."""
         col = _column(fill["field"])
+        # `old` locks the row and keeps the exact prior value ('' and blanks
+        # included; UPDATE ... RETURNING only sees the new one) so a revert can
+        # put back precisely what was there. The UPDATE re-checks emptiness.
         query = sql.SQL("""
-            WITH upd AS (
-                UPDATE churches
-                   SET {col} = %(value)s
+            WITH old AS (
+                SELECT church_id, {col} AS prior_value
+                  FROM churches
                  WHERE church_id = %(church_id)s
                    AND ({col} IS NULL OR BTRIM({col}) = '')
                    AND NOT EXISTS (SELECT 1 FROM osm_fills f
                                     WHERE f.church_id = %(church_id)s
                                       AND f.field = %(field)s
                                       AND f.reverted_at IS NULL)
-             RETURNING church_id
+                   FOR UPDATE
+            ),
+            upd AS (
+                UPDATE churches c
+                   SET {col} = %(value)s
+                  FROM old
+                 WHERE c.church_id = old.church_id
+                   AND (c.{col} IS NULL OR BTRIM(c.{col}) = '')
+             RETURNING c.church_id, old.prior_value
             )
-            INSERT INTO osm_fills (run_id, church_id, field, value, osm_type, osm_id,
+            INSERT INTO osm_fills (run_id, church_id, field, value, prior_value, osm_type, osm_id,
                                    osm_version, osm_timestamp, extract_timestamp, osm_tag,
                                    match_method, match_confidence)
-            SELECT %(run_id)s, church_id, %(field)s, %(value)s, %(osm_type)s, %(osm_id)s,
+            SELECT %(run_id)s, church_id, %(field)s, %(value)s, prior_value, %(osm_type)s, %(osm_id)s,
                    %(osm_version)s, %(osm_timestamp)s, %(extract_timestamp)s, %(osm_tag)s,
                    %(match_method)s, %(match_confidence)s
               FROM upd
@@ -108,14 +119,14 @@ class OsmFillRepository:
             col = _column(field)
             query = sql.SQL("""
                 WITH f AS (
-                    SELECT id, church_id, value
+                    SELECT id, church_id, value, prior_value
                       FROM osm_fills
                      WHERE run_id = %(run_id)s AND field = %(field)s AND reverted_at IS NULL
                        FOR UPDATE
                 ),
                 upd AS (
                     UPDATE churches c
-                       SET {col} = NULL
+                       SET {col} = f.prior_value
                       FROM f
                      WHERE c.church_id = f.church_id AND c.{col} = f.value
                  RETURNING c.church_id

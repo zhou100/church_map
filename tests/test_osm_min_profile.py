@@ -313,9 +313,58 @@ def test_denomination_families(label, family):
 
 
 @pytest.mark.parametrize("label", ["Christian", "Protestant", "Evangelical", "Jewish", "Reform",
-                                   "Christ Scientist", "Mormon", "Armenian Apostolic", "", None])
+                                   "Christ Scientist", "Mormon", "Armenian Apostolic", "", None,
+                                   "Latter-Day Saints", "Church of Jesus Christ of Latter-day Saints",
+                                   "Jehovahs Witness", "Jehovah's Witnesses",
+                                   # Not under the Pope: never the Catholic block.
+                                   "Anglo-Catholic", "Liberal Catholic",
+                                   "Independent Catholic", "Old Catholic", "Polish National Catholic",
+                                   "Holy Apostolic Catholic Assyrian Church of the East",
+                                   # Oriental, not Eastern, Orthodox.
+                                   "Coptic Orthodox", "Syriac Orthodox", "Malankara Orthodox Syrian",
+                                   "Armenian Orthodox", "Ethiopian Orthodox Tewahedo",
+                                   # An association, not an independent congregation.
+                                   "Vineyard"])
 def test_unknown_or_unmapped_labels_have_no_defaults(label):
     assert family_for(label) is None
+
+
+@pytest.mark.parametrize("label,family", [
+    ("Ukrainian Catholic", "catholic"), ("Chaldean Catholic", "catholic"),
+    ("Antiochian Orthodox", "orthodox"), ("Orthodox Church in America", "orthodox"),
+    ("Orthodox Presbyterian", "presbyterian"), ("Reformed Episcopal", "anglican"),
+    ("Anglican Catholic", "anglican"),
+    ("United Pentecostal Church International", "pentecostal"), ("Apostolic", "pentecostal"),
+    ("Lutheran Church Missouri Synod", "lutheran"), ("Methodist Episcopal", "methodist"),
+])
+def test_major_tradition_variants_reach_the_right_family(label, family):
+    assert family_for(label)["key"] == family
+
+
+def test_prerender_feed_carries_osm_sources_for_attribution():
+    """Static profiles show address/website/denomination too, so they need the
+    same per-field OSM credit as the live page (ODbL)."""
+    import asyncio
+    from backend.db.repository import ChurchRepository
+    from backend.routers import churches as router_mod
+
+    class Cur:
+        sql = ""
+        async def __aenter__(self): return self
+        async def __aexit__(self, *exc): return None
+        async def execute(self, sql, params): Cur.sql = sql
+        async def fetchall(self): return []
+
+    class Con:
+        def cursor(self, **_): return Cur()
+
+    asyncio.run(ChurchRepository(Con()).list_prerender_profiles(5, 0))
+    assert "osm_fills" in Cur.sql and "AS osm_sources" in Cur.sql
+    row = {"id": 7, "name": "Grace", "address": "12 Elm St",
+           "osm_sources": {"street": {"osm_type": "way", "osm_id": 42}}}
+    church = router_mod._row_to_prerender_church(row)
+    assert church["osm_sources"]["street"]["osm_url"] == "https://www.openstreetmap.org/way/42"
+    assert router_mod._row_to_prerender_church({"id": 8, "name": "X"})["osm_sources"] == {}
 
 
 def test_defaults_prefer_verified_tradition_and_are_labelled_as_inference():

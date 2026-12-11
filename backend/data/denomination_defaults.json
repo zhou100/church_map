@@ -6,7 +6,7 @@
       "key": "catholic",
       "label": "Catholic",
       "patterns": ["roman catholic", "catholic"],
-      "exclude": ["old catholic", "national catholic", "ecumenical catholic"],
+      "exclude": ["old catholic", "national catholic", "ecumenical catholic", "liberal catholic", "independent catholic", "anglican", "anglo catholic", "catholic apostolic", "assyrian", "church of the east"],
       "traits": [
         {"topic": "Worship", "typical": "Liturgical Mass with the Eucharist at every service"},
         {"topic": "Baptism", "typical": "Infants and adults are baptized"},
@@ -18,7 +18,7 @@
       "key": "orthodox",
       "label": "Eastern Orthodox",
       "patterns": ["greek orthodox", "russian orthodox", "antiochian", "serbian orthodox", "romanian orthodox", "orthodox church in america", "eastern orthodox", "orthodox"],
-      "exclude": ["oriental orthodox", "coptic", "ethiopian", "eritrean", "armenian", "orthodox presbyterian", "orthodox jewish", "jewish"],
+      "exclude": ["oriental orthodox", "coptic", "ethiopian", "eritrean", "armenian", "syriac", "syrian", "malankara", "indian orthodox", "jacobite", "orthodox presbyterian", "orthodox jewish", "jewish"],
       "traits": [
         {"topic": "Worship", "typical": "Liturgical Divine Liturgy, often partly in a traditional language"},
         {"topic": "Baptism", "typical": "Infants are baptized and receive communion"},
@@ -183,7 +183,7 @@
     {
       "key": "nondenominational",
       "label": "Non-denominational",
-      "patterns": ["non-denominational", "nondenominational", "non denominational", "calvary chapel", "vineyard"],
+      "patterns": ["non-denominational", "nondenominational", "non denominational", "calvary chapel"],
       "exclude": [],
       "traits": [
         {"topic": "Governance", "typical": "Independent congregation, not part of a denomination"},

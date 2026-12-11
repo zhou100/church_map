@@ -8,7 +8,7 @@
 --    'osm', element type/id/version/timestamp, extract timestamp, the tag, match
 --    method and confidence). The API reads the active rows to show OpenStreetMap
 --    attribution next to those fields; `scripts/osm_min_profile.py revert`
---    reads them to undo a run. A field filled once stays filled once: the
+--    reads them to undo a run, restoring `prior_value`. A field filled once stays filled once: the
 --    partial unique index allows one active (not reverted) row per church+field.
 --
 -- No column is dropped or retyped, so no view (churchmap_snapshot.churches or
@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS osm_fills (
                           'service_times', 'opening_hours', 'phone', 'website',
                           'denomination', 'wheelchair', 'street')),
     value             TEXT        NOT NULL,
+    -- What the column held just before the fill: NULL, '' or blanks only (a
+    -- fill never replaces anything else). Revert puts exactly this back.
+    prior_value       TEXT,
     source            TEXT        NOT NULL DEFAULT 'osm' CHECK (source = 'osm'),
     osm_type          TEXT        NOT NULL CHECK (osm_type IN ('node', 'way', 'relation')),
     osm_id            BIGINT      NOT NULL,

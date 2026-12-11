@@ -119,6 +119,29 @@ def test_attribution_and_revert_respect_later_edits(con):
     c.commit()
 
 
+def test_revert_restores_blank_and_whitespace_exactly(con):
+    # A fill treats NULL, '' and blanks as empty; revert must put back exactly
+    # that, not NULL for all three.
+    c, ids = con
+    cid = insert(c, ids, phone="", address="   ", service_times=None)
+    repo = OsmFillRepository(c)
+    assert repo.apply_fill(RUN, fill(cid, "phone", "+1 215 555 0100"))
+    assert repo.apply_fill(RUN, fill(cid, "street", "12 Elm Street", tag="addr:street"))
+    assert repo.apply_fill(RUN, fill(cid, "service_times", "Su 10:00"))
+    c.commit()
+    priors = dict(c.execute("SELECT field, prior_value FROM osm_fills WHERE church_id = %s",
+                            (cid,)).fetchall())
+    assert priors == {"phone": "", "street": "   ", "service_times": None}
+    assert c.execute("SELECT phone, address, service_times FROM churches WHERE church_id = %s",
+                     (cid,)).fetchone() == ("+1 215 555 0100", "12 Elm Street", "Su 10:00")
+
+    result = repo.revert_run(RUN)
+    c.commit()
+    assert result == {f: {"restored": 1, "kept_changed": 0} for f in ("phone", "street", "service_times")}
+    assert c.execute("SELECT phone, address, service_times FROM churches WHERE church_id = %s",
+                     (cid,)).fetchone() == ("", "   ", None)
+
+
 def test_current_values_reads_every_fillable_column(con):
     c, ids = con
     cid = insert(c, ids, phone="215-555-0100", wheelchair="no")

@@ -120,6 +120,26 @@ _DIM_SELECT = """
 # deleted. NULL is legacy (not yet reviewed) and stays visible.
 VISIBLE = "(c.scope_status IS NULL OR c.scope_status IN ('in_scope', 'in_scope_labeled'))"
 
+# Per field, the OSM element an active fill (migration 0011) came from: only
+# while the column still holds exactly what the fill wrote, so a later edit or
+# revert drops the attribution. Every read that shows these fields carries it,
+# so the page can credit OpenStreetMap (ODbL).
+OSM_SOURCES_SQL = """(SELECT jsonb_object_agg(f.field, jsonb_build_object(
+                    'osm_type', f.osm_type, 'osm_id', f.osm_id,
+                    'osm_timestamp', f.osm_timestamp, 'applied_at', f.applied_at))
+           FROM osm_fills f
+          WHERE f.church_id = c.church_id
+            AND f.reverted_at IS NULL
+            AND f.value = CASE f.field
+                    WHEN 'service_times' THEN c.service_times
+                    WHEN 'opening_hours' THEN c.opening_hours
+                    WHEN 'phone' THEN c.phone
+                    WHEN 'website' THEN c.website
+                    WHEN 'denomination' THEN c.denomination
+                    WHEN 'wheelchair' THEN c.wheelchair
+                    WHEN 'street' THEN c.address
+                END)"""
+
 
 def _normalize_extracted_tags(value: Any) -> Any:
     """
@@ -462,7 +482,8 @@ class ChurchRepository:
                 c.website_summary,
                 c.extracted_tags,
                 c.latitude,
-                c.longitude
+                c.longitude,
+                {OSM_SOURCES_SQL} AS osm_sources
              FROM churches c
              WHERE c.church_id > %s
                AND {VISIBLE}
@@ -540,23 +561,8 @@ class ChurchRepository:
         """OSM-only columns (migration 0011) and, per field, the OSM element an
         active fill came from: only while the column still holds exactly what
         the fill wrote, so a later edit or revert drops the attribution."""
-        sql = """
-            SELECT c.opening_hours, c.wheelchair,
-                   (SELECT jsonb_object_agg(f.field, jsonb_build_object(
-                               'osm_type', f.osm_type, 'osm_id', f.osm_id,
-                               'osm_timestamp', f.osm_timestamp, 'applied_at', f.applied_at))
-                      FROM osm_fills f
-                     WHERE f.church_id = c.church_id
-                       AND f.reverted_at IS NULL
-                       AND f.value = CASE f.field
-                               WHEN 'service_times' THEN c.service_times
-                               WHEN 'opening_hours' THEN c.opening_hours
-                               WHEN 'phone' THEN c.phone
-                               WHEN 'website' THEN c.website
-                               WHEN 'denomination' THEN c.denomination
-                               WHEN 'wheelchair' THEN c.wheelchair
-                               WHEN 'street' THEN c.address
-                           END) AS osm_sources
+        sql = f"""
+            SELECT c.opening_hours, c.wheelchair, {OSM_SOURCES_SQL} AS osm_sources
               FROM churches c
              WHERE c.church_id = %s
         """

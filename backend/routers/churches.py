@@ -216,6 +216,8 @@ def _row_to_prerender_church(row: dict) -> dict:
         "extracted_tags": _normalize_extracted_tags(row.get("extracted_tags")),
         "latitude": row.get("latitude"),
         "longitude": row.get("longitude"),
+        # Static pages show address/website/denomination too: credit OSM (#133).
+        "osm_sources": _osm_sources(row.get("osm_sources")),
     }
 
 
