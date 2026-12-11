@@ -1,6 +1,7 @@
 import AboutSection from './AboutSection'
 import DenominationLabel from './DenominationLabel'
 import OsmFacts from './OsmFacts'
+import OsmDataNotice from './OsmDataNotice'
 import { denominationLabel } from '../churchProfile'
 
 export default function PrerenderedChurch({ church }) {
@@ -23,6 +24,7 @@ export default function PrerenderedChurch({ church }) {
           summary={church.website_summary}
           tags={church.extracted_tags}
         />
+        <OsmDataNotice />
       </article>
     </main>
   )

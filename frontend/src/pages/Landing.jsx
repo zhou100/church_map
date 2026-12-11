@@ -23,6 +23,7 @@ import { previewKey, previewStatus as previewStatusOf, previewStep } from '../la
 import { extractCoverage } from '../directoryCounts'
 import CoverageBand from '../components/CoverageBand'
 import DenominationLabel from '../components/DenominationLabel'
+import OsmDataNotice from '../components/OsmDataNotice'
 
 const PREVIEW_LIMIT = 100
 const NO_CHURCHES = []
@@ -409,6 +410,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
         <div>
           <a className="landing-wordmark" href="/">ChurchMap</a>
           <p>Church data from IRS 990 records, OpenStreetMap, Google Places, and church websites.</p>
+          <OsmDataNotice />
         </div>
         <div className="footer-links">
           <a href="/#about">About</a>

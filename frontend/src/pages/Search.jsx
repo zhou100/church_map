@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, laz
 import { useSearchParams } from 'react-router-dom'
 import AccountButton from '../components/AccountButton'
 import ChurchCard from '../components/ChurchCard'
+import OsmDataNotice from '../components/OsmDataNotice'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
@@ -523,6 +524,10 @@ export default function Search() {
                   phoneMediaQuery="(max-width: 839px)"
                 />
                 {zeroMatch && <p className="search-fit-nomatch">{zeroMatch}</p>}
+                {/* Above the list, fixed height: credits the OSM-derived cards
+                    without depending on reaching the end of an infinite list. */}
+                <OsmDataNotice />
+
                 {settled && rows.length === 0 ? (
                   <div className="empty-state">
                     {scope.kind === 'name'

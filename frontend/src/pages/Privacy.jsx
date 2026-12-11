@@ -1,4 +1,5 @@
 import Seo from '../components/Seo'
+import OsmDataNotice from '../components/OsmDataNotice'
 
 export default function Privacy() {
   return (
@@ -26,6 +27,7 @@ export default function Privacy() {
         Directory data comes from public records and public websites. Website-derived summaries are labeled
         so they are not mistaken for community opinion.
       </p>
+      <OsmDataNotice />
       <p>
         Questions or correction requests can be filed through the project&apos;s{' '}
         <a href="https://github.com/zhou100/church_map/issues">public issue tracker</a>.

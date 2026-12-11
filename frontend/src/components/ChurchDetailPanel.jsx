@@ -12,6 +12,7 @@ import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/
 import DenominationLabel from './DenominationLabel'
 import DenominationDefaults from './DenominationDefaults'
 import OsmFacts from './OsmFacts'
+import OsmDataNotice from './OsmDataNotice'
 import { denominationLabel } from '../churchProfile'
 
 function Stars({ rating }) {
@@ -192,6 +193,8 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
               <OsmFacts church={church} />
 
               <DenominationDefaults church={church} />
+
+              <OsmDataNotice className="detail-osm-notice" />
             </div>
 
             <ProgramsSection church={church} prefs={prefs} />

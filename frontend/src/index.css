@@ -1941,3 +1941,10 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .denom-defaults-row dt { color: var(--text-3); font-weight: 600; }
 .denom-defaults-row dd { margin: 0; color: var(--text-2); }
 .denom-defaults-note { margin: 0.5rem 0 0; color: var(--text-3); font-size: 0.75rem; }
+
+/* Site-wide OpenStreetMap / ODbL notice (#133). */
+.osm-data-notice { margin: 0 0 0.6rem; color: var(--text-3); font-size: 0.72rem; line-height: 1.45; }
+.osm-data-notice a { color: var(--text-3); text-decoration: underline; }
+.osm-data-notice a:hover, .osm-data-notice a:focus-visible { color: var(--sienna); }
+.landing-footer .osm-data-notice { margin-top: 0.4rem; }
+.detail-osm-notice { margin-top: 1rem; }
