@@ -274,6 +274,17 @@ def test_apply_writes_websites_only_after_a_same_host_identity_match():
     assert other == set() and counts["match_other_host"] == 1
 
 
+def test_generic_denomination_upgrade_never_reaches_apply():
+    # Owner decision (#133): an existing denomination, even generic "Christian",
+    # is never overwritten; the upgrade is only counted in the report.
+    idx = OsmIndex([el("node", 77, "Grace Baptist Church", 5, denomination="baptist")])
+    plan = omp.build_plan([church(1, external_id="osm:77", denomination="Christian")], idx, METROS)
+    assert plan[0]["generic_denomination_upgrade"] is True
+    fills, _ = omp.fills_for_apply(plan, "phl", min_confidence=0.85, websites_ok=set())
+    assert "denomination" not in {f["field"] for f in fills}
+    assert omp.summarize(plan, METROS)["total"]["generic_denomination_upgrade"] == 1
+
+
 def test_diff_skips_fields_set_since_the_plan():
     fills = [{"church_id": 1, "field": "phone"}, {"church_id": 1, "field": "street"},
              {"church_id": 9, "field": "phone"}]

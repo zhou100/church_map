@@ -537,7 +537,7 @@ class ChurchRepository:
             return await cur.fetchall()
 
     async def osm_profile(self, church_id: int) -> dict:
-        """OSM-only columns (migration 0010) and, per field, the OSM element an
+        """OSM-only columns (migration 0011) and, per field, the OSM element an
         active fill came from: only while the column still holds exactly what
         the fill wrote, so a later edit or revert drops the attribution."""
         sql = """

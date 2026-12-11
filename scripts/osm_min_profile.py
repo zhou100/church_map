@@ -158,7 +158,7 @@ def connect_read_only(dsn: str):
 
 # Every visible church in a priority metro, with each fillable column's current
 # value. to_jsonb(c) reads opening_hours / wheelchair as NULL where migration
-# 0010 has not run yet, so the dry run works before the schema change.
+# 0011 has not run yet, so the dry run works before the schema change.
 METRO_CHURCHES_SQL = f"""
     WITH demand_metro AS (
         SELECT (m->>'state') AS state, (m->>'city') AS city_key, (m->>'rank')::int AS metro_rank

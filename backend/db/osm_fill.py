@@ -1,4 +1,4 @@
-"""Provenance-logged OSM fills and their revert (#133, migration 0010).
+"""Provenance-logged OSM fills and their revert (#133, migration 0011).
 
 Sync psycopg: used by ``scripts/osm_min_profile.py``, never by a route.
 
@@ -35,7 +35,7 @@ class OsmFillRepository:
 
     def current_values(self, church_ids: list[int]) -> dict[int, dict[str, Any]]:
         """Current value of every fillable column, for a dry-run diff. Read via
-        to_jsonb(c) so the diff also runs before migration 0010 adds
+        to_jsonb(c) so the diff also runs before migration 0011 adds
         opening_hours / wheelchair (a missing column reads as NULL)."""
         cols = sql.SQL(", ").join(
             sql.SQL("to_jsonb(c)->>{lit} AS {ident}").format(lit=sql.Literal(c), ident=sql.Identifier(c))

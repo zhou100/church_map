@@ -1,4 +1,4 @@
-"""OSM fill write path against real Postgres (#133, migration 0010).
+"""OSM fill write path against real Postgres (#133, migration 0011).
 
 Fills only empty fields, logs provenance in the same statement, attributes a
 field only while it still holds the OSM value, and reverts only unchanged
