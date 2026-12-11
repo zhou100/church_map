@@ -471,3 +471,35 @@ export function cityLanguageChips(churches, selected = []) {
   }
   return chips
 }
+
+// "Verified · source · date" for a church whose facts passed the publish gate
+// (scripts/publish_verified.py stamps verified_at with the source check's
+// time). The source types come from church_fact_sources. A Facebook Page is
+// named as such (decision D-3): it is the church's own Page with a recent
+// post, not a page our website re-check read.
+const VERIFIED_SOURCES = [
+  ['own_site', 'church website'],
+  ['denomination', 'denomination'],
+  ['fb_page', 'Facebook Page'],
+]
+
+const VERIFIED_DATE = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+})
+
+export function verifiedBadge(church) {
+  if (typeof church?.verified_at !== 'string') return null
+  const checked = new Date(church.verified_at)
+  if (Number.isNaN(checked.getTime())) return null
+  const types = Array.isArray(church.verified_source_types) ? church.verified_source_types : []
+  const sources = VERIFIED_SOURCES.filter(([type]) => types.includes(type)).map(([, label]) => label)
+  const date = VERIFIED_DATE.format(checked)
+  return {
+    sources,
+    date,
+    text: ['Verified', sources.join(' + '), date].filter(Boolean).join(' · '),
+    title: 'Facts on this profile passed our publishing checks'
+      + (sources.length ? `; stated on the ${sources.join(' and ')}` : '')
+      + `; checked ${date}.`,
+  }
+}

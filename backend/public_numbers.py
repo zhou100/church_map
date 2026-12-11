@@ -13,7 +13,7 @@ behind it are California-only, so the label travels with every count.
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import re
 from typing import Any
 
@@ -21,6 +21,7 @@ SCHEMA = "public_numbers_v1"
 VISIT_READY_COVERAGE = "california_only"
 PREFIX = "analytics_private/v1/public_numbers"
 LATEST_KEY = PREFIX + "/latest.json"
+RUNS_PREFIX = PREFIX + "/runs/"
 MAX_BYTES = 256 * 1024
 
 FUNNEL_FIELDS = ("records", "in_scope", "verified_active", "verified_address",
@@ -125,3 +126,38 @@ def validate(record: Any) -> dict:
         seen.add((row["language"], row["origin"]))
         _counts(row, LANGUAGE_FIELDS)
     return record
+
+
+# --- Change since last week (#125) -------------------------------------------
+# The page compares the latest record with the newest accepted run whose
+# snapshot is 6 to 13 days older: "last week" with room for a late weekly run,
+# but never a month-old figure passed off as last week's.
+WEEK_MIN = timedelta(days=6)
+WEEK_MAX = timedelta(days=13)
+# At most this many per-run objects are read for one lookup; beyond it the
+# change is reported unavailable rather than guessed from a partial read.
+MAX_PREVIOUS_READS = 16
+
+
+def national(record: dict) -> dict:
+    return next(row for row in record["funnel"] if row["geo_scope"] == "national")
+
+
+def _taken(record: dict) -> datetime:
+    return datetime.fromisoformat(record["snapshot_taken_at"])
+
+
+def in_previous_week(latest: dict, earlier: dict) -> bool:
+    gap = _taken(latest) - _taken(earlier)
+    return earlier["run_id"] != latest["run_id"] and WEEK_MIN <= gap <= WEEK_MAX
+
+
+def previous_week(latest: dict, earlier_records: list[dict]) -> dict:
+    """The newest validated record in last week's window, as the page shows it."""
+    matches = [r for r in earlier_records if in_previous_week(latest, r)]
+    if not matches:
+        return {"status": "none"}
+    best = max(matches, key=_taken)
+    return {"status": "found", "run_id": best["run_id"], "as_of_date": best["as_of_date"],
+            "snapshot_taken_at": best["snapshot_taken_at"],
+            "visit_ready": national(best)["visit_ready"]}
