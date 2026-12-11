@@ -16,6 +16,7 @@ import { buildChurchSeo } from '../seo/church'
 import DenominationLabel from '../components/DenominationLabel'
 import DenominationDefaults from '../components/DenominationDefaults'
 import OsmFacts from '../components/OsmFacts'
+import OsmDataNotice from '../components/OsmDataNotice'
 import { denominationLabel } from '../churchProfile'
 import { EMPTY_PREFERENCES, loadPreferences } from '../preferences'
 
@@ -237,6 +238,8 @@ export default function ChurchDetail() {
               <OsmFacts church={church} />
 
               <DenominationDefaults church={church} />
+
+              <OsmDataNotice className="detail-osm-notice" />
             </div>
 
             <ProgramsSection church={church} prefs={prefs} />
