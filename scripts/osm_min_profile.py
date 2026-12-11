@@ -357,11 +357,13 @@ def render_report(summary: Mapping[str, Any], meta: Mapping[str, Any]) -> str:
 
 
 def select_review(plan: Sequence[Mapping[str, Any]], *, per_stratum: int = DEFAULT_REVIEW_PER_STRATUM,
-                  seed: int = DEFAULT_SEED) -> list[dict[str, Any]]:
-    """Up to ``per_stratum`` matches per (metro, method), deterministically."""
+                  seed: int = DEFAULT_SEED, only_with_fills: bool = False) -> list[dict[str, Any]]:
+    """Up to ``per_stratum`` matches per (metro, method), deterministically.
+    ``only_with_fills`` samples only matches that would write a field: the rows
+    a wrong match would actually damage."""
     strata: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
     for row in plan:
-        if row["status"] == "matched":
+        if row["status"] == "matched" and (not only_with_fills or row.get("fills")):
             strata[(row["metro"] or "unknown", row["method"])].append(row)
     rng = random.Random(seed)
     out = []
@@ -603,7 +605,8 @@ def cmd_dry_run(args: argparse.Namespace) -> int:
 
 def cmd_select_review(args: argparse.Namespace) -> int:
     plan = _read_jsonl(args.plan)
-    rows = select_review(plan, per_stratum=args.per_stratum, seed=args.seed)
+    rows = select_review(plan, per_stratum=args.per_stratum, seed=args.seed,
+                         only_with_fills=args.only_with_fills)
     _write_jsonl(args.output, rows, overwrite=args.overwrite)
     print(json.dumps({"selected": len(rows), "by_method": dict(Counter(r["method"] for r in rows)),
                       "metros": len({r["metro"] for r in rows})}, sort_keys=True))
@@ -760,6 +763,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plan", type=Path, default=DEFAULT_PRIVATE_DIR / "plan.jsonl")
     p.add_argument("--output", type=Path, default=DEFAULT_PRIVATE_DIR / "review.jsonl")
     p.add_argument("--per-stratum", type=int, default=DEFAULT_REVIEW_PER_STRATUM)
+    p.add_argument("--only-with-fills", action="store_true",
+                   help="Sample only matches that would write at least one field")
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(func=cmd_select_review)
@@ -809,6 +814,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SafeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    except Exception as exc:  # noqa: BLE001 - never echo rows, values or the DSN
+        import psycopg
+
+        if isinstance(exc, psycopg.Error):
+            print(f"Error: database error ({type(exc).__name__}); details withheld", file=sys.stderr)
+            return 1
+        raise
 
 
 if __name__ == "__main__":

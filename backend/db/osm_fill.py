@@ -34,9 +34,13 @@ class OsmFillRepository:
         self.con = con
 
     def current_values(self, church_ids: list[int]) -> dict[int, dict[str, Any]]:
-        """Current value of every fillable column, for a dry-run diff."""
-        cols = sql.SQL(", ").join(sql.Identifier(c) for c in sorted(set(FIELD_COLUMNS.values())))
-        query = sql.SQL("SELECT church_id, {cols} FROM churches WHERE church_id = ANY(%s)").format(cols=cols)
+        """Current value of every fillable column, for a dry-run diff. Read via
+        to_jsonb(c) so the diff also runs before migration 0010 adds
+        opening_hours / wheelchair (a missing column reads as NULL)."""
+        cols = sql.SQL(", ").join(
+            sql.SQL("to_jsonb(c)->>{lit} AS {ident}").format(lit=sql.Literal(c), ident=sql.Identifier(c))
+            for c in sorted(set(FIELD_COLUMNS.values())))
+        query = sql.SQL("SELECT church_id, {cols} FROM churches c WHERE church_id = ANY(%s)").format(cols=cols)
         cur = self.con.execute(query, (church_ids,))
         names = [d.name for d in cur.description]
         return {row[0]: dict(zip(names, row)) for row in cur.fetchall()}

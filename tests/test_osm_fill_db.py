@@ -119,6 +119,14 @@ def test_attribution_and_revert_respect_later_edits(con):
     c.commit()
 
 
+def test_current_values_reads_every_fillable_column(con):
+    c, ids = con
+    cid = insert(c, ids, phone="215-555-0100", wheelchair="no")
+    values = OsmFillRepository(c).current_values([cid])[cid]
+    assert values["phone"] == "215-555-0100" and values["wheelchair"] == "no"
+    assert values["opening_hours"] is None and values["address"] is None
+
+
 def test_unknown_field_is_rejected_before_sql(con):
     c, _ = con
     with pytest.raises(ValueError):
