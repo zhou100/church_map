@@ -1,5 +1,14 @@
 """Children's, youth and childcare program extraction prompt, v4.
 
+v4.1 (2026-12-10): the sixth random sample (seed eval-20261210f, 12 of 201
+wrong) and rollout batches 16-20 (5 wrong in 75 spot-checked; batch 20 hit
+the 3-of-15 stop) still kept: outreach to the community (a ministry handing out
+clothing, food and diapers to families), one-off community events (trunk or
+treat, a Christmas Eve children's service), apps and media (a kids Bible app),
+and parents' groups (a moms group, a life group for parents of young kids).
+v4.1 names them in "outreach", "one_time_event", "other" and "adult"; checks.v8
+in programs.py drops them by rule too.
+
 v4 (2026-12-10): the fifth random sample (seed eval-20261210e, 12 of 187
 wrong) and rollout batches 13-15 (6 wrong in 45 spot-checked) still kept:
 one-off events and special days (a "Kids Sunday", a "Confirmation Sunday", a
@@ -38,7 +47,7 @@ band only if the words carry it.
 """
 from __future__ import annotations
 
-PROMPT_VERSION = "2026-12-10.programs.v4"
+PROMPT_VERSION = "2026-12-10.programs.v4.1"
 
 # Same model as website_v3; it is recorded on every row and extraction.
 MODEL = "google/gemini-2.5-flash-lite"
@@ -89,10 +98,16 @@ category:
   nonprofit's services or impact numbers, tutoring or clubs run with a partner organization,
   an academy, camp, community center or group that is not the church's own congregation
   program, links to outside websites, Christmas gifts, coats or backpacks for children, and
-  any group listed under "partners", "non-profit partners" or "organizations we support".
+  any group listed under "partners", "non-profit partners" or "organizations we support",
+  and a ministry that hands out clothing, food, diapers or school supplies to families,
+  even when its name does not say so ("helps families by providing clothing, food,
+  diapers").
 - "adult": for adults, parents, couples or seniors, even if named "Kids" or "Youth"
   ("Yesterday's Kids" for ages 60+), Sunday school or Bible study for adults only, and parents'
-  groups ("parents gather once a month for encouragement on raising kids"), and groups that
+  groups ("parents gather once a month for encouragement on raising kids"), moms groups
+  (MOPS, MomCo), parenting classes and life groups for parents of young kids, unless the
+  group has its own program for the children (a parents' night out is childcare, a
+  "program"), and groups that
   use "children" only as a figure of speech ("Children of the Light Prayer Group"), and RCIA,
   OCIA or inquirer's classes for adults.
 - "ceremony": a one-time rite for a family: baby dedication or blessing, baptism, a baby
@@ -116,7 +131,9 @@ category:
 - "one_time_event": a single dated event or announcement (a date like "June 7", "March 21,
   2026"), a sermon or recording, a holiday service, a special day held once ("Kids Sunday",
   "Youth Sunday" unless it recurs every month), a summit, conference, rally, concert, trip or
-  mission trip, a camp for one season ("this summer"), and a class held every other year.
+  mission trip, a camp for one season ("this summer"), a class held every other year, and a
+  community event held once or once a year (trunk or treat, a festival, a carnival, an egg
+  hunt, a Christmas Eve children's service) unless it recurs every week or month.
   VBS is a "program" even when it names its year or season.
 - "other_location": the page lists several campuses or locations and this passage is about
   one that is not the church named at the top; or the whole site is another congregation
@@ -124,7 +141,8 @@ category:
   describing its congregations in general ("in most of our congregations").
 - "other": a slogan, mission statement or general sentence ("from kids to seniors, there is
   a place for you") that names no program, or a plan ("through a coordinated youth
-  ministry" with other parishes).
+  ministry" with other parishes), and apps or media: a kids Bible app, a podcast, videos,
+  a YouTube channel or a livestream.
 When unsure whether something is a "program", choose another category.
 
 Rules for every passage:
