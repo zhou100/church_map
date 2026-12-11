@@ -39,11 +39,17 @@ programs they state, and keeps only what the archive itself supports
     sentence (altar servers, catechists, "Thinking of becoming..."), a gift
     named as the program, a partner's program (run by
     someone else, or listed under a "Partners" heading), a room such as a cry
-    room, and "children of the light"-style names are dropped (checks.v7).
+    room, and "children of the light"-style names are dropped (checks.v7);
+  * so are community outreach (a drive or pantry, or a ministry handing out
+    clothing, food or diapers), community events held once or once a year
+    (trunk or treat, an egg hunt, a Christmas Eve service; unless they recur),
+    apps and media (a kids Bible app, a podcast) and parents' groups (a moms
+    group, a parenting class, a group "for parents of young kids") that have no
+    program of their own for the children (checks.v8).
 
 The rules come from the 2026-11-23 pilot, where 7 of 13 kept programs were
 wrong, and three random samples of 200 churches (2026-11-24/25), where 38 of 236, 51 of 273 and 24 of 252 were;
-then the 2026-12-10 sample (12 of 187) and rollout batches 13-15 (6 of 45 checked);
+then the 2026-12-10 samples (12 of 187, 12 of 201) and rollout batches 13-20 (11 of 120 checked);
 tests/scrapers_v2/test_programs.py keeps each failure as a case.
 
 The stage never touches raw_crawl_artifacts.extract_status, so it cannot
@@ -102,7 +108,7 @@ log = logging.getLogger(__name__)
 
 # Recorded on every row: the prompt that proposed a program and the version of
 # the checks below that kept it. Bump CHECKS_VERSION when a rule changes.
-CHECKS_VERSION = "checks.v7"
+CHECKS_VERSION = "checks.v8"
 EXTRACTOR_VERSION = f"{PROMPT_VERSION}+{CHECKS_VERSION}"
 
 MAX_PAGE_CHARS = 8_000
@@ -414,7 +420,8 @@ _RECURS = re.compile(
     rf"(?:sun|mon|tues|wednes|thurs|fri|satur)day\s+(?:mornings|afternoons|evenings|nights))\b", re.I)
 _EVENT_NAME = re.compile(
     r"\b(?:summit|conference|convention|rally|trips?|lock-?ins?|concert|festival|pageant|party|"
-    r"fundraiser|kick-?off|gala|banquet)\b", re.I)
+    r"fundraiser|kick-?off|gala|banquet|trunk[- ]or[- ]treat|egg\s+hunts?|carnival|fall\s+fest|"
+    r"harvest\s+fest|block\s+party|picnic|christmas\s+eve|national\s+(?:youth\s+)?gathering)\b", re.I)
 _THIS_SEASON = re.compile(r"\bthis\s+(?:coming\s+)?(?:summer|fall|autumn|winter|spring)\b", re.I)
 # Adult initiation (inquirer's class, RCIA, OCIA), unless its name says it is for
 # children ("RCIA for Children"). Weekly confirmation and first communion classes
@@ -430,7 +437,7 @@ _SACRAMENT_CLASS = re.compile(r"\b(?:confirmation|first\s+(?:holy\s+)?communion)
 # A serving role, even one children fill, and a call for volunteers.
 _SERVING_ROLE = re.compile(
     r"\b(?:altar\s+servers?|acolytes?|catechists?|lectors?|ushers?|greeters?|"
-    r"(?:leaders?|counselors?)[- ]in[- ]training|leaders?\s+program)\b", re.I)
+    r"(?:leaders?|counselors?)[- ]in[- ]training|leaders?\s+program|leadership\s+team)\b", re.I)
 _RECRUITING = re.compile(
     r"\b(?:thinking\s+(?:of|about)\s+becoming|become\s+an?\s+(?:catechist|volunteer|teacher|leader|helper)|"
     r"need\s+(?:more\s+)?(?:volunteers|teachers|leaders|helpers|catechists)|"
@@ -468,6 +475,36 @@ _FACILITY_NAME = re.compile(r"^\W*(?:the\s+)?(?:cry|crying|nursing|mothers?'?|qu
 # "Children" as a figure of speech: "Children of the Light Charismatic Prayer Group".
 # Narrow on purpose: "Children of Mary" is a girls' sodality and stays a program.
 _FIGURATIVE_CHILDREN = re.compile(r"\bchildren\s+of\s+(?:the\s+)?light\b", re.I)
+# Outreach to the community: a drive, pantry or closet in the name, or a
+# ministry whose own sentence hands out supplies ("helps families ... by providing
+# clothing, food, diapers"). The second only when the name is not a kids program
+# ("Kids Club provides snacks and food" is still a club).
+_OUTREACH_NAME = re.compile(
+    r"\b(?:(?:food|clothing|clothes|coats?|toys?|backpacks?|diapers?|school\s+suppl(?:y|ies)|suppl(?:y|ies))\s+"
+    r"(?:drives?|pantry|closet|bank|giveaway|distribution)|pantry|clothes\s+closet|blessing\s+bags?)\b", re.I)
+_HANDS_OUT = re.compile(
+    r"\b(?:provid\w*|offer\w*|distribut\w*|collect\w*|donat\w*|giv(?:e|es|ing)\s+away|hand(?:s|ing)?\s+out)\b"
+    r"(?:\W+\w+){0,12}?\W+(?:clothing|clothes|food|diapers|wipes|groceries|meals|necessities|"
+    r"school\s+supplies|backpacks|coats|toys|hygiene)\b", re.I)
+_PROGRAM_NAME = re.compile(r"\b(?:club|group|class(?:es)?|school|choir|church)\b", re.I)
+# Apps and media are not something a child attends.
+_MEDIA_NAME = re.compile(r"\b(?:apps?|podcasts?|videos?|vlogs?|youtube|livestream|radio)\b", re.I)
+# A parents' group: by its name (MOPS, MomCo, "Moms Group", "Parenting Class") or
+# its own sentence ("a community for parents of younger kids") when the name is
+# not a kids program. Kept when it has its own children's program ("childcare
+# provided", MOPPETS) or is childcare ("Parents' Night Out", "Mommy and Me").
+_PARENT_NAME = re.compile(
+    r"\b(?:mops|momco|moms?\s+(?:group|club|connect(?:ion)?|ministry|bible\s+study|in\s+prayer)|"
+    r"mothers?\s+of\s+(?:preschoolers|young\s+children)|parenting\s+(?:class(?:es)?|groups?|course|workshop|seminar)|"
+    r"dads?\s+(?:group|ministry)|parents?'?\s+(?:group|class|support|fellowship))\b|"
+    r"^\W*(?:moms|mothers|dads|parents|parenting)\b", re.I)
+_FOR_PARENTS = re.compile(
+    r"\bfor\s+(?:new\s+|young\s+|expecting\s+|busy\s+)?(?:moms|mothers|mums|dads|fathers|parents)\b", re.I)
+# "Parents' Night Out" is childcare for the kids; "Moms' Night Out" is for moms.
+_PARENTS_NIGHT_OUT = re.compile(r"\bparents?'?\s+night\s+out\b", re.I)
+_WITH_KIDS_PROGRAM = re.compile(
+    r"\b(?:moppets|parents?'?\s+night\s+out|(?:and|&)\s+me|(?:kids'?|children'?s)\s+program(?:ming)?|"
+    r"(?:child\s*care|nursery)\s+(?:is\s+)?(?:provided|available|offered))\b", re.I)
 
 
 def kids_words(text: str) -> bool:
@@ -506,7 +543,7 @@ def not_a_weekly_program(name: str | None, excerpt: str, heading: str = "",
                          church_name: str | None = None, after: str = "") -> str | None:
     """Why this is not a program a visiting child could join, or None: a
     one-off event, adult initiation, a serving role, outreach, a partner's
-    program or a room. `after` is the page text right after the excerpt (a
+    program, community outreach, apps and media, a parents' group or a room. `after` is the page text right after the excerpt (a
     class "held every other year" is often said in the next sentence). An event
     word that is also in the church's name ("Summit Kids" at Summit Church) is
     the name, not an event."""
@@ -514,11 +551,15 @@ def not_a_weekly_program(name: str | None, excerpt: str, heading: str = "",
     sentence = own_sentence(name, excerpt)
     church = (church_name or "").lower()
     recurs = bool(_RECURS.search(excerpt))
+    # An event noun in the name is an event even when its sentence also mentions
+    # VBS ("a week of VBS and a one-day Warrior Conference").
+    if not _VBS.search(nm) and not recurs and next(
+            (m for m in _EVENT_NAME.finditer(nm) if m.group(0).lower() not in church), None):
+        return "one_off_event"
     if not _VBS.search(nm) and not _VBS.search(sentence) and not recurs:
-        event = next((m for m in _EVENT_NAME.finditer(nm) if m.group(0).lower() not in church), None)
         single_year = (_NAMED_YEAR.search(nm) and not _SCHOOL_YEAR.search(nm)
                        and not _MEETS.search(excerpt))
-        if event or single_year or _SPECIAL_DAY.search(nm) or _SPECIAL_DAY.search(sentence):
+        if single_year or _SPECIAL_DAY.search(nm) or _SPECIAL_DAY.search(sentence):
             return "one_off_event"
         if _THIS_SEASON.search(excerpt) and not _MEETS.search(excerpt) and not _SACRAMENT_CLASS.search(sentence):
             return "one_off_event"
@@ -531,6 +572,14 @@ def not_a_weekly_program(name: str | None, excerpt: str, heading: str = "",
         return "volunteer_role"
     if _GIFT_NAME.search(nm) and _GIVING.search(sentence):
         return "outreach"
+    if (nm and _OUTREACH_NAME.search(nm)) or (
+            _HANDS_OUT.search(sentence) and not kids_words(nm) and not _PROGRAM_NAME.search(nm)):
+        return "outreach"
+    if nm and _MEDIA_NAME.search(nm):
+        return "media"
+    if ((nm and _PARENT_NAME.search(nm)) or (_FOR_PARENTS.search(sentence) and not kids_words(nm))) \
+            and not _WITH_KIDS_PROGRAM.search(nm + " " + sentence):
+        return "adult"
     partner = _PARTNER.search(sentence)
     if (partner and not _OWN_BODY.search(partner.group(1))) or (heading and _PARTNER_HEADING.search(heading)):
         return "partner_program"
@@ -873,7 +922,7 @@ def check_programs(obj: Any, pages: list[Page], church: dict) -> Checked:
         if (not name and _LIFE_SPAN.search(excerpt)) or (name and _STAFF_TITLE.search(name)):
             out.drop("not_a_program")
             continue
-        if name and _ADULT_NAME.search(name):
+        if name and _ADULT_NAME.search(name) and not _PARENTS_NIGHT_OUT.search(name):
             out.drop("adult")
             continue
         if _COMING_SOON.search(excerpt) and not schedule and not _MEETS.search(excerpt):

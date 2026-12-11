@@ -762,8 +762,8 @@ def _kept(html: bytes, excerpt: str, name: str | None):
 
 def test_v4_prompt_keeps_v3_program_scope_and_names_the_new_classes():
     from backend.scrapers_v2.prompts import programs_v4 as v4
-    assert mod.PROMPT_VERSION == v4.PROMPT_VERSION == "2026-12-10.programs.v4"
-    assert mod.EXTRACTOR_VERSION.endswith("+checks.v7")
+    assert mod.PROMPT_VERSION == v4.PROMPT_VERSION == "2026-12-10.programs.v4.1"
+    assert mod.EXTRACTOR_VERSION.endswith("+checks.v8")
     program_rule = v4.SYSTEM_PROMPT.split('- "program":')[1].split('- "outreach":')[0]
     # Same scope as v3, so v4's wrong-program rate stays comparable.
     assert "confirmation or first communion classes" in program_rule
@@ -947,3 +947,92 @@ def test_replay_near_misses_for_initiation_and_confirmation_terms_are_kept():
     # A confirmation class "beginning this fall" is a class's term, not a one-season event.
     _kept(b"<p>Youth Confirmation: a Youth Confirmation class for grades 7-8 begins this fall.</p>",
           "Youth Confirmation: a Youth Confirmation class for grades 7-8 begins this fall.", "Youth Confirmation")
+
+
+def test_v4_1_prompt_names_outreach_events_media_and_parents_groups():
+    from backend.scrapers_v2.prompts import programs_v4 as v4
+
+    def rule(cat, nxt):
+        return v4.SYSTEM_PROMPT.split(f'- "{cat}":')[1].split(f'- "{nxt}":')[0]
+    assert "clothing, food, diapers" in rule("outreach", "adult")
+    assert "MOPS, MomCo" in rule("adult", "ceremony") and "parents' night out is childcare" in rule("adult", "ceremony")
+    assert "trunk or treat" in rule("one_time_event", "other_location")
+    assert "kids Bible app" in v4.SYSTEM_PROMPT.split('- "other":')[1]
+
+
+def test_community_outreach_is_dropped_but_kids_programs_that_feed_kids_are_kept():
+    # Batch 20: a ministry handing out supplies, named without a gift word.
+    s = ("Little Blessings ministry helps parents and families raise children by providing clothing, food, "
+         "diapers, wipes, and other necessities.")
+    _dropped_as(f"<p>{s}</p>".encode(), s, "Little Blessings", "outreach")
+    _dropped_as(b"<p>Family Food Pantry is open to families with children every Tuesday.</p>",
+                "Family Food Pantry is open to families with children every Tuesday.", "Family Food Pantry", "outreach")
+    _dropped_as(b"<p>Backpack Giveaway for kids in grades K-5 before school starts.</p>",
+                "Backpack Giveaway for kids in grades K-5 before school starts.", "Backpack Giveaway", "outreach")
+    _kept(b"<p>Kids Club meets Wednesdays at 6:30pm for grades K-5 and provides food and games.</p>",
+          "Kids Club meets Wednesdays at 6:30pm for grades K-5 and provides food and games.", "Kids Club")
+    _kept(b"<p>Backpack Club for kids in grades 1-5 meets Thursdays after school.</p>",
+          "Backpack Club for kids in grades 1-5 meets Thursdays after school.", "Backpack Club")
+
+
+def test_community_events_are_dropped_unless_they_recur():
+    # Batch 20: trunk or treat; sample eval-20261210f: a Christmas Eve children's service.
+    _dropped_as(b"<p>We host trunk or treat in the fall for the children in our neighborhood.</p>",
+                "We host trunk or treat in the fall for the children in our neighborhood.", "trunk or treat",
+                "one_off_event")
+    _dropped_as(b"<p>Eighth grade confirmands lead the Christmas Eve Children's Service.</p>",
+                "Eighth grade confirmands lead the Christmas Eve Children's Service.",
+                "Christmas Eve Children's Service", "one_off_event")
+    _dropped_as(b"<p>Kids Egg Hunt for children ages 2-10 after the Easter service.</p>",
+                "Kids Egg Hunt for children ages 2-10 after the Easter service.", "Kids Egg Hunt", "one_off_event")
+    _kept(b"<p>Kids Carnival Night meets every month for children ages 4-10.</p>",
+          "Kids Carnival Night meets every month for children ages 4-10.", "Kids Carnival Night")
+
+
+def test_apps_and_media_are_dropped():
+    # Batch 20: a kids Bible app listed as a program.
+    s = "By introducing children to Bible stories, the Bible App for Kids helps them understand Scripture."
+    _dropped_as(f"<p>{s}</p>".encode(), s, "Bible App for Kids", "media")
+    _dropped_as(b"<p>Kids Podcast: new episodes every week for children ages 6-12.</p>",
+                "Kids Podcast: new episodes every week for children ages 6-12.", "Kids Podcast", "media")
+    _kept(b"<p>Kids Church meets during the 10am service for kids K-5, and the service is on YouTube.</p>",
+          "Kids Church meets during the 10am service for kids K-5, and the service is on YouTube.", "Kids Church")
+
+
+def test_parents_groups_are_dropped_unless_they_include_kids_programming():
+    # Sample eval-20261210f: a moms group and a life group for parents of young kids.
+    s = "MomCo is a Christ-centered program where women gather for encouragement as moms of young children."
+    _dropped_as(f"<p>{s}</p>".encode(), s, "MomCo", "adult")
+    s = ("The Rivera Life Group is a family-focused community for parents of younger kids (generally ages 0-10). "
+         "While formal childcare isn't provided, children are welcome to play.")
+    _dropped_as(f"<p>{s}</p>".encode(), s, "Rivera Life Group", "adult")
+    _dropped_as(b"<p>Parenting Class for parents of teens meets Tuesdays at 7pm.</p>",
+                "Parenting Class for parents of teens meets Tuesdays at 7pm.", "Parenting Class", "adult")
+    _dropped_as(b"<p>Moms Night Out: moms of young kids, take an evening off together.</p>",
+                "Moms Night Out: moms of young kids, take an evening off together.", "Moms Night Out", "adult")
+    _kept(b"<p>Parents' Night Out: drop off kids ages 2-10 for an evening of games.</p>",
+          "Parents' Night Out: drop off kids ages 2-10 for an evening of games.", "Parents' Night Out")
+    _kept(b"<p>MOPS meets every other Tuesday with MOPPETS childcare provided for kids under 5.</p>",
+          "MOPS meets every other Tuesday with MOPPETS childcare provided for kids under 5.", "MOPS")
+    _kept(b"<p>Youth Night for parents and teens meets Fridays at 7pm.</p>",
+          "Youth Night for parents and teens meets Fridays at 7pm.", "Youth Night")
+
+
+def test_teen_leadership_team_is_a_serving_role():
+    # Batch 16: teens who help lead small groups for younger confirmation candidates.
+    s = ("All teens in 9th-12th grade are invited to join our Teen Leadership Team, high-school volunteers "
+         "who help lead small groups for our junior high candidates.")
+    _dropped_as(f"<p>{s}</p>".encode(), s, "Teen Leadership Team", "volunteer_role")
+
+
+def test_replay_misses_for_outreach_and_events_are_dropped():
+    # Sample eval-20261210f: supplies for mothers, a one-day conference beside VBS, a national gathering.
+    s = ("The Willow House offers mothers and babies a brighter future through sharing God's love, basic "
+         "necessities and care for their children.")
+    _dropped_as(f"<p>{s}</p>".encode(), s, "The Willow House", "outreach")
+    s = "In the summer we will have a week of Vacation Bible School and a one-day Warrior Conference for girls 10-15."
+    _dropped_as(f"<p>{s}</p>".encode(), s, "Warrior Conference", "one_off_event")
+    _kept(f"<p>{s}</p>".encode(), s, "Vacation Bible School")
+    _dropped_as(b"<p>Our youth go to the National Youth Gathering with teens from across the country.</p>",
+                "Our youth go to the National Youth Gathering with teens from across the country.",
+                "National Youth Gathering", "one_off_event")
