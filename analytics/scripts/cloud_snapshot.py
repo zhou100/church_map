@@ -14,6 +14,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -64,6 +65,7 @@ PUBLIC_GATE_CODES = frozenset({
     'seed_invalid',
     'seed_missing',
     'snapshot_limit',
+    'source_url_invalid',
     'source_not_readonly',
     'source_scope_changed',
     'source_shape_changed',
@@ -79,13 +81,46 @@ def public_error_code(error):
     return code if code in PUBLIC_GATE_CODES else 'job_failed'
 
 
+_SAFE_TYPES = {'builtins', 'socket', 'ssl', 'json.decoder'}
+
+
+def public_error_detail(error):
+    """Public-safe class of a failure: exception type and SQLSTATE, never text.
+
+    The message, DSN and traceback can carry credentials or private rows; the
+    class name of a psycopg/builtin exception and a five-character SQLSTATE
+    cannot. Anything else is reported as its error code alone.
+    """
+    detail = {'error_code': public_error_code(error)}
+    cls = type(error)
+    module = cls.__module__ or ''
+    if (module.split('.')[0] == 'psycopg' or module in _SAFE_TYPES) and cls.__name__.isidentifier():
+        detail['exception_type'] = cls.__name__
+    sqlstate = getattr(error, 'sqlstate', None)
+    if isinstance(sqlstate, str) and re.fullmatch(r'[0-9A-Z]{5}', sqlstate):
+        detail['sqlstate'] = sqlstate
+    return detail
+
+
+def check_conninfo(info):
+    # A secret pasted with a trailing newline put a newline in the database
+    # name (run 48669157445: 3D000 after a successful login). Refuse whitespace
+    # or control characters in any field rather than guessing a correction.
+    for value in info.values():
+        if value != value.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise GateError('source_url_invalid')
+    return info
+
+
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'),
                       ensure_ascii=False, allow_nan=False).encode()
 
 
 def connect(url):
-    info = conninfo_to_dict(url)
+    if url != url.strip():
+        raise GateError('source_url_invalid')
+    info = check_conninfo(conninfo_to_dict(url))
     # Local synthetic tests only; all remote connections enforce TLS regardless
     # of sslmode embedded in the URL. No credentials appear in identity/report.
     local = info.get('host') in {'127.0.0.1', '::1', 'localhost'}
@@ -218,7 +253,7 @@ def main(argv=None):
         return 0
     except Exception as error:
         print(json.dumps({'step': 'cloud_snapshot', 'status': 'failed',
-                          'error_code': public_error_code(error)}))
+                          **public_error_detail(error)}))
         return 1
     finally:
         logging.disable(previous_logging)

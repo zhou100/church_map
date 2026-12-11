@@ -173,7 +173,7 @@ def main(argv=None):
             except Exception:
                 pass  # Filesystem failure must not leak the original exception.
         print(json.dumps({'step': 'cloud_dbt', 'status': 'failed',
-                          'error_code': snapshot.public_error_code(error)}))
+                          **snapshot.public_error_detail(error)}))
         return 1
     finally:
         logging.disable(previous_logging)
