@@ -140,6 +140,12 @@ if [[ ! -f $INTAKE_ENV ]]; then
     umask 077
     cat >"$INTAKE_ENV" <<EOF
 # ChurchMap Mac intake configuration. No secrets belong in this file.
+# Headless Drive through rclone (recommended for an SSH-only Mac). The remote
+# token lives in ~/.config/rclone/rclone.conf, never here:
+# CHURCHMAP_RCLONE_REMOTE="gdrive:churchmap-handoff"
+# CHURCHMAP_RCLONE_PRIVATE_REMOTE="gdrive:churchmap-private"
+# CHURCHMAP_DRIVE_MIRROR="/Volumes/data/code/churchmap-drive/churchmap-handoff"
+# Alternative: Google Drive for desktop, only when a GUI login is available.
 # Set CHURCHMAP_DRIVE after Google Drive for desktop is signed in; keep quotes
 # because the path contains spaces:
 # CHURCHMAP_DRIVE="\$HOME/Library/CloudStorage/GoogleDrive-<account>/My Drive/churchmap-handoff"
@@ -211,18 +217,27 @@ fi
 [[ -r $APP_HOME/env.local ]] || missing+=("$APP_HOME/env.local (SUPABASE_AUDIT_DATABASE_URL; TAVILY_API_KEY optional)")
 [[ -r "$CONFIG_DIR/publish.env" ]] || missing+=("$CONFIG_DIR/publish.env (PUBLISH_DATABASE_URL)")
 
-drive="$(
+drive_config="$(
     # Subshell keeps the config out of this script environment.
     set -a
     # shellcheck disable=SC1090
     . "$INTAKE_ENV" 2>/dev/null || true
     set +a
-    printf '%s' "${CHURCHMAP_DRIVE:-}"
+    printf '%s|%s|%s' "${CHURCHMAP_DRIVE:-}" "${CHURCHMAP_RCLONE_REMOTE:-}" \
+        "${CHURCHMAP_DRIVE_MIRROR:-/Volumes/data/code/churchmap-drive/churchmap-handoff}"
 )"
-if [[ -z $drive ]]; then
-    missing+=("CHURCHMAP_DRIVE in $INTAKE_ENV (Google Drive for desktop path)")
+IFS='|' read -r drive rclone_remote mirror <<<"$drive_config"
+if [[ -n $rclone_remote ]]; then
+    drive="$mirror"
+fi
+if [[ -z $rclone_remote && -z $drive ]]; then
+    missing+=("CHURCHMAP_RCLONE_REMOTE (or CHURCHMAP_DRIVE) in $INTAKE_ENV")
 elif [[ ! -d $drive ]]; then
-    missing+=("CHURCHMAP_DRIVE path is not present: $drive")
+    if [[ -n $rclone_remote ]]; then
+        say "rclone mirror will be created on the first cycle: $drive"
+    else
+        missing+=("CHURCHMAP_DRIVE path is not present: $drive")
+    fi
 fi
 
 if ((${#missing[@]})); then
@@ -233,9 +248,13 @@ fi
 
 say ""
 say "Next:"
-say "  1. Set CHURCHMAP_DRIVE in $INTAKE_ENV after Google Drive for desktop is signed in."
+say "  1. Configure headless Drive: brew install rclone, rclone config create gdrive ..."
+say "     and set CHURCHMAP_RCLONE_REMOTE in $INTAKE_ENV (see OWNER_TODO.md)."
 say "  2. Create $APP_HOME/env.local and $CONFIG_DIR/publish.env (see OWNER_TODO.md)."
 say "  3. Restore private state if the bundle exists:"
+say "       $APP_HOME/muse_handoff/mac/rclone_drive.sh pull"
 say "       $APP_HOME/muse_handoff/restore_from_bundle.sh"
 say "  4. Dry run: $APP_HOME/muse_handoff/intake_cycle.sh"
 say "  5. Verify: launchctl print gui/$UID/com.churchmap.intake"
+say "  6. Optional headless boot (no GUI login): sudo bash"
+say "       $APP_HOME/muse_handoff/mac/install_daemons.sh"

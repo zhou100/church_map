@@ -1,8 +1,9 @@
 # Owner TODO: Muse intake on the Mac mini
 
-The hourly Windows/WSL pull stays untouched. This is the parallel, always-on
-intake at `/Users/agent/churchmap-intake`, running from `main` with a launchd
-schedule. Complete these steps in order; each one prints what is still missing.
+The hourly Windows/WSL pull stays; it now also checks the shared Drive lock so
+it cannot overlap the Mac. This is the parallel, always-on intake at
+`/Users/agent/churchmap-intake`, running from `main` with a launchd schedule.
+Complete these steps in order; each one prints what is still missing.
 
 Never paste a secret into a command, a chat, a commit or a log. The intake reads
 secrets from files and never prints their values.
@@ -47,51 +48,131 @@ that file instead of deleting it. Re-running the setup is safe.
 
 `env.local` is gitignored and is only read from the checkout; do not put the
 publisher credential there. `publish.env` is read before the cycle publishes
-anything. `ANALYTICS_DATABASE_URL`, `BACKEND_URL`, `CHURCHMAP_DRIVE` and
-`CHURCHMAP_PRIVATE_DIR` are **not secrets** and belong in `intake.env`.
+anything. `ANALYTICS_DATABASE_URL`, `BACKEND_URL`, `CHURCHMAP_RCLONE_REMOTE`,
+`CHURCHMAP_DRIVE` and `CHURCHMAP_PRIVATE_DIR` are **not secrets** and belong in
+`intake.env`.
 
-There is no `GDRIVE_*` or `R2_*` requirement for this Mac intake: it uses Google
-Drive for desktop, not the Drive API, and it does not upload shadow archives.
+There is no `GDRIVE_*` or `R2_*` requirement for this Mac intake. The rclone
+token lives in `~/.config/rclone/rclone.conf`, not in an environment variable,
+and the intake does not upload shadow archives.
 
-## 4. Google Drive for desktop
+## 4. Reach the Drive queue headlessly with rclone
 
-1. Install **Google Drive for desktop** for macOS from
-   <https://www.google.com/drive/download/>.
-2. Sign in as the Google account that owns the shared `churchmap-handoff`
-   folder, finish setup, and leave "Start Google Drive at login" enabled.
-3. Choose either **Mirror files** or **Stream files**; both expose the same
-   path. Do not pause syncing.
-4. Confirm the folder appears at:
+Google Drive for desktop needs a browser sign-in in a GUI session. On a Mac
+administered only over SSH, use **rclone** instead. It keeps a local mirror of
+the shared folder and moves files with `rclone copy` only; the intake never runs
+`sync`, `delete` or `purge`.
 
-   ```text
-   /Users/agent/Library/CloudStorage/GoogleDrive-<account-email>/My Drive/churchmap-handoff
-   ```
-
-   The `GoogleDrive-<account-email>` component contains the account address; use
-   the exact name Finder shows. `My Drive` may be localized.
-5. Verify the queue is readable:
+1. On the Mac, as **yujunzhou** (the Homebrew owner), install rclone once:
 
    ```bash
-   ls "/Users/agent/Library/CloudStorage/GoogleDrive-<account-email>/My Drive/churchmap-handoff"
+   brew install rclone
    ```
 
-6. Edit `/Users/agent/.config/churchmap/intake.env` and set:
+2. On a machine with a browser (for example the Windows desktop), run:
 
    ```bash
-   CHURCHMAP_DRIVE="/Users/agent/Library/CloudStorage/GoogleDrive-<account-email>/My Drive/churchmap-handoff"
+   rclone authorize "drive"
    ```
 
-   Keep the quotes: the path contains spaces. The intake takes its lock at
-   `$CHURCHMAP_DRIVE/.churchmap-intake.lock` so it cannot overlap the desktop
-   worker; set `CHURCHMAP_DRIVE_LOCK` if the desktop uses another lock path.
+   Sign in as the Google account that owns `churchmap-handoff`, approve access,
+   and copy the token JSON it prints. Treat that JSON like a password: never put
+   it in a chat, a commit, an issue or a log.
+
+3. On the Mac, as **agent**, create the remote with the token (keep the single
+   quotes; paste the JSON inside them):
+
+   ```bash
+   rclone config create gdrive drive scope=drive config_token='<paste the JSON>'
+   ```
+
+   The interactive equivalent is `rclone config`: new remote `gdrive`, storage
+   `drive`, scope `drive`, auto-config `n`, then paste the token. Either way the
+   token is written to `~/.config/rclone/rclone.conf` (mode 0600); that file is
+   never committed and the intake never prints it.
+
+4. Test the remote before touching the intake:
+
+   ```bash
+   rclone lsd gdrive:
+   rclone lsf gdrive:churchmap-handoff
+   ```
+
+   The second command should list `status.csv`, `outbox/`, `returns/` and the
+   other queue entries.
+
+5. Edit `/Users/agent/.config/churchmap/intake.env` and set:
+
+   ```bash
+   CHURCHMAP_RCLONE_REMOTE="gdrive:churchmap-handoff"
+   CHURCHMAP_DRIVE_MIRROR="/Volumes/data/code/churchmap-drive/churchmap-handoff"
+   # optional: the private bundle, read into the mirror's sibling folder
+   CHURCHMAP_RCLONE_PRIVATE_REMOTE="gdrive:churchmap-private"
+   ```
+
+   `CHURCHMAP_DRIVE_MIRROR` is created on the first cycle. The intake then uses
+   the mirror as `CHURCHMAP_DRIVE`; do not also set `CHURCHMAP_DRIVE` to the
+   Google Drive for desktop path. `rclone_drive.sh pull` copies `returns/` and
+   `status.csv` down, and `push` copies `outbox/`, `status.csv`,
+   `README_FOR_MUSE.md`, `reference/` and `feedback/` up.
+
+6. Run one manual transport check:
+
+   ```bash
+   /Users/agent/churchmap-intake/muse_handoff/mac/rclone_drive.sh pull
+   /Users/agent/churchmap-intake/muse_handoff/mac/rclone_drive.sh push
+   ```
+
+   Then inspect the queue with `rclone lsf gdrive:churchmap-handoff` again.
+
+### The overlap lock
+
+Both workers use the same file in the shared folder:
+`$CHURCHMAP_RCLONE_REMOTE/.churchmap-intake.lock` (or
+`$CHURCHMAP_DRIVE/.churchmap-intake.lock` for Google Drive for desktop). It holds
+the host and a Unix timestamp and goes stale after three hours
+(`CHURCHMAP_INTAKE_LOCK_TTL`). The Mac writes it through `rclone rcat`; the
+Windows/WSL pull (`muse_handoff/drive_pull_hourly.sh`) reads and writes the same
+name from the mounted `G:` folder. Releasing overwrites it with
+`state=released`; the file is never deleted. If a run is killed, the other host
+waits at most three hours, or you can overwrite the file with a released marker:
+
+```bash
+printf 'version=1\nstate=released\nhost=manual\nepoch=%s\n' "$(date -u +%s)" \
+  | rclone rcat gdrive:churchmap-handoff/.churchmap-intake.lock
+```
+
+### Alternative: Google Drive for desktop
+
+Use this only when a GUI login session is available on the Mac. Install it from
+<https://www.google.com/drive/download/>, sign in to the same Google account,
+keep syncing on, and set `CHURCHMAP_DRIVE` to the folder under
+`/Users/agent/Library/CloudStorage/GoogleDrive-<account-email>/My Drive/`. Keep
+the quotes because the path contains spaces, and do **not** set
+`CHURCHMAP_RCLONE_REMOTE` at the same time. The headless rclone path takes
+precedence if both are configured.
 
 ## 5. Restore private state (if the bundle exists)
 
 The desktop worker leaves the private state at `My Drive/churchmap-private/`
 (the original name was `My Drive/churchmap-private-migration/`). Restore and
-rebuild:
+rebuild. With rclone, first pull the optional private remote; it lands in the
+folder next to the mirror, where `restore_from_bundle.sh` already looks:
 
 ```bash
+/Users/agent/churchmap-intake/muse_handoff/mac/rclone_drive.sh pull
+```
+
+Then run the restore:
+
+```bash
+# rclone path: the private mirror next to CHURCHMAP_DRIVE_MIRROR
+/Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh \
+  --from /Volumes/data/code/churchmap-drive/churchmap-private --dry-run
+/Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh \
+  --from /Volumes/data/code/churchmap-drive/churchmap-private
+
+# Google Drive for desktop path: --from is not needed
 /Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh --dry-run
 /Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh
 ```
@@ -112,13 +193,15 @@ Without any secrets the cycle must log what is missing and exit 0:
 echo $?   # must print 0
 ```
 
-With the Drive path and `publish.env`, the first real cycle runs within two
-hours (or immediately, from the same command). Check:
+With `CHURCHMAP_RCLONE_REMOTE` (or `CHURCHMAP_DRIVE`) and `publish.env`, the
+first real cycle runs within two hours (or immediately, from the same command).
+Check:
 
 ```bash
 tail -n 5 /Users/agent/churchmap-private/intake.log
 tail -n 3 /Users/agent/churchmap-private/intake_log.csv
-launchctl print "gui/$(id -u)/com.churchmap.intake"
+launchctl print "gui/$(id -u)/com.churchmap.intake"       # LaunchAgent
+sudo launchctl print system/com.churchmap.intake          # LaunchDaemon
 ```
 
 Do not disable the Windows task `ChurchMapMusePull` until the Mac has run
@@ -136,10 +219,47 @@ Logs: `~/churchmap-private/intake.log`, `~/churchmap-private/intake_log.csv`,
 `~/Library/Logs/churchmap-intake.out.log` (and `.err.log`), and
 `~/churchmap-pg/server.log`.
 
-For reboot survival, keep an automatic login for `agent` in
-System Settings → Users & Groups → Automatically log in as. LaunchAgents load
-in the user's GUI session; a Mac that stops at the login window will not start
-the intake. FileVault must be unlocked at boot for automatic login to work.
+## Optional: LaunchDaemons (no GUI login)
+
+LaunchAgents only load inside `agent`'s GUI login session. On an SSH-only Mac,
+run this once as **yujunzhou** with `sudo`:
+
+```bash
+sudo bash /Users/agent/churchmap-intake/muse_handoff/mac/install_daemons.sh
+```
+
+It converts the three rendered plists to `/Library/LaunchDaemons`, adds
+`UserName=agent` (the jobs still run as agent, not root), installs them
+`root:wheel` `0644`, loads them into the system domain, and moves the old
+LaunchAgents to `~/Library/LaunchAgents/disabled/` so the same job cannot run
+twice. Re-running is safe; it refreshes and reloads the same three daemons.
+Verify with:
+
+```bash
+sudo launchctl print system/com.churchmap.intake
+ls -l /Library/LaunchDaemons/com.churchmap.*.plist
+sudo tail -n 5 /Users/agent/churchmap-private/intake.log
+```
+
+To revert to the GUI agents:
+
+```bash
+sudo launchctl bootout system/com.churchmap.intake
+sudo rm /Library/LaunchDaemons/com.churchmap.*.plist
+sudo mv /Users/agent/Library/LaunchAgents/disabled/*.plist \
+        /Users/agent/Library/LaunchAgents/
+```
+
+then re-run `setup_mac_intake.sh` as agent. If a conversion stops a cycle with
+SIGTERM, the remote rclone lock is stale after three hours and a leftover
+`~/churchmap-private/.intake.lock.d` can be removed after checking that its
+`pid` is gone.
+
+Without LaunchDaemons, keep an automatic login for `agent` in System Settings →
+Users & Groups → Automatically log in as. LaunchAgents load in the user's GUI
+session; a Mac that stops at the login window will not start the intake.
+**FileVault must be unlocked at boot either way**: LaunchDaemons remove the GUI
+login requirement, not the encrypted-volume unlock.
 
 The commit/push step needs a GitHub credential for `agent` (for example
 `gh auth login`, or a credential helper). Without one, set
@@ -175,6 +295,11 @@ binaries, then re-run the restore.
 | Variable | Default | Meaning |
 |---|---|---|
 | `CHURCHMAP_PRIVATE_DIR` | `~/churchmap-private` | logs, publish run dirs, local receipt |
+| `CHURCHMAP_RCLONE_REMOTE` | unset | headless Drive root, for example `gdrive:churchmap-handoff`; when set, the intake uses the mirror instead of Google Drive for desktop |
+| `CHURCHMAP_RCLONE_PRIVATE_REMOTE` | unset | optional `gdrive:churchmap-private`; `pull` copies it next to the mirror for `restore_from_bundle.sh` |
+| `CHURCHMAP_DRIVE_MIRROR` | `/Volumes/data/code/churchmap-drive/churchmap-handoff` | local mirror that becomes `CHURCHMAP_DRIVE` when rclone is configured |
+| `CHURCHMAP_INTAKE_LOCK_TTL` | `10800` (3 hours) | seconds before the shared `.churchmap-intake.lock` is treated as stale |
+| `CHURCHMAP_RCLONE_BIN` | `rclone` | rclone executable |
 | `CHURCHMAP_PG_DIR` | `~/churchmap-pg` | agent-owned Postgres data directory |
 | `CHURCHMAP_PG_BIN` | Homebrew `postgresql@16/bin` | Postgres binaries |
 | `CHURCHMAP_TOPUP_BELOW` | `12` | top up the Muse queue when open packages are below this |
