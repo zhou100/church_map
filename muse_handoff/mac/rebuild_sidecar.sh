@@ -78,7 +78,7 @@ for env_file in \
         set +a
     fi
 done
-# shellcheck disable=SC1091  # resolved from the checkout at runtime
+# shellcheck source=SCRIPTDIR/../private_env.sh
 . "$REPO/muse_handoff/private_env.sh"
 
 # --from is the explicit private root and wins over the config/defaults.
