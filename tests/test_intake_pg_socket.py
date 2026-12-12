@@ -152,6 +152,8 @@ def _stage_repo(tmp_path, *, with_pg_ctl=False):
     mac = repo / "muse_handoff" / "mac"
     mac.mkdir(parents=True)
     shutil.copy2(INTAKE_CYCLE, repo / "muse_handoff" / "intake_cycle.sh")
+    for helper in ("private_env.sh", "intake_lock.sh"):
+        shutil.copy2(_ROOT / "muse_handoff" / helper, repo / "muse_handoff" / helper)
     shutil.copy2(RCLONE_DRIVE, mac / "rclone_drive.sh")
     shutil.copy2(COUNTS, mac / "intake_counts.py")
     shutil.copy2(PG_TARGET, mac / "pg_target.sh")

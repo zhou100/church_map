@@ -19,6 +19,7 @@ _intake_lock_host() {
 intake_lock_acquire() {
     local file="${1:?intake_lock_acquire needs a lock path}" host now state epoch age tmp
     INTAKE_LOCK_FILE="$file"
+    mkdir -p "$(dirname "$file")" 2>/dev/null || true
     host="$(_intake_lock_host)"
     now="$(date -u +%s)"
     if [[ -f $file ]]; then
