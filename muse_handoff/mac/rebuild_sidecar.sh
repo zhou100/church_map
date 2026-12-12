@@ -2,7 +2,7 @@
 # Rebuild the local analytics sidecar from the Drive private store plus the repo.
 #
 #   muse_handoff/mac/rebuild_sidecar.sh [--from DIR] [--dry-run] [--force]
-#                                      [--no-build] [--no-db]
+#                                      [--rebuild-seeds] [--no-build] [--no-db]
 #
 # A fresh Mac has an empty Postgres sidecar and no local private state. The
 # private store on Google Drive (CHURCHMAP_PRIVATE_DIR) is the source of truth
@@ -23,15 +23,17 @@
 #   2. adopts the store's current muse_manifest.csv when the checkout's is older;
 #   3. installs churches-snapshot.db as $REPO/holyhub.db (gitignored);
 #   4. copies the returns/outbox/exports trees the store carries;
-#   5. rebuilds the seeds from the restored returns when they exist;
+#   5. keeps the store's built private seeds for the build; --rebuild-seeds
+#      regenerates them from the restored returns first;
 #   6. loads raw.churches and runs dbt build --full-refresh over the cluster's
 #      Unix socket (CHURCHMAP_PG_SOCKET, port 5433, never TCP).
 #
 # It is idempotent: a second run keeps the same seed links and snapshot and
 # rebuilds the same sidecar. It never copies a Postgres dump and never prints a
-# secret value. --no-build stages state only (no seeds, database or dbt);
-# --no-db runs the seed rebuild but skips Postgres/dbt.
-
+# secret value. The store's built seeds are used as they are; --rebuild-seeds
+# regenerates them from the restored returns first (the intake cycle does this
+# whenever it ingests new returns). --no-build stages state only (no seeds,
+# database or dbt); --no-db rebuilds the seeds but skips Postgres/dbt.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -40,9 +42,10 @@ DRY_RUN=0
 FORCE=0
 BUILD=1
 NO_DB=0
+REBUILD_SEEDS=0
 
 usage() {
-    printf 'usage: %s [--from DIR] [--dry-run] [--force] [--no-build] [--no-db]\n' "$0"
+    printf 'usage: %s [--from DIR] [--dry-run] [--force] [--rebuild-seeds] [--no-build] [--no-db]\n' "$0"
 }
 
 while (($#)); do
@@ -50,6 +53,7 @@ while (($#)); do
         --from) FROM="${2:-}"; shift 2 ;;
         --dry-run) DRY_RUN=1; shift ;;
         --force) FORCE=1; shift ;;
+        --rebuild-seeds) REBUILD_SEEDS=1; shift ;;
         --no-build) BUILD=0; shift ;;
         --no-db) NO_DB=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -335,7 +339,7 @@ if ((BUILD == 0)); then
 fi
 
 if ((DRY_RUN)); then
-    say "rebuild: would run build_seeds, load raw.churches and dbt build --full-refresh"
+    say "rebuild: would load raw.churches and run dbt build --full-refresh"
     say "rebuild: dry run complete; nothing was written"
     exit 0
 fi
@@ -347,34 +351,38 @@ if ((NO_DB == 0)) && [[ ! -x $DBT ]]; then
     die "analytics venv is missing; run muse_handoff/mac/setup_mac_intake.sh first"
 fi
 
-# --- rebuild the private seeds when local inputs exist ----------------------
+# --- optionally rebuild the private seeds ----------------------------------
 # Writing the store's seeds is a shared-state write: take the same lock as
 # the intake cycles, and skip the seed step (keeping the store's seeds) when
 # another host is inside a cycle.
-have_inputs=0
-compgen -G "$REPO/muse_handoff/returns/*.csv" >/dev/null 2>&1 && have_inputs=1
-compgen -G "$REPO/muse_handoff/outbox/WP-*/manifest.csv" >/dev/null 2>&1 && have_inputs=1
-if ((have_inputs)); then
-    lock_lib="$REPO/muse_handoff/intake_lock.sh"
-    if [[ -r $lock_lib ]]; then
-        # shellcheck disable=SC1090,SC1091  # resolved from the checkout at runtime
-        . "$lock_lib"
-    fi
-    if declare -F intake_lock_acquire >/dev/null 2>&1 \
-            && intake_lock_acquire "$CHURCHMAP_DRIVE/.churchmap-intake.lock"; then
-        trap intake_lock_release EXIT
-        say "rebuild: rebuilding the private seeds from the local returns"
-        CHURCHMAP_SEEDS_DIR="$SEEDS" CHURCHMAP_REGISTRY_DIR="$REGISTRY" \
-            "$PY" "$REPO/analytics/scripts/build_seeds.py" >>"$LOG" 2>&1 \
-            || die "build_seeds.py failed; see $LOG"
-        intake_lock_release
-        trap - EXIT
-        say "rebuild: seeds rebuilt in place"
+if ((REBUILD_SEEDS)); then
+    have_inputs=0
+    compgen -G "$REPO/muse_handoff/returns/*.csv" >/dev/null 2>&1 && have_inputs=1
+    compgen -G "$REPO/muse_handoff/outbox/WP-*/manifest.csv" >/dev/null 2>&1 && have_inputs=1
+    if ((have_inputs)); then
+        lock_lib="$REPO/muse_handoff/intake_lock.sh"
+        if [[ -r $lock_lib ]]; then
+            # shellcheck disable=SC1090,SC1091  # resolved from the checkout at runtime
+            . "$lock_lib"
+        fi
+        if declare -F intake_lock_acquire >/dev/null 2>&1 \
+                && intake_lock_acquire "$CHURCHMAP_DRIVE/.churchmap-intake.lock"; then
+            trap intake_lock_release EXIT
+            say "rebuild: rebuilding the private seeds from the local returns"
+            CHURCHMAP_SEEDS_DIR="$SEEDS" CHURCHMAP_REGISTRY_DIR="$REGISTRY" \
+                "$PY" "$REPO/analytics/scripts/build_seeds.py" >>"$LOG" 2>&1 \
+                || die "build_seeds.py failed; see $LOG"
+            intake_lock_release
+            trap - EXIT
+            say "rebuild: seeds rebuilt in place"
+        else
+            say "rebuild: shared intake lock is held; keeping the store's seeds this run"
+        fi
     else
-        say "rebuild: shared intake lock is held; keeping the store's seeds this run"
+        say "rebuild: no local returns/outbox yet; keeping the store's seeds"
     fi
 else
-    say "rebuild: no local returns/outbox yet; keeping the store's seeds (the first intake pull rebuilds them)"
+    say "rebuild: using the store's built private seeds (pass --rebuild-seeds to regenerate them from the restored returns)"
 fi
 
 if ((NO_DB)); then

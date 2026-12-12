@@ -253,7 +253,7 @@ def test_build_seeds_runs_when_returns_exist(tmp_path):
         "    encoding='utf-8')\n",
         encoding="utf-8",
     )
-    proc = _run(repo, "--from", str(store), "--no-db",
+    proc = _run(repo, "--from", str(store), "--rebuild-seeds", "--no-db",
                 env=_env(tmp_path, MARKER=str(marker)))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "rebuilding the private seeds from the local returns" in proc.stdout
@@ -268,9 +268,21 @@ def test_build_seeds_is_skipped_without_inputs(tmp_path):
     (repo / "analytics" / "scripts" / "build_seeds.py").write_text(
         "raise SystemExit('build_seeds must not run')\n", encoding="utf-8"
     )
-    proc = _run(repo, "--from", str(store), "--no-db", env=_env(tmp_path))
+    proc = _run(repo, "--from", str(store), "--rebuild-seeds", "--no-db", env=_env(tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "no local returns/outbox yet" in proc.stdout
+
+
+def test_default_uses_the_store_seeds_and_does_not_run_build_seeds(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    (repo / "muse_handoff" / "returns" / "results_A.csv").write_text("church_id\n1\n", encoding="utf-8")
+    (repo / "analytics" / "scripts").mkdir(parents=True)
+    (repo / "analytics" / "scripts" / "build_seeds.py").write_text(
+        "raise SystemExit('build_seeds must not run by default')\n", encoding="utf-8"
+    )
+    proc = _run(repo, "--from", str(store), "--no-db", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "using the store's built private seeds" in proc.stdout
 
 
 def test_held_shared_lock_keeps_store_seeds(tmp_path):
@@ -288,7 +300,7 @@ def test_held_shared_lock_keeps_store_seeds(tmp_path):
         f"epoch={int(__import__('time').time())}\npid=1\n",
         encoding="utf-8",
     )
-    proc = _run(repo, "--from", str(store), "--no-db", env=env)
+    proc = _run(repo, "--from", str(store), "--rebuild-seeds", "--no-db", env=env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "shared intake lock is held; keeping the store's seeds" in proc.stdout
 

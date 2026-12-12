@@ -176,10 +176,12 @@ to the mirror), then point at that folder:
 It links the store's five private seeds into `analytics/dbt/seeds` without copying
 them, adopts the store's current `muse_manifest.csv` when the checkout's is
 older, installs `124-analytics/churches-snapshot.db` as the gitignored
-`holyhub.db`, restores `124-analytics/{returns,outbox,exports}` locally, rebuilds
-the seeds from those returns, and runs `load_snapshot.py` plus
-`dbt build --full-refresh` over the cluster's Unix socket. It is idempotent;
-`--dry-run` prints the plan and `--no-build` stages files without Postgres.
+`holyhub.db`, restores `124-analytics/{returns,outbox,exports}` locally, and runs
+`load_snapshot.py` plus `dbt build --full-refresh` over the cluster's Unix socket
+from the store's prebuilt seeds. `--rebuild-seeds` regenerates those seeds from
+the restored returns first (the intake cycle already does that after a delivery).
+It is idempotent; `--dry-run` prints the plan and `--no-build` stages files
+without Postgres.
 
 The old `restore_from_bundle.sh` still handles an old checkout bundle and
 delegates this private-store layout to the rebuild script. It ignores Postgres
