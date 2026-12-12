@@ -35,14 +35,17 @@ from datetime import datetime, timedelta
 import csv
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SEEDS = ROOT / "analytics" / "dbt" / "seeds"
+SEEDS = Path(os.environ.get("CHURCHMAP_SEEDS_DIR", str(ROOT / "analytics" / "dbt" / "seeds")))
 HANDOFF = ROOT / "muse_handoff"
 EXPORTS = ROOT / "analytics" / "exports"  # geocoding files (gitignored)
+# Registries (status.csv / received.csv) can live in the shared private store.
+REGISTRY = Path(os.environ["CHURCHMAP_REGISTRY_DIR"]) if os.environ.get("CHURCHMAP_REGISTRY_DIR") else None
 
 sys.path.insert(0, str(HANDOFF))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -91,7 +94,7 @@ def package_files(kind: str) -> list[tuple[str, str]]:
 def received_at(fname: str) -> str:
     if fname in RECEIVED_AT:
         return RECEIVED_AT[fname]
-    path = RET / "received.csv"
+    path = (REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv")
     if path.exists():
         with path.open(encoding="utf-8") as f:
             for r in csv.DictReader(f):
@@ -165,7 +168,12 @@ CAND_COLS = [
 CANDIDATE_DUPLICATES = {"CN-025": "78022", "C-030": "76688", "C-064": "77437",
                         "WP0026-004": "76313", "WP0026-026": "76294",
                         "WP0028-015": "76396", "WP0028-017": "78028", "WP0028-018": "77612",
-                        "L-045": "77752", "WP0021-058": "25462"}
+                        "L-045": "77752", "WP0021-058": "25462",
+                        # Exact name + verified street + city the dbt duplicate test found.
+                        "WP0043-082": "46826", "WP0045-023": "26523", "WP0045-033": "26398",
+                        "WP0045-036": "26213", "WP0045-072": "23266", "WP0046-053": "25368",
+                        "WP0046-064": "23121", "WP0083-001": "22896",
+                        "WP0021-042": "24476", "WP0041-006": "24358"}
 CANDIDATE_DUPLICATES_BY_NAME = {("B", "Bridge City Church"): "76692"}
 # A candidate found again after its first candidate was published (source = 'muse'
 # in production, so not a directory church_id): the later one points at the first.

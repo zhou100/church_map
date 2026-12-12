@@ -13,13 +13,16 @@ Order inside each metro (evidence likelihood):
   4. rows with a phone, an OSM minimum-profile match, or a street address;
   5. rows with none of the above ("no website") last.
 
-Metros are staggered: packages are emitted round-robin across metros (then across
-states for the national remainder), so packages that may run in parallel do not
-share a host. Within one package a website host appears at most once.
+Metros are staggered: packages are emitted round-robin across the top-20 metros, so
+packages that may run in parallel do not share a host. Within one package a website
+host appears at most once. After the top 20, the national remainder is ordered by the
+church count of each (state, city) group (the metro seed stops at 20), with the
+small-town tail last; it is one lane, so packages stay full and differ by host.
 
 Exclusions kept from the existing selection:
   * `source = 'muse'` rows (published from Muse already);
-  * church_ids in any manifest / results / batch manifest already sent to Muse;
+  * church_ids in any manifest / results / batch manifest already sent to Muse,
+    including subjects already in a service-fix or worship-location package;
   * rows in the #123 sample (they were part of that study; only its ambiguous
     rows are queued, in tier 1);
   * `build_seeds.CANDIDATE_DUPLICATES` for candidates, and rows already queued or
@@ -27,7 +30,8 @@ Exclusions kept from the existing selection:
 The dedupe helpers are the identity router's (`scripts/route_identity_conflicts_to_muse.py`).
 
 Package sizes (Muse's capacity answer, 2026-12-12):
-  * verify and recheck: 100-150 rows per package;
+  * verify and recheck: 100-150 rows per package (a whole-queue build rebalances the
+    last packages so none is left below 100);
   * find (D12 sweep): about 50;
   * worship-location and service-times confirms: up to 300.
 
@@ -78,6 +82,10 @@ DEFAULT_HISTORY = OUTBOX / "dispatch_history.jsonl"
 FIXABLE = {"not_found", "partial", "not_an_excerpt", "unsupported", "source_gone", "robots_blocked"}
 
 TIERS = ("1_i123", "2_website", "3_fb_lead", "4_contact_or_osm", "5_no_website")
+# The metro seed ranks only the top 20 metros (backend/data/metro_demand.json); every
+# other place is "other".  For the national remainder we therefore order by the church
+# count of each (state, city) group -- the available density proxy for the next metros --
+# and leave the long tail of small places last.
 TIER_LABEL = {
     "1_i123": "candidate site found by search",
     "2_website": "website on record",
@@ -172,11 +180,13 @@ def sent_church_ids() -> set[str]:
     ids: set[str] = set()
     paths = (glob.glob(str(OUTBOX / "WP-*" / "manifest.csv"))
              + glob.glob(str(OUTBOX / "WP-*" / "verify_input.csv"))
+             + glob.glob(str(OUTBOX / "WP-*" / "service_fix_input.csv"))
+             + glob.glob(str(OUTBOX / "WP-*" / "worship_location_input.csv"))
              + glob.glob(str(HANDOFF / "batch_*_manifest.csv"))
              + [str(SEEDS / "muse_manifest.csv"), str(SEEDS / "muse_results.csv")])
     for path in paths:
         for r in read_csv(Path(path)):
-            value = (r.get("church_id") or "").strip()
+            value = (r.get("church_id") or r.get("subject_id") or "").strip()
             if value:
                 ids.add(value)
     return ids
@@ -287,24 +297,76 @@ def directory_items(churches: list[dict], index: dict, sent: set[str], sample: s
 
 
 def sort_key(item: dict) -> tuple:
-    """Top-20 metros by rank (tier inside each), then the national remainder by state."""
-    top = item["rank"] <= 20
-    return (0 if top else 1,
-            item["rank"] if top else 99,
-            item["metro"] if top else item["state"],
+    """Top-20 metros by rank (tier inside each), then the national remainder by the
+    church count of its (state, city) group, with the long tail of small places last."""
+    if item["rank"] <= 20:
+        return (0, item["rank"], item["metro"], TIERS.index(item["tier"]),
+                item["host"] or "~", item["reference_sha256"])
+    return (1, -item.get("market_size", 0),
+            item.get("market", ("", ""))[0],
+            item.get("market", ("", ""))[1],
             TIERS.index(item["tier"]),
-            item["host"] or "~",
-            item["reference_sha256"])
+            item["host"] or "~", item["reference_sha256"])
 
 
 def ordered(items: list[dict]) -> list[dict]:
+    """Sort in queue order, ranking the non-top-20 places by their remaining church count.
+
+    The metro seed stops at rank 20, so a row outside it has no metro name.  We use its
+    (state, city) group and its size in THIS selection as the density proxy: the biggest
+    remaining places come first and the one-church towns come last.
+    """
+    market = collections.Counter(
+        ((it["state"], (it["row"].get("city") or "").strip().lower())
+         for it in items if it["rank"] > 20))
+    for it in items:
+        if it["rank"] > 20:
+            it["market"] = (it["state"], (it["row"].get("city") or "").strip().lower())
+            it["market_size"] = market[it["market"]]
+        else:
+            it["market"] = ("", "")
+            it["market_size"] = 0
     return sorted(items, key=sort_key)
 
 
 def lane_of(item: dict) -> str:
     """Top-20 metros get one lane each (staggered); the national remainder is one lane,
-    ordered by state, so packages stay full and differ by host (host groups)."""
+    ordered by remaining church count, so packages stay full and differ by host (host groups)."""
     return f"metro:{item['rank']:02d}" if item["rank"] <= 20 else "national"
+
+
+def _split_even(rows: list[dict], parts: int) -> list[list[dict]]:
+    base, extra = divmod(len(rows), parts)
+    out, at = [], 0
+    for n in range(parts):
+        take = base + (1 if n < extra else 0)
+        out.append(rows[at:at + take])
+        at += take
+    return out
+
+
+def _rebalance_tail(batches: list[list[dict]], size: int, min_size: int) -> list[list[dict]]:
+    """Remove a final package below `min_size` by pooling trailing batches and re-splitting.
+
+    Only the last package is touched, and only when it is under the minimum.  The pool
+    grows until every resulting package is within `min_size`..`size`; if no pool can,
+    the batches are left as they were (a genuinely tiny tail).  This keeps a 102k-row
+    queue of 150-row packages from ending in a 24-row package.
+    """
+    if not batches or len(batches[-1]) >= min_size:
+        return batches
+    for k in range(1, len(batches) + 1):
+        pool = batches[-k:]
+        total = sum(len(b) for b in pool)
+        parts = -(-total // size)  # ceil(total / size)
+        if parts < 1:
+            continue
+        lo = total // parts
+        hi = -(-total // parts)
+        if lo >= min_size and hi <= size:
+            rows = [row for batch in pool for row in batch]
+            return batches[:-k] + _split_even(rows, parts)
+    return batches
 
 
 def stagger_batches(items: list[dict], size: int, min_size: int | None = None,
@@ -365,31 +427,40 @@ def stagger_batches(items: list[dict], size: int, min_size: int | None = None,
                 break
             if batch:
                 batches.append(batch)
+    # Only the single-lane remainder is rebalanced: a multi-lane (top-20) build keeps
+    # its round-robin order so parallel packages still come from different metros.
+    if len(lanes) <= 1:
+        return _rebalance_tail(batches, size, min_size)
     return batches
 
 
 def plan_queue(churches: list[dict], index: dict, sent: set[str], sample: set[str],
                i123: dict, osm: set[str], target: int, reserved: int) -> dict:
-    """Choose the ordered rows: all top-20 metros, then the national remainder by tier."""
+    """Choose the ordered rows: all top-20 metros, then the remaining places by church
+    count, with each place's tier order (ambiguous candidate, website, contact, no website)."""
     items = ordered(directory_items(churches, index, sent, sample, i123, osm))
     top = [x for x in items if x["rank"] <= 20]
     other = [x for x in items if x["rank"] > 20]
     fb = [x for x in top + other if x["tier"] == "3_fb_lead"]
     verify_top = [x for x in top if x["tier"] != "3_fb_lead"]
+    other_i123 = [x for x in other if x["tier"] == "1_i123"]
     other_web = [x for x in other if x["tier"] == "2_website"]
     other_contact = [x for x in other if x["tier"] == "4_contact_or_osm"]
     other_bare = [x for x in other if x["tier"] == "5_no_website"]
     budget = max(0, target - reserved)
-    chosen = verify_top + other_web + other_contact
-    if len(chosen) < budget:
-        chosen += other_bare[:budget - len(chosen)]
+    picked = verify_top + other_i123 + other_web + other_contact
+    if len(picked) < budget:
+        picked += other_bare[:budget - len(picked)]
     else:
-        chosen = chosen[:budget]
+        picked = picked[:budget]
+    # Re-apply the queue order after the budget pick: a remaining place's rows stay
+    # together even when the selection mixes tiers (place before tier), which is the
+    # owner's "remaining metros by church count, then non-metro" order.
+    keep = {x["church_id"] for x in picked}
+    chosen = [x for x in items if x["church_id"] in keep]
     phases = [
         [x for x in chosen if x["rank"] <= 20],
-        [x for x in chosen if x["rank"] > 20 and x["tier"] == "2_website"],
-        [x for x in chosen if x["rank"] > 20 and x["tier"] == "4_contact_or_osm"],
-        [x for x in chosen if x["rank"] > 20 and x["tier"] == "5_no_website"],
+        [x for x in chosen if x["rank"] > 20],
     ]
     return {
         "chosen": chosen, "phases": [p for p in phases if p], "fb": fb,
