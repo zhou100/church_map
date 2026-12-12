@@ -1,0 +1,359 @@
+"""Private-store layout for the Mac sidecar rebuild.
+
+These tests stage a throwaway checkout and a throwaway private store; they never
+touch the real Drive store, the real sidecar or the real checkout state. They
+exercise the staging half of rebuild_sidecar.sh (seed links in place, snapshot
+install, optional state copy, dry run, seed-rebuild branch) and the delegation
+and empty-sidecar messages.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[1]
+REBUILD = _ROOT / "muse_handoff" / "mac" / "rebuild_sidecar.sh"
+RESTORE = _ROOT / "muse_handoff" / "restore_from_bundle.sh"
+INTAKE_CYCLE = _ROOT / "muse_handoff" / "intake_cycle.sh"
+PRIVATE_SEEDS = (
+    "muse_results.csv",
+    "muse_candidates.csv",
+    "source_checks.csv",
+    "quality_reviews.csv",
+    "geocodes.csv",
+)
+
+
+def _copy_lf(src: Path, dst: Path) -> None:
+    """Copy a shell script as LF even when the developer checkout is CRLF."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(src.read_bytes().replace(b"\r\n", b"\n"))
+    dst.chmod(0o755)
+
+
+def _write_exec(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _repo(tmp_path: Path, python_stub: str | None = None) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "muse_handoff" / "mac").mkdir(parents=True)
+    (repo / "muse_handoff" / "returns").mkdir()
+    (repo / "muse_handoff" / "outbox").mkdir()
+    (repo / "analytics" / "dbt" / "seeds").mkdir(parents=True)
+    (repo / "analytics" / "exports").mkdir(parents=True)
+    _copy_lf(REBUILD, repo / "muse_handoff" / "mac" / "rebuild_sidecar.sh")
+    _copy_lf(RESTORE, repo / "muse_handoff" / "restore_from_bundle.sh")
+    for helper in ("private_env.sh", "intake_lock.sh"):
+        _copy_lf(_ROOT / "muse_handoff" / helper, repo / "muse_handoff" / helper)
+    _copy_lf(_ROOT / "muse_handoff" / "mac" / "pg_target.sh",
+             repo / "muse_handoff" / "mac" / "pg_target.sh")
+    _copy_lf(_ROOT / "muse_handoff" / "mac" / "pg_start.sh",
+             repo / "muse_handoff" / "mac" / "pg_start.sh")
+    venv = repo / "analytics" / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    if python_stub is None:
+        python_stub = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'
+    _write_exec(venv / "python", python_stub)
+    _write_exec(venv / "dbt", "#!/bin/sh\nexit 0\n")
+    return repo
+
+
+def _store(tmp_path: Path) -> Path:
+    store = tmp_path / "private"
+    seeds = store / "seeds"
+    seeds.mkdir(parents=True)
+    for name in PRIVATE_SEEDS:
+        (seeds / name).write_text("church_id\n1\n", encoding="utf-8")
+    (seeds / "dedup_auto.csv").write_text("candidate_id,church_id\n", encoding="utf-8")
+    (seeds / "muse_manifest.csv").write_text(
+        "church_id,name\n1,a\n2,b\n3,c\n", encoding="utf-8"
+    )
+    registries = store / "registries"
+    (registries / "manifests").mkdir(parents=True)
+    (registries / "status.csv").write_text("wp_id,state\n", encoding="utf-8")
+    (registries / "received.csv").write_text("file,received_at\n", encoding="utf-8")
+
+    analytics = store / "124-analytics"
+    analytics.mkdir()
+    db = analytics / "churches-snapshot.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE Churches (church_id integer, name text, address text, city text, "
+                "state text, zip_code text, latitude real, longitude real, website text, "
+                "phone text, source text, external_id text, denomination text, google_address text)")
+    con.execute("INSERT INTO Churches VALUES (1,'Synthetic','1 Main St','San Mateo','CA','94401',"
+                "37.5,-122.3,'','','osm','1','','')")
+    con.commit()
+    con.close()
+    _write_snapshot_receipt(db)
+    return store
+
+
+def _write_snapshot_receipt(db: Path, sha: str | None = None) -> None:
+    payload = {
+        "file": db.name,
+        "bytes": db.stat().st_size,
+        "sha256": sha or hashlib.sha256(db.read_bytes()).hexdigest(),
+        "rows": 1,
+    }
+    (db.parent / "churches-snapshot.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _env(tmp_path: Path, **overrides):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    drive = tmp_path / "drive"
+    drive.mkdir(exist_ok=True)
+    env = dict(os.environ)
+    env.update(
+        {
+            "HOME": str(home),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CHURCHMAP_INTAKE_ENV": str(home / "absent.env"),
+            "CHURCHMAP_PRIVATE_DIR": str(tmp_path / "private"),
+            "CHURCHMAP_DRIVE": str(drive),
+            "CHURCHMAP_PG_DIR": str(tmp_path / "pg"),
+            "CHURCHMAP_PG_BIN": str(tmp_path / "pgbin"),
+            "CHURCHMAP_PG_SOCKET": str(tmp_path / "pgsock"),
+            "ANALYTICS_PGPORT": "55499",
+        }
+    )
+    env.update(overrides)
+    return env
+
+
+def _run(repo: Path, *args: str, env=None, script: Path | None = None):
+    return subprocess.run(
+        ["bash", str(script or repo / "muse_handoff" / "mac" / "rebuild_sidecar.sh"), *args],
+        cwd=str(repo),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def test_stages_store_in_place_and_installs_snapshot(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"private seeds are used in place from {store / 'seeds'}" in proc.stdout
+    for name in PRIVATE_SEEDS:
+        dst = repo / "analytics" / "dbt" / "seeds" / name
+        assert dst.is_symlink(), name
+        assert dst.resolve() == (store / "seeds" / name).resolve()
+        assert (store / "seeds" / name).read_text(encoding="utf-8") == "church_id\n1\n"
+    assert (repo / "analytics" / "dbt" / "seeds" / "dedup_auto.csv").is_symlink()
+    manifest = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    assert not manifest.is_symlink()
+    assert manifest.read_bytes() == (store / "seeds" / "muse_manifest.csv").read_bytes()
+    assert (repo / "holyhub.db").read_bytes() == (store / "124-analytics" / "churches-snapshot.db").read_bytes()
+
+
+def test_second_run_is_idempotent(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    env = _env(tmp_path)
+    first = _run(repo, "--from", str(store), "--no-build", env=env)
+    assert first.returncode == 0, first.stdout + first.stderr
+    before = {p.name: p.read_bytes() for p in (repo / "analytics" / "dbt" / "seeds").iterdir()}
+    second = _run(repo, "--from", str(store), "--no-build", env=env)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "kept the existing holyhub.db (same snapshot)" in second.stdout
+    assert "analytics/dbt/seeds/muse_results.csv already linked" in second.stdout
+    assert "kept the existing muse_manifest.csv" in second.stdout
+    for path in (repo / "analytics" / "dbt" / "seeds").iterdir():
+        assert path.read_bytes() == before[path.name]
+
+
+def test_manifest_is_only_replaced_when_the_store_covers_more(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    dst = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    dst.write_text("church_id,name\n" + "".join(f"{i},x\n" for i in range(1, 10)), encoding="utf-8")
+    kept = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert "kept the existing muse_manifest.csv" in kept.stdout
+    assert dst.read_text(encoding="utf-8").count("\n") == 10
+
+    forced = _run(repo, "--from", str(store), "--no-build", "--force", env=_env(tmp_path))
+    assert forced.returncode == 0, forced.stdout + forced.stderr
+    assert "adopted the store's muse_manifest.csv" in forced.stdout
+    assert dst.read_bytes() == (store / "seeds" / "muse_manifest.csv").read_bytes()
+
+
+def test_dry_run_writes_nothing(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    proc = _run(repo, "--from", str(store), "--dry-run", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "would link analytics/dbt/seeds/muse_results.csv" in proc.stdout
+    assert "would adopt the store's muse_manifest.csv" in proc.stdout
+    assert "would install" in proc.stdout
+    assert "dry run complete; nothing was written" in proc.stdout
+    assert not (repo / "holyhub.db").exists()
+    assert list((repo / "analytics" / "dbt" / "seeds").iterdir()) == []
+
+
+def test_missing_store_names_the_setting(tmp_path):
+    repo = _repo(tmp_path)
+    proc = _run(repo, "--from", str(tmp_path / "nope"), env=_env(tmp_path))
+    assert proc.returncode == 1
+    assert "private store not found" in proc.stderr
+    assert "CHURCHMAP_PRIVATE_DIR" in proc.stderr
+
+
+def test_missing_private_seed_stops_before_writing(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    (store / "seeds" / "geocodes.csv").unlink()
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 1
+    assert "private seeds are missing" in proc.stderr
+    assert "geocodes.csv" in proc.stderr
+    assert not (repo / "holyhub.db").exists()
+
+
+def test_snapshot_receipt_mismatch_is_refused(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    _write_snapshot_receipt(store / "124-analytics" / "churches-snapshot.db", sha="0" * 64)
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 1
+    assert "snapshot sha256 does not match" in proc.stderr
+    assert not (repo / "holyhub.db").exists()
+
+
+def test_optional_state_trees_are_copied(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    (store / "124-analytics" / "returns" / "recheck").mkdir(parents=True)
+    (store / "124-analytics" / "returns" / "received.csv").write_text("file\n", encoding="utf-8")
+    (store / "124-analytics" / "returns" / "recheck" / "history.csv").write_text("row\n", encoding="utf-8")
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (repo / "muse_handoff" / "returns" / "received.csv").is_file()
+    assert (repo / "muse_handoff" / "returns" / "recheck" / "history.csv").is_file()
+
+
+def test_build_seeds_runs_when_returns_exist(tmp_path):
+    marker = tmp_path / "seeds-called.txt"
+    stub = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'
+    repo, store = _repo(tmp_path, python_stub=stub), _store(tmp_path)
+    (repo / "muse_handoff" / "returns" / "results_A.csv").write_text("church_id\n1\n", encoding="utf-8")
+    (repo / "analytics" / "scripts").mkdir(parents=True)
+    (repo / "analytics" / "scripts" / "build_seeds.py").write_text(
+        "import os, pathlib\n"
+        "pathlib.Path(os.environ['MARKER']).write_text(\n"
+        "    os.environ['CHURCHMAP_SEEDS_DIR'] + '|' + os.environ['CHURCHMAP_REGISTRY_DIR'],\n"
+        "    encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    proc = _run(repo, "--from", str(store), "--rebuild-seeds", "--no-db",
+                env=_env(tmp_path, MARKER=str(marker)))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "rebuilding the private seeds from the local returns" in proc.stdout
+    assert marker.read_text(encoding="utf-8") == (
+        f"{repo / 'analytics' / 'dbt' / 'seeds'}|{store / 'registries'}"
+    )
+
+
+def test_build_seeds_is_skipped_without_inputs(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    (repo / "analytics" / "scripts").mkdir(parents=True)
+    (repo / "analytics" / "scripts" / "build_seeds.py").write_text(
+        "raise SystemExit('build_seeds must not run')\n", encoding="utf-8"
+    )
+    proc = _run(repo, "--from", str(store), "--rebuild-seeds", "--no-db", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "no local returns/outbox yet" in proc.stdout
+
+
+def test_default_uses_the_store_seeds_and_does_not_run_build_seeds(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    (repo / "muse_handoff" / "returns" / "results_A.csv").write_text("church_id\n1\n", encoding="utf-8")
+    (repo / "analytics" / "scripts").mkdir(parents=True)
+    (repo / "analytics" / "scripts" / "build_seeds.py").write_text(
+        "raise SystemExit('build_seeds must not run by default')\n", encoding="utf-8"
+    )
+    proc = _run(repo, "--from", str(store), "--no-db", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "using the store's built private seeds" in proc.stdout
+
+
+def test_held_shared_lock_keeps_store_seeds(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    (repo / "muse_handoff" / "returns" / "results_A.csv").write_text("church_id\n1\n", encoding="utf-8")
+    (repo / "analytics" / "scripts").mkdir(parents=True)
+    (repo / "analytics" / "scripts" / "build_seeds.py").write_text(
+        "raise SystemExit('build_seeds must not run under a held lock')\n", encoding="utf-8"
+    )
+    env = _env(tmp_path)
+    assert (repo / "analytics" / ".venv" / "bin" / "python").exists()
+    lock = Path(env["CHURCHMAP_DRIVE"]) / ".churchmap-intake.lock"
+    lock.write_text(
+        "version=1\nstate=held\nhost=another-host\nstarted_at=2026-01-01T00:00:00Z\n"
+        f"epoch={int(__import__('time').time())}\npid=1\n",
+        encoding="utf-8",
+    )
+    proc = _run(repo, "--from", str(store), "--rebuild-seeds", "--no-db", env=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "shared intake lock is held; keeping the store's seeds" in proc.stdout
+
+
+def test_restore_from_bundle_delegates_the_private_store(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    proc = _run(repo, "--from", str(store), "--dry-run", env=_env(tmp_path),
+                script=repo / "muse_handoff" / "restore_from_bundle.sh")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "is the Drive private store; using muse_handoff/mac/rebuild_sidecar.sh" in proc.stdout
+    assert "dry run complete" in proc.stdout
+
+
+def test_intake_cycle_names_the_one_line_rebuild_command(tmp_path):
+    repo = _repo(tmp_path)
+    _copy_lf(INTAKE_CYCLE, repo / "muse_handoff" / "intake_cycle.sh")
+    _copy_lf(_ROOT / "muse_handoff" / "mac" / "intake_counts.py",
+             repo / "muse_handoff" / "mac" / "intake_counts.py")
+    # The Python stub makes the raw.churches probe fail, which is the empty-sidecar path.
+    venv = repo / "analytics" / ".venv" / "bin"
+    _write_exec(
+        venv / "python",
+        "#!/bin/sh\n"
+        "case \" $* \" in\n"
+        "  *' - '*) exit 2 ;;\n"
+        "esac\n"
+        "printf 'packages=0\\ningested=0\\nopen=0\\n'\n",
+    )
+    pgbin = tmp_path / "pgbin"
+    pgbin.mkdir()
+    _write_exec(pgbin / "pg_isready", "#!/bin/sh\nexit 0\n")
+    home = tmp_path / "home"
+    home.mkdir()
+    private = tmp_path / "private"
+    private.mkdir()
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    env = {
+        "HOME": str(home),
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "CHURCHMAP_INTAKE_ENV": str(home / "absent.env"),
+        "CHURCHMAP_PRIVATE_DIR": str(private),
+        "CHURCHMAP_DRIVE": str(drive),
+        "CHURCHMAP_PG_DIR": str(tmp_path / "pg"),
+        "CHURCHMAP_PG_BIN": str(pgbin),
+        "CHURCHMAP_PG_SOCKET": str(tmp_path / "pgsock"),
+        "ANALYTICS_PGPORT": "55499",
+        "CHURCHMAP_GIT_PUSH": "0",
+    }
+    proc = subprocess.run(
+        ["bash", str(repo / "muse_handoff" / "intake_cycle.sh")],
+        cwd=str(repo), env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (private / "intake.log").read_text(encoding="utf-8")
+    assert f"run: {repo}/muse_handoff/mac/rebuild_sidecar.sh" in log

@@ -5,7 +5,10 @@
 #
 # The bundle is expected at "My Drive/churchmap-private/" (the coordinator's
 # location) or "My Drive/churchmap-private-migration/" (the original handoff
-# name), next to CHURCHMAP_DRIVE. Only these gitignored state roots are copied:
+# name), next to CHURCHMAP_DRIVE. This script understands the old checkout-bundle
+# layout; for the current private store (seeds/, registries/, 124-analytics/) it
+# delegates to muse_handoff/mac/rebuild_sidecar.sh. Only these gitignored state
+# roots are copied from an old bundle:
 #
 #   muse_handoff/outbox/      package definitions and status.csv
 #   muse_handoff/returns/     received files, recheck history, receive stamps
@@ -80,6 +83,18 @@ fi
 if [[ ! -d $BUNDLE ]]; then
     say "restore: bundle is not a directory or .tar.gz: $BUNDLE"
     exit 1
+fi
+
+# 2026-12 private store layout (seeds/, registries/, 124-analytics/,
+# muse-pools-*) is not a checkout bundle. The Mac rebuild script knows that
+# layout; delegate instead of failing with "no church_map state found".
+if [[ -d $BUNDLE/seeds && -d $BUNDLE/registries ]]; then
+    say "restore: $BUNDLE is the Drive private store; using muse_handoff/mac/rebuild_sidecar.sh"
+    delegate=(--from "$BUNDLE")
+    ((DRY_RUN)) && delegate+=(--dry-run)
+    ((FORCE)) && delegate+=(--force)
+    ((BUILD == 0)) && delegate+=(--no-build)
+    exec "$REPO/muse_handoff/mac/rebuild_sidecar.sh" "${delegate[@]}"
 fi
 
 # The bundle may be the checkout itself, or wrap it in one folder.

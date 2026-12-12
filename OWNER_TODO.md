@@ -152,37 +152,40 @@ the quotes because the path contains spaces, and do **not** set
 `CHURCHMAP_RCLONE_REMOTE` at the same time. The headless rclone path takes
 precedence if both are configured.
 
-## 5. Restore private state (if the bundle exists)
+## 5. Build the sidecar from the private store
 
-The desktop worker leaves the private state at `My Drive/churchmap-private/`
-(the original name was `My Drive/churchmap-private-migration/`). Restore and
-rebuild. With rclone, first pull the optional private remote; it lands in the
-folder next to the mirror, where `restore_from_bundle.sh` already looks:
+The desktop keeps private data at `My Drive/churchmap-private/`. Its layout is
+`seeds/`, `registries/`, `124-analytics/` (the sanitized
+`churches-snapshot.db` that becomes `raw.churches`, plus the `returns/`,
+`outbox/` and `exports/` trees that `build_seeds` needs), `123/`, `127/`, `133/`
+and the `muse-pools-*` / `publish-*` archives. This is not the old checkout
+bundle, so a fresh Mac uses the rebuild script:
 
 ```bash
-/Users/agent/churchmap-intake/muse_handoff/mac/rclone_drive.sh pull
+/Users/agent/churchmap-intake/muse_handoff/mac/rebuild_sidecar.sh
 ```
 
-Then run the restore:
+With rclone, pull the private remote first (`rclone_drive.sh pull` copies it next
+to the mirror), then point at that folder:
 
 ```bash
-# rclone path: the private mirror next to CHURCHMAP_DRIVE_MIRROR
-/Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh \
-  --from /Volumes/data/code/churchmap-drive/churchmap-private --dry-run
-/Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh \
+/Users/agent/churchmap-intake/muse_handoff/mac/rebuild_sidecar.sh \
   --from /Volumes/data/code/churchmap-drive/churchmap-private
-
-# Google Drive for desktop path: --from is not needed
-/Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh --dry-run
-/Users/agent/churchmap-intake/muse_handoff/restore_from_bundle.sh
 ```
 
-It copies only `muse_handoff/outbox`, `muse_handoff/returns`,
-`analytics/dbt/seeds` and `analytics/exports`, plus the local SQLite directory
-snapshot `holyhub.db` if bundled. It ignores Postgres dumps (`*.dump`, `*.sql`)
-and never copies env files. It then runs `load_snapshot.py`, `build_seeds.py`
-and `dbt build --full-refresh`, which is how Postgres is rebuilt: there is no
-dump restore. If the bundle is absent the script exits 0 and stays ready.
+It links the store's five private seeds into `analytics/dbt/seeds` without copying
+them, adopts the store's current `muse_manifest.csv` when the checkout's is
+older, installs `124-analytics/churches-snapshot.db` as the gitignored
+`holyhub.db`, restores `124-analytics/{returns,outbox,exports}` locally, and runs
+`load_snapshot.py` plus `dbt build --full-refresh` over the cluster's Unix socket
+from the store's prebuilt seeds. `--rebuild-seeds` regenerates those seeds from
+the restored returns first (the intake cycle already does that after a delivery).
+It is idempotent; `--dry-run` prints the plan and `--no-build` stages files
+without Postgres.
+
+The old `restore_from_bundle.sh` still handles an old checkout bundle and
+delegates this private-store layout to the rebuild script. It ignores Postgres
+dumps (`*.dump`, `*.sql`) and never copies env files.
 
 ## 6. Dry run, then enable for real
 
