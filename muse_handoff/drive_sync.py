@@ -47,7 +47,11 @@ ROOT = HANDOFF.parent
 DRIVE = Path(os.environ.get("CHURCHMAP_DRIVE", "/mnt/g/My Drive/churchmap-handoff"))
 OUTBOX = HANDOFF / "outbox"
 RET = HANDOFF / "returns"
-STATUS = OUTBOX / "status.csv"  # master copy; mirrored read-only to the Drive root
+# Registries can live in the shared private store (CHURCHMAP_REGISTRY_DIR), e.g. on
+# Google Drive, so the desktop and the Mac mini read and write one status.csv and
+# received.csv.  Unset means the historical local paths.
+REGISTRY = Path(os.environ["CHURCHMAP_REGISTRY_DIR"]) if os.environ.get("CHURCHMAP_REGISTRY_DIR") else None
+STATUS = (REGISTRY / "status.csv") if REGISTRY else (OUTBOX / "status.csv")  # mirrored read-only to the Drive root
 STATUS_COLS = ["wp_id", "title", "state", "published_at", "started_at", "delivered_at", "ingested_at",
                "done_sha256", "note", "build_error"]
 RECEIVED_COLS = ["file", "wp_id", "received_at", "done_sha256"]
@@ -1032,10 +1036,16 @@ def write_feedback(wp_id: str, problems: list[str]) -> None:
     out.write_text(body, encoding="utf-8")
 
 
+def received_path() -> Path:
+    """received.csv beside status.csv when the registries live outside the repo."""
+    return (REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv")
+
+
 def record_received(entries: list[dict]) -> None:
-    rows = {r["file"]: r for r in read_csv(RET / "received.csv")}
+    path = received_path()
+    rows = {r["file"]: r for r in read_csv(path)}
     rows.update({e["file"]: e for e in entries})
-    write_csv(RET / "received.csv", RECEIVED_COLS, sorted(rows.values(), key=lambda r: r["file"]))
+    write_csv(path, RECEIVED_COLS, sorted(rows.values(), key=lambda r: r["file"]))
 
 
 def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
@@ -1210,6 +1220,13 @@ def geocode() -> str:
     return failed
 
 
+def _new_delivery(wp_dir: Path, status: dict[str, dict]) -> bool:
+    """True when this package has a DONE.md the registry has not handled yet."""
+    row = status.get(wp_dir.name)
+    done = wp_dir / "DONE.md"
+    return bool(row and done.exists() and row.get("done_sha256") != sha256(done))
+
+
 def cmd_pull(args) -> int:
     if not DRIVE.exists():
         raise SystemExit(f"Drive folder {DRIVE} not mounted")
@@ -1218,10 +1235,18 @@ def cmd_pull(args) -> int:
     for wp in args.again:  # forget the handled DONE.md so the same delivery is processed again
         if wp in status:
             status[wp]["done_sha256"] = ""
+    processed = 0
+    max_packages = getattr(args, "max_packages", 0)
     for wp_dir in sorted((DRIVE / "returns").glob("WP-*")):
         if not (wp_dir.is_dir() and WP_RE.match(wp_dir.name)):
             continue
+        new = _new_delivery(wp_dir, status)
+        if new and max_packages and processed >= max_packages:
+            print(f"reached --max-packages {max_packages}; the rest waits for the next run")
+            break
         print(f"{wp_dir.name}: {pull_package(wp_dir, status, recheck=not args.no_recheck)}")
+        if new:
+            processed += 1
     save_status(status)
     # Every accepted package not yet built in, including ones whose build failed before:
     # their DONE.md is already handled, so this is the only place they get retried.
@@ -1299,6 +1324,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-recheck", action="store_true")
     p.add_argument("--no-build", action="store_true")
     p.add_argument("--no-geocode", action="store_true", help="skip the Census step for addresses without a pin")
+    p.add_argument("--max-packages", type=int, default=0, metavar="N",
+                   help="process at most N new deliveries this run (0 = all); run again for the rest")
     p.add_argument("--again", nargs="*", default=[], metavar="WP-xxxx",
                    help="process these packages' current DONE.md again (after a rule change)")
     p.set_defaults(fn=cmd_pull)

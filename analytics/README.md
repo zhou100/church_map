@@ -76,24 +76,62 @@ staggered across metros, then the remaining places by the church count of their 
 group (the metro seed stops at 20) with the small-town tail last. It creates local `outbox/WP-xxxx/`
 packages.
 
-All remaining verification is queued from the 2026-12-12 build: **WP-0355–WP-1039, 102,362 rows**
-(102,324 no-website directory records and 38 re-checks). The earlier packages — websites,
-contact-only, Facebook leads and discovery — are already queued or ingested. The new packages stay
-in `outbox/` until published: Drive and Muse hold only a rolling window of about two days (≈20,000
-open rows), not the whole ~102k-row queue. [`muse_handoff/topup_queue.sh`](../muse_handoff/topup_queue.sh)
-publishes the next packages in queue order whenever fewer than that are open; the daily returns
-check runs it after `pull`:
+All remaining verification is queued and **published** from the 2026-12-12 build: **WP-0355–WP-1039,
+685 packages / 102,362 rows** (102,324 no-website directory records and 38 re-checks; the earlier
+packages — websites, contact-only, Facebook leads and discovery — are already queued or ingested).
+The owner measured Muse at 3,700 rows/hour with four 150-row verify packages in flight, so the
+whole queue is on Drive; the small rolling window is retired. `muse_handoff/topup_queue.sh` stays
+as the safety valve if a hard Drive/Muse limit ever appears:
 
 ```bash
-muse_handoff/topup_queue.sh              # fill the window up to ~20,000 open rows
+muse_handoff/topup_queue.sh              # fill a rolling window (default 20,000 open rows)
 muse_handoff/topup_queue.sh --dry-run    # show what it would publish, change nothing
-MUSE_OPEN_ROWS_TARGET=25000 muse_handoff/topup_queue.sh
+MUSE_OPEN_ROWS_TARGET=50000 muse_handoff/topup_queue.sh
 ```
+
+### Incremental intake
+
+`drive_sync.py pull` is incremental: it processes only packages whose `DONE.md` has not been handled
+yet, so it can run every few hours instead of once a day. The wrapper starts the local Postgres,
+takes the private Drive lock and runs one pass:
+
+```bash
+muse_handoff/intake_incremental.sh                    # pull + re-check + rebuild + geocode
+muse_handoff/intake_incremental.sh --max-packages 40  # bounded pass, run again for the rest
+muse_handoff/intake_incremental.sh --no-geocode       # skip the Census step
+```
+
+The source re-check runs at `CHURCHMAP_RECHECK_HOSTS` distinct hosts in parallel (default 48),
+still one request per host every 2 s. Measured on 2026-12-12: 300 rows in ~41 s (~26k rows/hour at
+48 hosts); validation is ~0.05 s per 150-row file; `build_seeds.py` 5 s; dbt full refresh ~70 s.
 
 The DeepSeek verifier harness ([`scripts/deepseek_pilot/`](../scripts/deepseek_pilot/README.md))
 is **standby only**: the owner decision of 2026-12-12 sends all church verification to Muse and
 drops the DeepSeek and agy bulk lanes. Keep the harness in place for an emergency or a
 measurement, do not publish its scratch output, and do not run it as a production lane.
+
+### Private store on Google Drive
+
+Owner decision 2026-12-12: the private data lives permanently at `My Drive/churchmap-private/` on
+the Google Drive mirrored at `/mnt/g`, **outside** `churchmap-handoff` so Muse cannot read it.
+Layout:
+
+- `123/`, `127/`, `133/`, `muse-pools-*/` — the moved `~/churchmap-private` inputs;
+- `seeds/` — the private dbt seeds (`muse_results.csv`, `muse_candidates.csv`, `source_checks.csv`,
+  `quality_reviews.csv`, `geocodes.csv`);
+- `registries/` — `status.csv`, `received.csv`, `dispatch_history.jsonl`, `manifests/`;
+- `intake.lock` and `MANIFEST.txt`.
+
+[`muse_handoff/private_env.sh`](../muse_handoff/private_env.sh) exports the paths:
+
+- `CHURCHMAP_PRIVATE_DIR` — the private inputs root (the Drive folder);
+- `CHURCHMAP_SEEDS_DIR` — the private dbt seeds dir;
+- `CHURCHMAP_REGISTRY_DIR` — the registry dir holding `status.csv` / `received.csv`.
+
+`drive_sync.py` and `build_seeds.py` honor the seed and registry variables; on the desktop the
+private seed and registry files are symlinks into the Drive store, so the historical repo paths keep
+working. The local analytics Postgres is rebuilt from the seeds with `dbt build --full-refresh`, so
+no pg_dump is kept.
 
 What `pull` does:
 - It reads a package only after Muse writes `DONE.md`, and only if every listed file matches its sha256.

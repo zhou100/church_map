@@ -35,14 +35,17 @@ from datetime import datetime, timedelta
 import csv
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SEEDS = ROOT / "analytics" / "dbt" / "seeds"
+SEEDS = Path(os.environ.get("CHURCHMAP_SEEDS_DIR", str(ROOT / "analytics" / "dbt" / "seeds")))
 HANDOFF = ROOT / "muse_handoff"
 EXPORTS = ROOT / "analytics" / "exports"  # geocoding files (gitignored)
+# Registries (status.csv / received.csv) can live in the shared private store.
+REGISTRY = Path(os.environ["CHURCHMAP_REGISTRY_DIR"]) if os.environ.get("CHURCHMAP_REGISTRY_DIR") else None
 
 sys.path.insert(0, str(HANDOFF))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -91,7 +94,7 @@ def package_files(kind: str) -> list[tuple[str, str]]:
 def received_at(fname: str) -> str:
     if fname in RECEIVED_AT:
         return RECEIVED_AT[fname]
-    path = RET / "received.csv"
+    path = (REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv")
     if path.exists():
         with path.open(encoding="utf-8") as f:
             for r in csv.DictReader(f):

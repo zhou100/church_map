@@ -56,7 +56,8 @@ from backend.osm.fields import FIELDS, FIELD_COLUMNS, GATED_FIELDS, plan_fills
 from backend.osm.match import DEFAULT_THRESHOLD, OsmIndex, anchor_node_id, element_name, match_church, \
     resolve_shared_elements
 
-DEFAULT_PRIVATE_DIR = Path.home() / "churchmap-private" / "133"
+DEFAULT_PRIVATE_DIR = Path(os.environ.get("CHURCHMAP_PRIVATE_DIR",
+                                          str(Path.home() / "churchmap-private"))) / "133"
 DEFAULT_ENV_FILE = Path.home() / ".config" / "churchmap" / "prod.env"
 DEFAULT_REVIEW_PER_STRATUM = 2
 DEFAULT_SEED = 133
