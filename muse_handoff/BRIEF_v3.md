@@ -2,6 +2,11 @@
 
 **This file replaces `BRIEF_v2.md` and `BRIEF_FB_pass.md`.** It holds every rule in one place. Rules that are new in v3 are marked **[v3]**.
 
+> **v3.8 (2026-12-12, owner decisions from Muse's capacity answer in issue #145 §2 and §4).** Marked **[v3.8]**:
+> - **Facebook is optional in pass one, and now it has its own queue.** A row whose only remaining evidence would be its Facebook Page is **not** unresolved-final: write `facebook lead` in `notes` and keep `status = unresolved`. We route those rows to a targeted second pass. Any Page fact you do report still follows F1–F6 (A2 stays optional).
+> - **A search extract of the exact URL can be cited.** Text your search tool read from the **exact cited page** is accepted when our re-check finds the excerpt on that URL, because the checker is the gate (`recheck_sources.py`). Disclose it per row in `notes`: `excerpt read from search extract of <url>`. We count those rows on intake. A search-results title, another site's snippet, a paraphrase, or a page you did not fetch is still not a source (N9 applies).
+> - **Package sizes and the in-flight limit are operational:** up to 4 packages at a time (6 for homogeneous `verify` batches), `verify`/`recheck` 100–150 rows, `find` about 50, worship/service confirms up to 300. Details are in `README_FOR_MUSE.md`.
+>
 > **v3.7 (2026-11-25). Facebook is optional; applies to WP-0049, WP-0050 and every later package.** Marked **[v3.7]**:
 > - Our own crawler now reads the websites of congregations that have one, so the deep search no longer has to include Facebook. **A2 is optional**: open the church's Facebook Page when it helps (a site with no dated activity, a congregation with no site), not as a required step.
 > - `unresolved` still needs the full **site** search first (A1: events, news, sermons, bulletin). The `activity checked:` line keeps its four site keys; `facebook=` is now optional (A4).
@@ -117,7 +122,7 @@ Every row, discovery or verification, goes through this search. It is required, 
   - **sermons**: sermons, messages, media, podcast, watch, livestream (the newest sermon date);
   - **bulletin**: weekly bulletin or worship folder (PDFs count, including ones on the parish's bulletin host such as ecatholic or discovermass);
   - **visit**: plan your visit, contact, about, ministries, children/kids/family.
-- **A2. The church's Facebook Page** (F1). **[v3.7] Optional.** Open it when it helps: the site has no dated activity, or the congregation has no site. Then read the Page's own newest posts, its events, and its About section; if the site links no Page, search Facebook for the church name and city.
+- **A2. The church's Facebook Page** (F1). **[v3.7] Optional.** Open it when it helps: the site has no dated activity, or the congregation has no site. Then read the Page's own newest posts, its events, and its About section; if the site links no Page, search Facebook for the church name and city. **[v3.8]** If the Page is the only remaining evidence, do not leave the row unresolved-final: write `facebook lead` in `notes` and we route it to a targeted second pass.
 - **A3. Dated evidence** means a date tied to the congregation's activity: an event date, a sermon date, a bulletin date, a post date, a "posted on" or "updated" date on a news item. Not a copyright footer year, not a date in a URL alone. It must be within 12 months of `checked_at`. Cite that exact page as `status_source_url` and copy the date into `status_excerpt` verbatim (for example `Sunday, September 14, 2026 · Fall Kickoff Picnic`).
   - **[v3.5]** The excerpt is text a reader sees on the page. Never a metadata timestamp (JSON-LD `datePublished`, `<meta>` tags, sitemap `lastmod`, anything like `2026-09-18T19:18:23`); never a prefix you added such as `Published:`.
   - **[v3.5]** Cite the stable page: the event's own page, the post, the sermon page, the bulletin PDF. A homepage's "upcoming" box changes weekly, so a date on it is often gone when we check.
@@ -256,4 +261,4 @@ python3 -I muse_handoff/validate_returns.py C_main muse_handoff/returns/results_
 python3 -I muse_handoff/validate_returns.py ALL - muse_handoff/returns/new_candidates_CN.csv --received-at <UTC>
 ```
 
-Beyond these mechanical checks, before anything is published we re-open every non-Facebook source URL and confirm the excerpt is on that page.
+Beyond these mechanical checks, before anything is published we re-open every non-Facebook source URL and confirm the excerpt is on that page. **[v3.8]** An excerpt you read from a search extract of the exact cited URL passes when this check finds it on that page; disclose it per row in `notes` and we count it on intake.

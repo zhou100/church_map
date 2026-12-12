@@ -160,10 +160,12 @@ CAND_COLS = [
 # its address).
 # L-045: same name, website, ZIP, city and matched address as a directory church, once the
 # WP-0059 identity re-check corrected its address (same dbt test; owner decision 2026-12-11).
+# WP0021-058: same name and display address as directory church 25462 once WP-0053's
+# verified address joined it (same dbt test; surfaced by the 2026-12-11 geocode refresh).
 CANDIDATE_DUPLICATES = {"CN-025": "78022", "C-030": "76688", "C-064": "77437",
                         "WP0026-004": "76313", "WP0026-026": "76294",
                         "WP0028-015": "76396", "WP0028-017": "78028", "WP0028-018": "77612",
-                        "L-045": "77752"}
+                        "L-045": "77752", "WP0021-058": "25462"}
 CANDIDATE_DUPLICATES_BY_NAME = {("B", "Bridge City Church"): "76692"}
 # A candidate found again after its first candidate was published (source = 'muse'
 # in production, so not a directory church_id): the later one points at the first.

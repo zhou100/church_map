@@ -91,6 +91,18 @@ def read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
+SEARCH_EXTRACT_RE = re.compile(r"search[ -]extract", re.I)
+
+
+def count_search_extract_rows(path: Path) -> int:
+    """Rows whose facts were read from a search extract of the exact cited URL (v3.8).
+
+    The citation is allowed because the source re-check is the gate; this count is
+    reported on intake so the owner can see how much of a delivery rests on it.
+    """
+    return sum(1 for r in read_csv(path) if SEARCH_EXTRACT_RE.search(r.get("notes") or ""))
+
+
 def write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
     """Write via a temp file and rename, so Drive never syncs a half-written file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -187,7 +199,7 @@ def known_congregations(state: str, cities: list[str], db: Path, seeds: Path) ->
 
 DISCOVERY_TASK = """# {wp_id} — find congregations: {title}
 
-**Rules:** `reference/BRIEF_v3.md` (v3.7) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
+**Rules:** `reference/BRIEF_v3.md` (v3.8) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
 
 ## What
 
@@ -260,7 +272,7 @@ def cmd_new_discovery(args) -> int:
 
 LEADS_TASK = """# {wp_id} — check leads: {title}
 
-**Rules:** `reference/BRIEF_v3.md` (v3.7) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
+**Rules:** `reference/BRIEF_v3.md` (v3.8) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
 
 ## What
 
@@ -339,7 +351,7 @@ FIX_INPUT_COLS = ["subject_type", "subject_id", "name", "city", "official_url", 
 
 SERVICE_FIX_TASK = """# {wp_id} — re-quote service times: {title}
 
-**Rules:** `reference/BRIEF_v3.md` (v3.7) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
+**Rules:** `reference/BRIEF_v3.md` (v3.8) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
 {note}
 ## What
 
@@ -449,7 +461,7 @@ REFERENCE_ALIASES = {"subject_id": "church_id", "street_address": "address", "kn
 
 VERIFY_TASK = """# {wp_id} — verify directory records: {title}
 
-**Rules:** `reference/BRIEF_v3.md` (v3.7) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
+**Rules:** `reference/BRIEF_v3.md` (v3.8) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
 {note}
 ## What
 
@@ -600,7 +612,7 @@ RECHECK_INPUT_COLS = ["candidate_ref", "origin_task", "candidate_name", "current
 
 RECHECK_TASK = """# {wp_id} — re-check unresolved congregations: {title}
 
-**Rules:** `reference/BRIEF_v3.md` (v3.7) applies in full, **section A above all**. How to pick up and deliver: `README_FOR_MUSE.md`.
+**Rules:** `reference/BRIEF_v3.md` (v3.8) applies in full, **section A above all**. How to pick up and deliver: `README_FOR_MUSE.md`.
 
 ## What
 
@@ -1135,6 +1147,10 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
             return "waiting: source re-check failed; will retry"
     if partial:
         notes.append("partial delivery; queue the rest")
+    extract_rows = sum(count_search_extract_rows(p) for p in staged
+                       if p.name.rsplit("_", 1)[0] in ("results", "new_candidates"))
+    if extract_rows:
+        notes.append(f"{extract_rows} row(s) cite a search extract of the exact URL; the re-check gates them")
     # Accepted, but "ingested" only once seeds and dbt have been rebuilt with it (cmd_pull).
     row.update(state="pending_build", done_sha256=done_sha, note="; ".join(notes))
     fb = DRIVE / "feedback" / f"{wp_id}.md"

@@ -2,7 +2,7 @@
 
 This folder is a work queue. We put work packages in `outbox/`. You do them and put the results in `returns/`. Nobody needs to send a message for work to move: we check this folder several times a day.
 
-**All research rules are in `reference/BRIEF_v3.md` (v3.7) and still apply.** v3.3 makes the deeper search in its section A required: events, news, sermons and bulletins, before any row is `unresolved`. **v3.7 makes the Facebook Page optional** (A2): open it when it helps, not as a required step. v3.4 adds the directory sweep (S5, D12): discovery starts from the churchfinder.com and church.oursweb.net listings for each city. v3.5 (from WP-0034) says what we can verify: a dated quote is visible page text on a stable page, never a metadata timestamp or a video channel, and a Facebook excerpt is the post's own words. This file covers only how work moves through the folder.
+**All research rules are in `reference/BRIEF_v3.md` (v3.8) and still apply.** v3.3 makes the deeper search in its section A required: events, news, sermons and bulletins, before any row is `unresolved`. **v3.7 makes the Facebook Page optional** (A2): open it when it helps, not as a required step. v3.4 adds the directory sweep (S5, D12): discovery starts from the churchfinder.com and church.oursweb.net listings for each city. v3.5 (from WP-0034) says what we can verify: a dated quote is visible page text on a stable page, never a metadata timestamp or a video channel, and a Facebook excerpt is the post's own words. **v3.8** lets you cite text your search tool read from the exact cited URL when our re-check finds it on that page (disclose it per row), and routes rows that need their Page to a targeted second pass instead of leaving them unresolved-final. This file covers only how work moves through the folder.
 
 ## Who writes where
 
@@ -24,7 +24,25 @@ Never edit, move, or delete files outside `returns/`. Never delete anything in `
 3. Read `outbox/WP-xxxx/TASK.md`. It names the inputs, the output files, the `task` value, and the `candidate_ref` prefix.
 4. When a package is delivered, take the next one. **Don't wait for us.** Stop when no package is `queued` or `needs_fix`.
 
-You may work on up to two packages at a time.
+## How many packages, and how big
+
+You may work on **up to four packages at a time**. You may run **six** when they are all `verify` or `recheck` batches of the same kind, so parallel work stays on the same sites. The queue is ordered by evidence likelihood within each metro and staggered across metros, so consecutive packages should not share a host; if two packages you hold both need the same site, take one site at a time.
+
+Packages are sized for that limit:
+
+| Package | Rows |
+|---|---:|
+| `verify` and `recheck` | 100–150 |
+| `find` (D12 directory sweep) | about 50 |
+| `worship-location` and `service-times` confirms | up to 300 (one fact per row) |
+
+## Facebook is a second pass
+
+Facebook is optional in pass one (A2). If a row's only remaining evidence is its Facebook Page, write `facebook lead` in `notes` and leave `status = unresolved`. We route those rows to a targeted second pass; they are not unresolved-final. A Page fact you do report still follows F1–F6.
+
+## Citations from a search extract
+
+If your search tool read the text of the **exact cited URL**, you may cite it: our re-check is the gate, and it passes only when the excerpt is on that page. Disclose it in the row's `notes` (`excerpt read from search extract of <url>`), and we count these rows on intake. A snippet from another site, a paraphrase, or a page you never fetched is still not a source (N9).
 
 ## Delivering
 

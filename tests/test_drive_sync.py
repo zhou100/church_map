@@ -617,9 +617,18 @@ def test_only_discovery_packages_from_wp0020_are_held_to_the_sweep(tmp_path, mon
 def test_the_discovery_template_asks_for_the_sweep():
     text = ds.DISCOVERY_TASK.format(wp_id="WP-0099", task="WP0099", title="t", city_rows="| A | 1 |", known_n=1,
                                     known_sha="x", note="")
-    assert "(v3.7)" in text and "churchfinder.com" in text and "church.oursweb.net" in text
+    assert "(v3.8)" in text and "churchfinder.com" in text and "church.oursweb.net" in text
     assert "churchfinder: listed N" in text and "church_directory" in text
     assert "unresearched U" in text and "every page" in text
+
+
+def test_search_extract_rows_are_counted(tmp_path):
+    f = tmp_path / "results_WP0001.csv"
+    f.write_text("church_id,notes\n"
+                 "1,excerpt read from search extract of https://example.org\n"
+                 "2,plain\n"
+                 "3,search-extract\n", encoding="utf-8")
+    assert ds.count_search_extract_rows(f) == 2
 
 
 # --- v3.6 D12: no directory listing left unresearched below the cap ----------------------
