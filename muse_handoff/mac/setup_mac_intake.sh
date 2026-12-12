@@ -32,6 +32,11 @@ LOG_DIR="$HOME/Library/Logs"
 PATH_VALUE="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH="$PATH_VALUE:${PATH:-}"
 
+PG_TARGET_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pg_target.sh"
+[[ -r $PG_TARGET_LIB ]] || { printf 'ERROR: missing %s (update the checkout)\n' "$PG_TARGET_LIB" >&2; exit 1; }
+# shellcheck source=muse_handoff/mac/pg_target.sh
+. "$PG_TARGET_LIB"
+
 missing=()
 say() { printf '%s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
@@ -109,26 +114,38 @@ if [[ -n $PG_BIN && -x $PG_BIN/initdb && -x $PG_BIN/pg_ctl ]]; then
         "$PG_BIN/initdb" -D "$PG_DIR" -U "$PG_USER" --auth=trust -E UTF8 >/dev/null \
             || die "initdb failed"
     fi
-    if ! "$PG_BIN/pg_isready" -h "$PG_HOST" -p "$PG_PORT" -q 2>/dev/null; then
-        say "Starting Postgres on $PG_HOST:$PG_PORT"
+    PG_SOCKET=""
+    if PG_SOCKET="$(churchmap_pg_socket "$PG_DIR" "$PG_PORT")"; then :; else PG_SOCKET=""; fi
+    PG_TARGET_HOST="${PG_SOCKET:-$PG_HOST}"
+    if ! churchmap_run_timeout 3 "$PG_BIN/pg_isready" -h "$PG_TARGET_HOST" -p "$PG_PORT" \
+            -t 3 -q 2>/dev/null; then
+        say "Starting Postgres on 127.0.0.1:$PG_PORT (socket $PG_DIR)"
         "$PG_BIN/pg_ctl" -D "$PG_DIR" -l "$PG_DIR/server.log" -w \
-            -o "-p $PG_PORT -k $PG_DIR -c listen_addresses=$PG_HOST" start >/dev/null \
+            -o "-p $PG_PORT -k $PG_DIR -c listen_addresses=127.0.0.1" start >/dev/null \
             || warn "pg_ctl start failed; see $PG_DIR/server.log"
+        # A fresh start creates the socket; use it for the probes below.
+        if PG_SOCKET="$(churchmap_pg_socket "$PG_DIR" "$PG_PORT")"; then :; else PG_SOCKET=""; fi
+        PG_TARGET_HOST="${PG_SOCKET:-$PG_HOST}"
     fi
-    if "$PG_BIN/pg_isready" -h "$PG_HOST" -p "$PG_PORT" -q 2>/dev/null; then
-        if ! "$PG_BIN/psql" -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc \
+    if churchmap_run_timeout 3 "$PG_BIN/pg_isready" -h "$PG_TARGET_HOST" -p "$PG_PORT" \
+            -t 3 -q 2>/dev/null; then
+        if ! churchmap_run_timeout 10 "$PG_BIN/psql" -h "$PG_TARGET_HOST" -p "$PG_PORT" \
+                -U "$PG_USER" -d postgres -tAc \
                 "select 1 from pg_roles where rolname = '$PG_USER'" 2>/dev/null | grep -q 1; then
-            "$PG_BIN/psql" -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -c \
+            churchmap_run_timeout 10 "$PG_BIN/psql" -h "$PG_TARGET_HOST" -p "$PG_PORT" \
+                -U "$PG_USER" -d postgres -c \
                 "create role $PG_USER login" >/dev/null || warn "could not create role $PG_USER"
         fi
-        if ! "$PG_BIN/psql" -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc \
+        if ! churchmap_run_timeout 10 "$PG_BIN/psql" -h "$PG_TARGET_HOST" -p "$PG_PORT" \
+                -U "$PG_USER" -d postgres -tAc \
                 "select 1 from pg_database where datname = '$PG_DB'" 2>/dev/null | grep -q 1; then
-            "$PG_BIN/createdb" -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" "$PG_DB" \
+            churchmap_run_timeout 10 "$PG_BIN/createdb" -h "$PG_TARGET_HOST" -p "$PG_PORT" \
+                -U "$PG_USER" "$PG_DB" \
                 || warn "could not create database $PG_DB"
         fi
-        say "Postgres ready: $PG_USER@$PG_HOST:$PG_PORT/$PG_DB (trust on loopback only)"
+        say "Postgres ready: $PG_USER@$PG_TARGET_HOST:$PG_PORT/$PG_DB (trust on loopback only)"
     else
-        missing+=("Postgres not running on $PG_HOST:$PG_PORT (see $PG_DIR/server.log)")
+        missing+=("Postgres not running on $PG_TARGET_HOST:$PG_PORT (see $PG_DIR/server.log)")
     fi
 else
     missing+=("postgresql@16 binaries (owner runs muse_handoff/mac/setup_owner_brew.sh)")
@@ -151,11 +168,15 @@ if [[ ! -f $INTAKE_ENV ]]; then
 # CHURCHMAP_DRIVE="\$HOME/Library/CloudStorage/GoogleDrive-<account>/My Drive/churchmap-handoff"
 CHURCHMAP_HOME="$APP_HOME"
 CHURCHMAP_PRIVATE_DIR="\$HOME/churchmap-private"
-ANALYTICS_PGHOST="$PG_HOST"
 ANALYTICS_PGPORT="$PG_PORT"
 ANALYTICS_PGUSER="$PG_USER"
 ANALYTICS_PGDATABASE="$PG_DB"
-ANALYTICS_DATABASE_URL="postgresql://$PG_USER@$PG_HOST:$PG_PORT/$PG_DB"
+# The intake reaches Postgres through the cluster's Unix socket. That avoids
+# the launchd TCP/Local Network stall; the server still listens on loopback.
+CHURCHMAP_PG_SOCKET="$PG_DIR"
+# Leave ANALYTICS_PGHOST and ANALYTICS_DATABASE_URL unset so the socket wins.
+# ANALYTICS_PGHOST="$PG_HOST"
+# ANALYTICS_DATABASE_URL="postgresql://$PG_USER@$PG_HOST:$PG_PORT/$PG_DB"
 BACKEND_URL="https://churchmap-api.onrender.com"
 # CHURCHMAP_TOPUP_BELOW=12
 # CHURCHMAP_PG_BIN="$PG_BIN"

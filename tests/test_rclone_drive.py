@@ -17,6 +17,7 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[1]
 RCLONE_DRIVE = _ROOT / "muse_handoff" / "mac" / "rclone_drive.sh"
+PG_TARGET = _ROOT / "muse_handoff" / "mac" / "pg_target.sh"
 INTAKE_CYCLE = _ROOT / "muse_handoff" / "intake_cycle.sh"
 COUNTS = _ROOT / "muse_handoff" / "mac" / "intake_counts.py"
 DESKTOP_PULL = _ROOT / "muse_handoff" / "drive_pull_hourly.sh"
@@ -127,6 +128,7 @@ def _stage_repo(tmp_path):
     (repo / "muse_handoff" / "mac").mkdir(parents=True)
     shutil.copy2(INTAKE_CYCLE, repo / "muse_handoff" / "intake_cycle.sh")
     shutil.copy2(RCLONE_DRIVE, repo / "muse_handoff" / "mac" / "rclone_drive.sh")
+    shutil.copy2(PG_TARGET, repo / "muse_handoff" / "mac" / "pg_target.sh")
     shutil.copy2(COUNTS, repo / "muse_handoff" / "mac" / "intake_counts.py")
     (repo / "muse_handoff" / "intake_cycle.sh").chmod(0o755)
     (repo / "muse_handoff" / "mac" / "rclone_drive.sh").chmod(0o755)

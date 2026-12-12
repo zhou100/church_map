@@ -81,6 +81,12 @@ log() {
     printf '%s\n' "$line" >&2
 }
 
+# One durable line per pipeline step, written when the step starts. If a step
+# ever hangs again, the last line in $PRIVATE/intake.log names it.
+step() {
+    log "step $1: ${2:-starting}"
+}
+
 write_summary() {
     local status=$1 pulled=$2 ingested=$3 open=$4 approved=$5 written=$6 note=$7
     [[ -f $SUMMARY ]] || printf 'utc,status,pulled,ingested,open,approved,written,note\n' >"$SUMMARY"
@@ -106,7 +112,7 @@ else
     LOCK_FILE="$PRIVATE/.intake.lock"
 fi
 
-# shellcheck disable=SC2317  # invoked by the EXIT trap
+# shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap (SC2329 is 0.11's name)
 release_lock() {
     if ((REMOTE_LOCK_OWNED == 1)) && [[ -n $RCLONE_REMOTE && -x $RCLONE_DRIVE ]]; then
         "$RCLONE_DRIVE" lock-release >>"$LOG" 2>&1 || true
@@ -196,6 +202,7 @@ if [[ -n $RCLONE_REMOTE ]]; then
         exit 1
     fi
     REMOTE_LOCK_OWNED=1
+    step pull "rclone $RCLONE_REMOTE -> $MIRROR"
     log "pull: rclone $RCLONE_REMOTE -> $MIRROR"
     if ! "$RCLONE_DRIVE" pull >>"$LOG" 2>&1; then
         log "pull: rclone pull failed; see $LOG"
@@ -205,6 +212,7 @@ if [[ -n $RCLONE_REMOTE ]]; then
 fi
 
 # --- preflight -------------------------------------------------------------
+step preflight "checking Drive, virtualenv and helpers"
 DRIVE="${CHURCHMAP_DRIVE:-}"
 if [[ -z $DRIVE ]]; then
     log "skip: CHURCHMAP_DRIVE is not set (see OWNER_TODO.md)"
@@ -241,29 +249,88 @@ if [[ -z $PG_BIN ]]; then
     fi
 fi
 
-pg_ready() {
-    [[ -n $PG_BIN && -x $PG_BIN/pg_isready ]] && "$PG_BIN/pg_isready" -h "$PGHOST" -p "$PGPORT" -q 2>/dev/null
+# Client connections (pg_isready, psycopg, dbt) prefer the cluster's Unix
+# socket on macOS; the server itself still listens on loopback only.
+PG_TARGET_LIB="$REPO/muse_handoff/mac/pg_target.sh"
+if [[ ! -r $PG_TARGET_LIB ]]; then
+    log "error: $PG_TARGET_LIB is missing (update the checkout)"
+    write_summary "failed" 0 0 0 0 0 "pg-target-helper-missing"
+    exit 1
+fi
+# shellcheck source=muse_handoff/mac/pg_target.sh
+. "$PG_TARGET_LIB"
+
+PG_SOCKET=""
+PG_TARGET_HOST="$PGHOST"
+
+# Re-run after a start: a freshly started cluster creates the socket file that
+# the macOS default detection looks for.
+resolve_pg_socket() {
+    PG_SOCKET=""
+    PG_TARGET_HOST="$PGHOST"
+    if PG_SOCKET="$(churchmap_pg_socket "$PGDATA" "$PGPORT")"; then
+        PG_TARGET_HOST="$PG_SOCKET"
+    fi
 }
+
+# pg_isready's own -t 3 plus a shell-level watchdog: a launchd hang becomes a
+# logged skip instead of a multi-minute stall.
+pg_ready() {
+    [[ -n $PG_BIN && -x $PG_BIN/pg_isready ]] || return 1
+    local rc
+    churchmap_run_timeout 3 "$PG_BIN/pg_isready" -h "$PG_TARGET_HOST" \
+        -p "$PGPORT" -t 3 -q 2>/dev/null
+    rc=$?
+    if ((rc == 124)); then
+        log "pg: pg_isready on $PG_TARGET_HOST:$PGPORT timed out after 3s; treating it as not ready"
+    fi
+    return "$rc"
+}
+
+resolve_pg_socket
+if [[ -n $PG_SOCKET ]]; then
+    step pg "probing Unix socket $PG_SOCKET on port $PGPORT"
+else
+    step pg "probing TCP $PGHOST:$PGPORT"
+fi
 
 if ! pg_ready; then
     if [[ -n $PG_BIN && -x $PG_BIN/pg_ctl && -d $PGDATA ]]; then
-        log "starting local Postgres on $PGHOST:$PGPORT"
+        # The socket is only -k. listen_addresses stays loopback and never
+        # receives the socket path.
+        log "pg: starting local Postgres on 127.0.0.1:$PGPORT (socket dir $PGDATA)"
         "$PG_BIN/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" \
-            -o "-p $PGPORT -k $PGDATA -c listen_addresses=$PGHOST" start >>"$LOG" 2>&1 || true
-        for _ in $(seq 1 30); do
+            -o "-p $PGPORT -k $PGDATA -c listen_addresses=127.0.0.1" start >>"$LOG" 2>&1 || true
+        deadline=$((SECONDS + 30))
+        while ((SECONDS < deadline)); do
+            # The socket file appears a moment after pg_ctl returns; re-resolve
+            # each pass so the retries never keep probing TCP.
+            resolve_pg_socket
             pg_ready && break
             sleep 1
         done
     fi
 fi
 if ! pg_ready; then
-    log "skip: local Postgres is not ready on $PGHOST:$PGPORT (run setup_mac_intake.sh)"
+    log "skip: local Postgres is not ready on ${PG_SOCKET:-$PGHOST}:$PGPORT (run setup_mac_intake.sh)"
     write_summary "skipped" 0 0 0 0 0 "postgres-missing"
     exit 0
 fi
 
-export ANALYTICS_DATABASE_URL="${ANALYTICS_DATABASE_URL:-postgresql://${ANALYTICS_PGUSER:-analytics}@$PGHOST:$PGPORT/${ANALYTICS_PGDATABASE:-churchmap_analytics}}"
-if ! "$PY" - "$ANALYTICS_DATABASE_URL" <<'PY' >>"$LOG" 2>&1
+if [[ -n $PG_SOCKET ]]; then
+    if [[ -z ${ANALYTICS_DATABASE_URL:-} ]]; then
+        ANALYTICS_DATABASE_URL="$(churchmap_pg_url "$PG_SOCKET" \
+            "${ANALYTICS_PGUSER:-analytics}" "${ANALYTICS_PGDATABASE:-churchmap_analytics}" \
+            "$PGPORT")"
+        log "pg: using Unix socket $PG_SOCKET for pg_isready, psycopg and dbt"
+    else
+        log "pg: using Unix socket $PG_SOCKET for pg_isready and dbt (ANALYTICS_DATABASE_URL is set in the environment)"
+    fi
+else
+    ANALYTICS_DATABASE_URL="${ANALYTICS_DATABASE_URL:-postgresql://${ANALYTICS_PGUSER:-analytics}@$PGHOST:$PGPORT/${ANALYTICS_PGDATABASE:-churchmap_analytics}}"
+fi
+export ANALYTICS_DATABASE_URL
+if ! churchmap_run_timeout 15 "$PY" - "$ANALYTICS_DATABASE_URL" <<'PY' >>"$LOG" 2>&1
 import sys
 import psycopg
 
@@ -272,7 +339,7 @@ with psycopg.connect(sys.argv[1], connect_timeout=5) as con:
         raise SystemExit(2)
 PY
 then
-    log "skip: sidecar database is not initialised (run restore_from_bundle.sh or load_snapshot.py)"
+    log "skip: sidecar database is not initialised or the probe timed out (run restore_from_bundle.sh or load_snapshot.py)"
     write_summary "skipped" 0 0 0 0 0 "database-uninitialised"
     exit 0
 fi
@@ -286,6 +353,10 @@ before_packages=$(get_count "$before" packages)
 before_ingested=$(get_count "$before" ingested)
 
 # --- 1-2. pull, validate, ingest ------------------------------------------
+if [[ -z $RCLONE_REMOTE ]]; then
+    step pull "local Drive $CHURCHMAP_DRIVE (no rclone)"
+fi
+step ingest "validating and ingesting delivered returns"
 log "pull: starting"
 pull_rc=0
 if [[ -n ${CHURCHMAP_INTAKE_CMD:-} ]]; then
@@ -325,10 +396,21 @@ log "pull: packages +$pulled, ingested +$ingested, open work ${open_work:-0}"
 
 # --- 3. dbt ----------------------------------------------------------------
 today="$(TZ=America/Los_Angeles date +%F)"
-log "dbt: build (as_of_date=$today)"
-if ! DBT_PROFILES_DIR="$REPO/analytics/dbt" "$DBT" build \
-        --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
-        --vars "{as_of_date: '$today'}" >>"$LOG" 2>&1; then
+step dbt "dbt build (as_of_date=$today)"
+# profiles.yml reads ANALYTICS_PGHOST for client connections. Pass the socket
+# only to dbt; the server's listen_addresses is untouched.
+dbt_build() {
+    if [[ -n $PG_SOCKET ]]; then
+        ANALYTICS_PGHOST="$PG_SOCKET" DBT_PROFILES_DIR="$REPO/analytics/dbt" \
+            "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
+            --vars "{as_of_date: '$today'}"
+    else
+        DBT_PROFILES_DIR="$REPO/analytics/dbt" \
+            "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
+            --vars "{as_of_date: '$today'}"
+    fi
+}
+if ! dbt_build >>"$LOG" 2>&1; then
     log "dbt build failed; see $LOG"
     write_summary "dbt-failed" "$pulled" "$ingested" "${open_work:-0}" 0 0 "dbt-failed"
     exit 1
@@ -354,6 +436,7 @@ written=0
 publish_note=""
 run_dir=""
 
+step publish "read-only publication gate"
 if [[ -z ${PUBLISH_DATABASE_URL:-} ]]; then
     log "publish: skipped (PUBLISH_DATABASE_URL is not set)"
     publish_note="publish-secret-missing"
@@ -427,6 +510,7 @@ else
 fi
 
 # --- 6. top up Muse's queue ----------------------------------------------
+step topup "checking the open Muse queue"
 if [[ -x $REPO/muse_handoff/topup_queue.sh ]]; then
     threshold="${CHURCHMAP_TOPUP_BELOW:-12}"
     if (( ${open_work:-0} < threshold )); then

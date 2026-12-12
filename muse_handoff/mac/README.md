@@ -25,7 +25,8 @@ recovery note.
 * **Postgres**: agent-owned data directory `~/churchmap-pg`, binaries from
   Homebrew `postgresql@16`, listening only on `127.0.0.1:5433`, trust auth on
   loopback. `launchd` starts it at boot/login; `intake_cycle.sh` starts it if
-  needed.
+  needed. Client tools (`pg_isready`, psycopg, dbt) use the cluster's Unix
+  socket on macOS, which avoids a launchd TCP stall; see `OWNER_TODO.md`.
 * **Analytics**: `analytics/.venv` + `dbt build --full-refresh
   --vars "{as_of_date: <today in America/Los_Angeles>}"`.
 * **Muse queue, headless (recommended)**: with `CHURCHMAP_RCLONE_REMOTE` set,
