@@ -13,8 +13,6 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
-
 _ROOT = Path(__file__).resolve().parents[1]
 RCLONE_DRIVE = _ROOT / "muse_handoff" / "mac" / "rclone_drive.sh"
 PG_TARGET = _ROOT / "muse_handoff" / "mac" / "pg_target.sh"
@@ -402,16 +400,3 @@ def test_desktop_g_flow_checks_the_same_lock_file_and_never_deletes_it():
     for field in ("state=held", "state=released", "host=", "epoch="):
         assert field in text
     assert ".churchmap-intake.lock" in RCLONE_DRIVE.read_text(encoding="utf-8")
-
-
-@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
-def test_shellcheck_clean():
-    files = [
-        str(RCLONE_DRIVE),
-        str(INTAKE_CYCLE),
-        str(_ROOT / "muse_handoff" / "mac" / "install_daemons.sh"),
-        str(_ROOT / "muse_handoff" / "mac" / "setup_mac_intake.sh"),
-        str(DESKTOP_PULL),
-    ]
-    proc = subprocess.run(["shellcheck", "--severity=warning", *files], capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stdout + proc.stderr

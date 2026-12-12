@@ -34,7 +34,7 @@ export PATH="$PATH_VALUE:${PATH:-}"
 
 PG_TARGET_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pg_target.sh"
 [[ -r $PG_TARGET_LIB ]] || { printf 'ERROR: missing %s (update the checkout)\n' "$PG_TARGET_LIB" >&2; exit 1; }
-# shellcheck source=muse_handoff/mac/pg_target.sh
+# shellcheck source=SCRIPTDIR/pg_target.sh
 . "$PG_TARGET_LIB"
 
 missing=()

@@ -14,9 +14,9 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
-# shellcheck disable=SC1091  # resolved from the checkout at runtime
+# shellcheck source=SCRIPTDIR/private_env.sh
 . "$REPO/muse_handoff/private_env.sh"
-# shellcheck disable=SC1091
+# shellcheck source=SCRIPTDIR/intake_lock.sh
 . "$REPO/muse_handoff/intake_lock.sh"
 
 if [[ ${CHURCHMAP_LOCK_HELD:-0} != 1 ]]; then

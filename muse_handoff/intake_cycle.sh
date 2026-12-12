@@ -53,9 +53,9 @@ done
 
 # Shared private-store paths and the one cross-machine lock helper. Sourcing this
 # before PRIVATE means the Drive private root is used when it is configured.
-# shellcheck disable=SC1091  # resolved from the checkout at runtime
+# shellcheck source=SCRIPTDIR/private_env.sh
 . "$REPO/muse_handoff/private_env.sh"
-# shellcheck disable=SC1091
+# shellcheck source=SCRIPTDIR/intake_lock.sh
 . "$REPO/muse_handoff/intake_lock.sh"
 
 PRIVATE="${CHURCHMAP_PRIVATE_DIR:-$HOME/churchmap-private}"
@@ -207,7 +207,7 @@ if [[ ! -r $PG_TARGET_LIB ]]; then
     write_summary "failed" 0 0 0 0 0 "pg-target-helper-missing"
     exit 1
 fi
-# shellcheck source=muse_handoff/mac/pg_target.sh
+# shellcheck source=SCRIPTDIR/mac/pg_target.sh
 . "$PG_TARGET_LIB"
 
 PG_SOCKET=""

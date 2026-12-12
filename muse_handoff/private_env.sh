@@ -29,7 +29,8 @@ if [[ -z ${CHURCHMAP_PRIVATE_DIR:-} ]]; then
     unset _d
 fi
 if [[ -z ${CHURCHMAP_PRIVATE_DIR:-} ]]; then
-    export CHURCHMAP_PRIVATE_DIR="$(dirname "$CHURCHMAP_DRIVE")/churchmap-private"
+    CHURCHMAP_PRIVATE_DIR="$(dirname "$CHURCHMAP_DRIVE")/churchmap-private"
+    export CHURCHMAP_PRIVATE_DIR
 fi
 
 export CHURCHMAP_SEEDS_DIR="${CHURCHMAP_SEEDS_DIR:-$REPO/analytics/dbt/seeds}"
