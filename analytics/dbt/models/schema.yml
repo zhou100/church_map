@@ -19,6 +19,16 @@ models:
       - name: candidate_id
         tests: [unique, not_null]
 
+  - name: int_known_church_ids
+    description: >
+      One church_id analytics can resolve: a directory record (stg_churches) or a
+      congregation already published from Muse (stg_published_candidates). Muse
+      returns may cite either as a possible match; WP0327-150 points at 134649,
+      which is published, not a directory row.
+    columns:
+      - name: church_id
+        tests: [unique, not_null]
+
   - name: stg_muse_results
     description: One Muse verdict per manifest church (latest pass).
     columns:
@@ -75,11 +85,26 @@ models:
         tests:
           - accepted_values: {values: [fb_page_search, fb_group_lead, web_search, denomination_directory, host_church_site, church_directory]}
       - name: host_church_id
+        description: >
+          The directory church whose building or venue the candidate meets in
+          (brief D5). Directory-only by construction: a host is a known_id from the
+          verification package, and packages never list a published Muse row; those
+          are candidates, not hosts. Keeping the stricter target catches a package
+          that wrongly lists one (the WP-0070 PUBLISHED_MUSE_IN_MANIFESTS case).
         tests:
           - relationships: {to: ref('stg_churches'), field: church_id}
       - name: possible_match_church_id
+        description: >
+          A church the candidate may be the same congregation as: a directory record
+          (stg_churches) or a congregation already published from Muse
+          (stg_published_candidates). Either target makes the candidate not new.
         tests:
-          - relationships: {to: ref('stg_churches'), field: church_id}
+          - relationships: {to: ref('int_known_church_ids'), field: church_id}
+      - name: possible_match_published_candidate_id
+        description: >
+          When possible_match_church_id names a published Muse row, the candidate_id
+          that row was published from (stg_published_candidates). NULL for a
+          directory target.
 
   - name: stg_source_checks
     description: Re-verification verdict per subject and fact group.

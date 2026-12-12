@@ -1,6 +1,14 @@
 -- Grain: one congregation Muse found outside the directory (v2 A/B and v3 tasks unified).
+with candidates as (
+    select * from {{ ref('muse_candidates') }}
+),
+published as (
+    -- Congregations scripts/publish_verified.py inserted from Muse. A possible match
+    -- may name one of these church_ids, not only a directory church (WP0327-150).
+    select church_id, candidate_id from {{ ref('stg_published_candidates') }}
+)
 select
-    candidate_id,
+    candidates.candidate_id,
     task,
     format,
     candidate_name,
@@ -35,6 +43,9 @@ select
     nullif(kids_source_url, '')                              as kids_source_url,
     possible_match_church_id,
     nullif(possible_match_candidate_id, '')                  as possible_match_candidate_id,
+    -- A possible match that names a published Muse row resolves to the candidate it
+    -- was published from, so the duplicate stays tied to that candidate, not a copy.
+    published.candidate_id                                   as possible_match_published_candidate_id,
     duplicate_of_church_id,
     nullif(match_confidence, '')                             as match_confidence,
     found_via,
@@ -46,5 +57,8 @@ select
     -- New = not a duplicate and not an enrichment of something already known.
     duplicate_of_church_id is null
         and possible_match_church_id is null
-        and nullif(possible_match_candidate_id, '') is null          as is_new_congregation
-from {{ ref('muse_candidates') }}
+        and nullif(possible_match_candidate_id, '') is null
+        and published.candidate_id is null                       as is_new_congregation
+from candidates
+left join published
+    on candidates.possible_match_church_id = published.church_id
