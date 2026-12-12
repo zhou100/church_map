@@ -124,7 +124,10 @@ models:
           - accepted_values: {values: [in_scope, in_scope_labeled, out_of_scope, not_a_congregation, pending, duplicate]}
 
   - name: int_location_readiness
-    description: One row per church; readiness flags and D-3 display rules. visit_ready is California-only.
+    description: >
+      One row per church; readiness flags and D-3 display rules. visit_ready follows the
+      visit_ready_coverage switch: California-only by default, national after the
+      national pin re-run (#145).
     columns:
       - name: church_id
         tests: [unique, not_null]
@@ -132,7 +135,7 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['california_only']
+              values: ['california_only', 'national']
 
   - name: dim_church
     description: One row per church with display-ready, rule-filtered attributes.
@@ -143,10 +146,12 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['california_only']
+              values: ['california_only', 'national']
 
   - name: mart_coverage_snapshot
-    description: Map-readiness funnel; grain geo_scope x source. visit_ready counts California only.
+    description: >
+      Map-readiness funnel; grain geo_scope x source. visit_ready follows the
+      visit_ready_coverage switch (California-only until the national pin re-run, #145).
     tests:
       - dbt_utils_free_unique_combination:
           combination: "geo_scope || '|' || source"
@@ -155,10 +160,12 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['california_only']
+              values: ['california_only', 'national']
 
   - name: mart_muse_scorecard
-    description: Muse yield by last pass, with an 'all' rollup row. visit_ready counts California only.
+    description: >
+      Muse yield by last pass, with an 'all' rollup row. visit_ready follows the
+      visit_ready_coverage switch (#145).
     columns:
       - name: last_pass
         tests: [unique, not_null]
@@ -166,7 +173,7 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['california_only']
+              values: ['california_only', 'national']
 
   - name: mart_new_congregations
     description: New congregations from Muse discovery, duplicates removed.
@@ -225,7 +232,7 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['california_only']
+              values: ['california_only', 'national']
 
   - name: mart_quality_audit
     description: Owner's blind audit vs Muse, by field, with an 'all' rollup row.

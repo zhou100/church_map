@@ -7,18 +7,21 @@ the endpoint never relays an object it would not have written.
 
 The record holds counts only: funnel counts per scope, per priority metro and
 per stated service language, plus the run's times. No church rows, names,
-addresses, phones, URLs or excerpts. ``visit_ready`` covers California only
-(owner decision 2026-12-10, #124): Census pin acceptance and the Muse research
-behind it are California-only, so the label travels with every count.
+addresses, phones, URLs or excerpts. ``visit_ready_coverage`` says which area
+the counts cover: ``california_only`` is the published default until national
+Census pin acceptance is re-run (owner decision 2026-12-10, #124; #145), and
+``national`` is written only when the analytics build sets the same switch.
 """
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import os
 import re
 from typing import Any
 
 SCHEMA = "public_numbers_v1"
-VISIT_READY_COVERAGE = "california_only"
+VISIT_READY_COVERAGE = "california_only"  # default switch position
+VISIT_READY_COVERAGES = ("california_only", "national")
 PREFIX = "analytics_private/v1/public_numbers"
 LATEST_KEY = PREFIX + "/latest.json"
 RUNS_PREFIX = PREFIX + "/runs/"
@@ -39,6 +42,19 @@ LANGUAGE = re.compile(r"[A-Za-z][A-Za-z '()-]{0,39}\Z")
 
 class InvalidPublicNumbers(ValueError):
     pass
+
+
+def coverage_from_env(environ: dict | None = None) -> str:
+    """The one switch shared by the dbt build and the public record writer.
+
+    ``VISIT_READY_COVERAGE`` is unset by default, which keeps the published
+    label ``california_only``. Set it to ``national`` only after the national
+    pin re-run has been reviewed.
+    """
+    value = (environ if environ is not None else os.environ).get("VISIT_READY_COVERAGE") or VISIT_READY_COVERAGE
+    if value not in VISIT_READY_COVERAGES:
+        raise InvalidPublicNumbers("invalid_visit_ready_coverage")
+    return value
 
 
 def _fail(reason: str) -> None:
@@ -67,7 +83,7 @@ def validate(record: Any) -> dict:
     """Return ``record`` unchanged if it matches the schema exactly, else raise."""
     if not isinstance(record, dict) or set(record) != TOP_KEYS:
         _fail("invalid_keys")
-    if record["schema"] != SCHEMA or record["visit_ready_coverage"] != VISIT_READY_COVERAGE:
+    if record["schema"] != SCHEMA or record["visit_ready_coverage"] not in VISIT_READY_COVERAGES:
         _fail("invalid_schema")
     if not isinstance(record["run_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", record["run_id"]):
         _fail("invalid_run_id")

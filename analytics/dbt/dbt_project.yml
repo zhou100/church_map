@@ -13,6 +13,11 @@ vars:
   # Date the D-3 freshness rules are evaluated against. Pin it for reproducible
   # builds; defaults to the day of the Muse returns.
   as_of_date: "2026-10-19"
+  # National-geocoding switch (#145). ``california_only`` keeps visit_ready
+  # inside California; set it to ``national`` only after the national pin
+  # re-run is reviewed. cloud_dbt.py passes the same value from the
+  # VISIT_READY_COVERAGE environment variable.
+  visit_ready_coverage: "california_only"
 
 models:
   churchmap_analytics:

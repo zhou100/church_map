@@ -347,8 +347,11 @@ After acceptance, `analytics/scripts/public_numbers.py` writes counts only:
 funnel per geo_scope (`mart_coverage_snapshot`, summed over sources), the same
 funnel per priority metro (`backend/data/metro_demand.json`), stated-language
 supply (`mart_language_supply`, free-text labels bucketed), run id, revision,
-as_of_date, snapshot time and generation time, labelled
-`visit_ready_coverage: california_only`. The record is validated by
+as_of_date, snapshot time and generation time, labelled with the
+`visit_ready_coverage` switch (default `california_only`; `national` only after
+the national pin re-run, #145). The same value is passed to dbt as
+`visit_ready_coverage` from the `VISIT_READY_COVERAGE` environment variable, so
+the count and its label cannot disagree. The record is validated by
 `backend/public_numbers.py`, stored immutably at
 `analytics_private/v1/public_numbers/runs/<run_id>.json`, and
 `latest.json` is advanced by compare-and-swap only for a newer snapshot.

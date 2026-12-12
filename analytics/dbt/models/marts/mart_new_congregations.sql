@@ -8,6 +8,7 @@ select
     candidate_name,
     current_name_native,
     city,
+    state,
     case when address_displayable then street_address end   as display_street_address,
     case when address_displayable then zip end              as display_zip,
     case when website_verified then official_url end        as verified_website,

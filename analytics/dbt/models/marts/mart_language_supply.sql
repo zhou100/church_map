@@ -31,8 +31,8 @@ select
     count(*) filter (where kids_displayable)         as with_shown_kids_program,
     count(*) filter (where ready)                    as ready,
     -- ready = visit_ready (directory) or profile_ready (new congregations); both
-    -- come from California-only research and pin acceptance.
-    'california_only'::text                          as visit_ready_coverage
+    -- follow the same coverage switch (#145).
+    '{{ var("visit_ready_coverage") }}'::text        as visit_ready_coverage
 from exploded
 where language <> ''
 group by 1, 2, 3

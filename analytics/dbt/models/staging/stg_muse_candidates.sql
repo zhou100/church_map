@@ -7,6 +7,7 @@ select
     nullif(current_name_native, '')                          as current_name_native,
     nullif(denomination_stated, '')                          as denomination_stated,
     nullif(city, '')                                         as city,
+    nullif(state, '')                                        as state,
     nullif(zip, '')                                          as zip,
     nullif(official_url, '')                                 as official_url,
     nullif(url_evidence, '')                                 as url_evidence,

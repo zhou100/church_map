@@ -1,7 +1,9 @@
 """Census-only, local-file geocoding. Never changes addresses or writes a database.
 
 Run --fetch to submit the original street/city/state/ZIP fields once; subsequent
-runs rebuild and validate the output from the saved Census response offline.
+runs rebuild and validate the output from the saved Census response offline. The
+state boundary file is cached on first use (fetched on demand), like the county
+TIGER files the direction review uses.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ if str(ROOT) not in sys.path:
 from muse_handoff.validate_returns import (
     excerpt_supports_street, street_key as complete_street_key, STREET_DIRECTION,
 )
+from state_boundaries import STATE_FIPS, BoundaryError, default_boundaries, state_code
 EXPORTS = ROOT / "analytics" / "exports"
 INPUT = EXPORTS / "geocode_input.csv"
 RAW = EXPORTS / "geocode_census_raw.csv"
@@ -69,16 +72,29 @@ def street_key(value):
     return tuple(TOKENS.get(part, part) for part in parts)
 
 
-def county_for(city):
-    if city == "San Francisco":
-        return "075"
-    if city in SANTA_CLARA:
-        return "085"
-    if city in ALAMEDA:
-        return "001"
-    if city in SAN_MATEO:
-        return "081"
-    return None
+CA_COUNTIES = {}
+for _city in SANTA_CLARA:
+    CA_COUNTIES[_city] = "085"
+for _city in ALAMEDA:
+    CA_COUNTIES[_city] = "001"
+for _city in SAN_MATEO:
+    CA_COUNTIES[_city] = "081"
+CA_COUNTIES["San Francisco"] = "075"
+
+
+def county_for(city, state="CA"):
+    """The county FIPS we hold for a city, only where an expected county is known."""
+    if str(state or "").upper() != "CA":
+        return None
+    return CA_COUNTIES.get(city)
+
+
+def expected_county(state, city):
+    """(state FIPS, county FIPS) we can check, or None when we hold no expectation."""
+    if state is None:
+        return None
+    county = county_for(city, state)
+    return (STATE_FIPS[state], county) if county is not None else None
 
 
 def assess_street(matched_address, input_street, direction_proven=False):
@@ -139,8 +155,13 @@ def fetch(rows, digest, raw_path=None, metadata_path=None):
         "raw_sha256": hashlib.sha256(content).hexdigest()}, indent=2)+"\n", encoding="utf-8")
 
 
-def classify(row, raw, timestamp, direction_proven=False):
-    """direction_proven: see assess_street; set only from complete Census range evidence."""
+def classify(row, raw, timestamp, direction_proven=False, boundaries=None):
+    """Accept a Census street-segment pin under the same rules in every state.
+
+    direction_proven: see assess_street; set only from complete Census range evidence.
+    boundaries: a StateBoundaries-like object used for the stated-state check; the
+    default loads the cached Census boundary file and fetches it on demand.
+    """
     out = dict.fromkeys(FIELDS, "")
     out.update(geo_id=row["geo_id"], geocoder="census", benchmark=BENCHMARK,
                geocoded_at=timestamp, status="failed")
@@ -169,29 +190,57 @@ def classify(row, raw, timestamp, direction_proven=False):
         problems.append("Missing street-segment TIGER line ID or side; centroid/unknown precision rejected")
     if not (-15 <= lat <= 72 and (-180 <= lon <= -64 or 144 <= lon <= 180) and (lat, lon) != (0, 0)):
         problems.append("Outside repository US envelope")
-    if not (32.4 <= lat <= 42.1 and -124.5 <= lon <= -114.1):
-        problems.append("Outside California envelope")
-    county = county_for(row["city"])
-    if county is not None:
-        if raw[8] != "06" or raw[9] != county:
-            problems.append(f"County check requires review: Census state/county {raw[8]}/{raw[9]}, city expects 06/{county}")
-        locality = f"Census county 06/{raw[9]} verified"
+    state = state_code(row.get("state"))
+    state_fips = STATE_FIPS.get(state) if state else None
+    if state is None:
+        problems.append(f"Input state {row.get('state')!r} is missing or not a recognized USPS code; "
+                        "the pin cannot be checked against a stated state")
     else:
-        # No county table for this city: the matched address must sit in the input's
-        # own ZIP, or with no input ZIP in the input's own city (and in California).
-        # A same-numbered street elsewhere fails this.
-        parts = [p.strip() for p in raw[4].split(",")]
-        matched_city, matched_zip = (parts[-3], parts[-1]) if len(parts) >= 4 else ("", "")
-        if raw[8] != "06":
-            problems.append(f"Census state {raw[8]} is not California")
-        if row["zip"]:
-            if matched_zip != row["zip"].strip()[:5]:
-                problems.append(f"No county rule for input city {row['city']!r}; Census ZIP {matched_zip} differs from input ZIP {row['zip']}")
-            locality = f"Census ZIP {matched_zip} equals input ZIP; Census county 06/{raw[9]}"
-        else:
-            if " ".join(matched_city.upper().split()) != " ".join(row["city"].upper().split()):
-                problems.append(f"No county rule for input city {row['city']!r}, no input ZIP, and Census city {matched_city!r} differs")
-            locality = f"no input ZIP; Census city {matched_city} equals input city; Census county 06/{raw[9]}"
+        # The stated-state rule is the boundary file, not the Census county table:
+        # a pin must fall inside the state the address names. The Census-returned
+        # state FIPS must agree; disagreement is not silently resolved.
+        if not raw[8]:
+            problems.append("Census returned no state FIPS for the matched address")
+        elif raw[8] != state_fips:
+            problems.append(f"Census state FIPS {raw[8]} differs from stated {state} ({state_fips})")
+        checker = boundaries
+        if checker is None:
+            try:
+                checker = default_boundaries()
+            except (BoundaryError, OSError, ValueError) as error:
+                checker = None
+                problems.append(f"State boundary evidence unavailable ({error}); cannot verify the stated state")
+        if checker is not None:
+            try:
+                inside = checker.contains(state, lat, lon)
+            except (KeyError, TypeError, ValueError):
+                inside = None
+            if inside is False:
+                problems.append(f"Census pin falls outside the stated state {state}")
+            elif inside is None:
+                problems.append(f"State boundary check could not be evaluated for {state}")
+    # Locality holds for every state: the matched address must be in the input's
+    # ZIP, or with no input ZIP in the input's own city. A same-numbered street in
+    # a different city/ZIP fails this even when the street itself matched.
+    parts = [p.strip() for p in raw[4].split(",")]
+    matched_city, matched_zip = (parts[-3], parts[-1]) if len(parts) >= 4 else ("", "")
+    matched_zip = matched_zip[:5]
+    if row["zip"]:
+        if matched_zip != str(row["zip"]).strip()[:5]:
+            problems.append(f"Census ZIP {matched_zip} differs from input ZIP {row['zip']}")
+        locality = f"Census ZIP {matched_zip} equals input ZIP"
+    else:
+        if " ".join(matched_city.upper().split()) != " ".join(str(row["city"]).upper().split()):
+            problems.append(f"No input ZIP, and Census city {matched_city!r} differs from input city {row['city']!r}")
+        locality = f"no input ZIP; Census city {matched_city} equals input city"
+    county = expected_county(state, row["city"])
+    if county is not None:
+        if raw[8] != county[0] or raw[9] != county[1]:
+            problems.append(f"County check requires review: Census state/county {raw[8]}/{raw[9]}, "
+                            f"city expects {county[0]}/{county[1]}")
+        locality += f"; Census county {raw[8]}/{raw[9]} verified"
+    else:
+        locality += f"; no expected county held (Census county {raw[8]}/{raw[9]})"
     if problems:
         out.update(status="needs_review", notes="; ".join(problems))
     else:
@@ -212,7 +261,9 @@ def validate_clusters(output, by_id):
     for coords, cluster in clusters.items():
         if len(cluster) < 2:
             continue
-        addresses = {(street_key(by_id[o["geo_id"]]["street"]), by_id[o["geo_id"]]["city"].upper(), by_id[o["geo_id"]]["state"].upper()) for o in cluster}
+        addresses = {(street_key(by_id[o["geo_id"]]["street"]),
+                      str(by_id[o["geo_id"]].get("city") or "").upper(),
+                      str(by_id[o["geo_id"]].get("state") or "").upper()) for o in cluster}
         if len(addresses) != 1:
             for out in cluster:
                 out.update(status="needs_review", latitude="", longitude="", distance_from_current_pin_m="", notes="Different input addresses share a Census coordinate; withheld for review.")
@@ -259,9 +310,9 @@ def main():
         f"- Status: {dict(sorted(counts.items()))}; Census match types: {dict(sorted(types.items()))}.",
         "- Raw evidence: `geocode_census_raw.csv`; request metadata/hashes: `geocode_census_metadata.json`.",
         "- Every original address was submitted unchanged, including missing ZIPs and unit/building text. No alternate addresses or providers used.",
-        "- Census echoed input address text was checked against all 198 original street/city/state/ZIP combinations; the input file hash is unchanged. Eleven offline safety tests cover ambiguous matches, number mismatches, county failures, segment evidence and coordinate collisions.",
+        "- Census echoed input address text was checked against all original street/city/state/ZIP combinations; the input file hash is unchanged. Offline safety tests cover ambiguous matches, number mismatches, state boundaries, county failures, segment evidence and coordinate collisions.",
         "- Matches are TIGER street-range interpolations, not rooftop confirmation. Number/street equality permits punctuation, standard suffix/direction abbreviations and spelled ordinals only. Units/buildings are excluded only for comparison.",
-        "- Acceptance: every input ID exactly once; successful coordinates checked against repository US envelope, Bay Area envelope and Census-returned state/county FIPS for the input city. Postal Los Gatos can cross county lines; unexpected counties require review.",
+        "- Acceptance: every input ID exactly once; successful coordinates checked against the repository US envelope, the stated state's Census boundary file and (where we hold an expected county) Census-returned state/county FIPS. A county assumption can be too strict for a ZIP that crosses county lines; that stays needs_review until a person reviews it.",
         "- Exact-coordinate clusters with different normalized addresses are withheld. Same-address shared pins are listed below. No database, schema, API, UI or production changes.", "",
         "## Existing pins: accepted replacements over 150 m", "", "| ID | Reason | Distance (m) |", "|---|---|---:|"]
     for out in output:
