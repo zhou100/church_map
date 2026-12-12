@@ -26,9 +26,9 @@ exec 9>muse_handoff/returns/.drive_pull.lock
 flock -n 9 || { echo "$(date -u +%FT%TZ) previous pull still running"; exit 0; }
 echo "== $(date -u +%FT%TZ)"
 
-# shellcheck source=private_env.sh
+# shellcheck disable=SC1091  # resolved from the checkout at runtime
 . "$REPO/muse_handoff/private_env.sh"
-# shellcheck source=intake_lock.sh
+# shellcheck disable=SC1091
 . "$REPO/muse_handoff/intake_lock.sh"
 
 DRIVE="$CHURCHMAP_DRIVE"

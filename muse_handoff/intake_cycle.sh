@@ -53,9 +53,9 @@ done
 
 # Shared private-store paths and the one cross-machine lock helper. Sourcing this
 # before PRIVATE means the Drive private root is used when it is configured.
-# shellcheck source=private_env.sh
+# shellcheck disable=SC1091  # resolved from the checkout at runtime
 . "$REPO/muse_handoff/private_env.sh"
-# shellcheck source=intake_lock.sh
+# shellcheck disable=SC1091
 . "$REPO/muse_handoff/intake_lock.sh"
 
 PRIVATE="${CHURCHMAP_PRIVATE_DIR:-$HOME/churchmap-private}"
