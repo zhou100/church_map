@@ -112,7 +112,7 @@ else
     LOCK_FILE="$PRIVATE/.intake.lock"
 fi
 
-# shellcheck disable=SC2317  # invoked by the EXIT trap
+# shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap (SC2329 is 0.11's name)
 release_lock() {
     if ((REMOTE_LOCK_OWNED == 1)) && [[ -n $RCLONE_REMOTE && -x $RCLONE_DRIVE ]]; then
         "$RCLONE_DRIVE" lock-release >>"$LOG" 2>&1 || true
