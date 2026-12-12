@@ -13,8 +13,10 @@ lost to a JSON failure** (down from 2 errors and 4/25). The owner's ruling that
 recheck-verified dated evidence beats `unresolved` covers the remaining active
 disagreements. A second, different-kind package (worship location) ran at **79.2%**
 recheck vs Muse's **86.4%** and **0 validator errors**; it is more decisive than Muse
-(19 definite answers vs 10), so answer agreement is only 56%. Search runs free on
-Tavily's free tier plus keyless ddgs; no paid search key is needed.
+(19 definite answers vs 10), so answer agreement is only 56%. **Worship-location
+packages stay with Muse for now**, because DeepSeek's recheck was 7.2 points lower
+there. Search runs free on Tavily's free tier plus keyless ddgs; no paid search key
+is needed.
 
 ## 1. Search: what fills the gap
 
@@ -58,38 +60,40 @@ Policy now in `scripts/deepseek_pilot/search_tools.py`:
 - `SEARCH_PREFERENCE=ddgs` forces the keyless backend first (0 credits); `=tavily`
   forces Tavily first. Default is "Tavily if available, else ddgs".
 
-**Measured queries per church (8-row samples of WP-0070):**
+**50-row measurement (the whole WP-0070 package, default policy):**
 
-| Backend | Searches/church | Credits/church | 8-row wall time | Free capacity at this rate |
-|---|---:|---:|---:|---|
-| Tavily (Tavily-first) | **4.25** (34 searches / 8) | **4.25** | **378 s** | 1,000/month ≈ **235 churches/month** (~8/day) |
-| ddgs (ddgs-first) | **4.88** (39 searches / 8) | 0 | 1,336 s | see ceiling below |
+- 50 rows, 309 searches = **6.18 searches/church**; Tavily served 305
+  (**6.1/church, 305 credits**) and ddgs 4 (fallback); 1 empty.
+- Tavily hits: 302/305 (99.0%). A 120-query replay of the same workload through ddgs
+  served **117/120 (97.5%)** at 302 successful queries/hour.
+- Cost: $0.22772 inference for 50 rows (~$0.0046/church); 3,523 s row wall time
+  (~70 s/church, about 59 min on 4 workers).
 
-(A 3-row default-preference smoke run used Tavily for 8/8 searches, 2.7/church; the
-per-church count varies with the model's search appetite, roughly 2.7–5.)
+| Backend | Searches/church | Credits/church | Observed |
+|---|---:|---:|---|
+| Tavily (default policy) | **6.1** | **6.1** | 302/305 hits; an 8-row run needed 4.25/church |
+| ddgs (same 50-row workload, replayed) | 6.1 | 0 | 117/120 served (97.5%), 302 successful/hour |
+| ddgs (ddgs-first 8-row run) | 4.88 | 0 | 39/39 served; 1,336 s for 8 rows |
 
-**Measured ddgs rate-limit ceiling** (`search_bench.py`, real WP-0070 queries,
-0.4 s pacing):
-
-- 95 attempted, **95 successful, 0 empty**, in 901 s → **380 successful queries/hour**,
-  with 64 backend-level errors absorbed by the multi-backend fallback.
-- **No rate-limit ceiling reached** in 15 minutes; the run stopped on its time limit.
-  Earlier full runs sustained ~390 searches/hour. The practical ddgs limit observed
-  here is therefore **≥380 queries/hour**, not a hard block; expect it to vary with IP
-  and query mix.
+**Measured ddgs rate-limit ceiling:** two benchmarks on real WP-0070 queries,
+0.4–0.5 s pacing — 126/126 successful in 1,203 s (377/hour) and 95/95 in 901 s
+(380/hour), **221/221 over 35 minutes with no rate-limit ceiling reached**; 149
+backend-level errors were absorbed by the multi-backend fallback. The practical
+ddgs rate observed here is **~300–380 successful queries/hour**, not a hard block;
+expect it to vary with IP and query mix.
 
 **Free daily throughput estimate:**
 
-- Search layer on ddgs alone: ~380 searches/hour ÷ ~4.9 searches/church ≈ **78
-  churches/hour** of search capacity (not the end-to-end rate).
-- End-to-end pilot: 25 rows in ~25 min with 4 workers ≈ **60 churches/hour**; at 8
-  hours/day that is ~480 churches/day, so search is not the binding limit on ddgs.
-- Tavily free tier: **~235 churches/month if Tavily serves every search**, so it is a
-  speed supplement, not the volume plan. Using it first makes the 8-row run **3.5×
-  faster** (378 s vs 1,336 s).
-- Recommended setting: keep the default (Tavily first) while the monthly cap is
-  comfortable; set `TAVILY_MONTHLY_CAP` to the owner's tolerance and let ddgs carry
-  the rest. `SEARCH_PREFERENCE=ddgs` preserves all 1,000 credits for rate-limit relief.
+- Tavily: 1,000 credits/month ÷ 6.1 credits/church ≈ **164 churches/month**
+  (~5.4/day if spread evenly) before the cap, then ddgs.
+- ddgs: ~300–380 successful searches/hour ÷ 6.1/church ≈ **50–62 churches/hour** of
+  search capacity, with no ceiling observed.
+- End-to-end: 50 rows in 3,523 s on 4 workers ≈ **51 churches/hour**; at 8 h/day that
+  is **~400–480 churches/day**. Search is not the binding limit on ddgs.
+- Recommended: keep Tavily first while the monthly cap allows (it was 3.5× faster
+  end-to-end on the 8-row run), let ddgs carry the volume, and set
+  `TAVILY_MONTHLY_CAP` to the owner's tolerance. `SEARCH_PREFERENCE=ddgs` preserves
+  all 1,000 credits for rate-limit relief.
 
 ## 2. Harness fixes
 
@@ -168,6 +172,11 @@ proposed "within 5" band — and answer agreement is low mainly because it fills
 `yes` where Muse said `unknown`. A 3-row worship-context guard (a bare footer or
 copyright address is not a worship statement) was applied before scoring.
 
+**Decision (2026-12-12): worship-location answers go to Muse for now.** The recheck
+was 79.2% vs Muse's 86.4%, and DeepSeek's definite answers outrun Muse's evidence; task
+W stays with Muse until the semantic `yes`/`no` step has a stronger control than
+"the quote is on the page".
+
 ## 5. Go/no-go bar
 
 | Clause | WP-0070 | WP-0066 | Verdict |
@@ -187,9 +196,9 @@ delivered a different-kind package with zero mechanical errors. It is cheap
 
 Before it takes real packages:
 
-1. A human or a second reviewer should adjudicate definite worship-location answers
-   before publishing; the recheck only proves the quote, not that a `yes` is the
-   worship site.
+1. **Keep worship-location packages with Muse for now.** If DeepSeek is used there, a
+   human or a second reviewer must adjudicate every definite answer: the recheck only
+   proves the quote, not that a `yes` is the worship site.
 2. Keep the status guard and excerpt hygiene in the pipeline; they removed all
    validator errors and all JSON losses.
 3. Keep the search policy as code: Tavily first while the monthly cap allows, ddgs
