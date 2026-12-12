@@ -81,3 +81,6 @@ muse_handoff/outbox/
 
 # Exports built from Muse-derived data (addresses etc.); regenerate from dbt
 analytics/exports/
+# Exact-duplicate auto-exclusion and the non-blocking review queue (private data)
+analytics/dbt/seeds/dedup_auto.csv
+analytics/dbt/seeds/duplicate_review_queue.csv

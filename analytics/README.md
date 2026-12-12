@@ -93,8 +93,11 @@ MUSE_OPEN_ROWS_TARGET=150000 muse_handoff/topup_queue.sh
 ### Incremental intake
 
 `drive_sync.py pull` is incremental: it processes only packages whose `DONE.md` has not been handled
-yet, so it can run every 2–4 hours instead of once a day. The wrapper starts the local Postgres,
-takes the private Drive lock and runs one pass:
+yet, so it can run every 2–4 hours instead of once a day. Every writer (the desktop hourly pull,
+the Mac `intake_cycle.sh` and this wrapper) takes the same shared Drive lock,
+`$CHURCHMAP_DRIVE/.churchmap-intake.lock`, before touching `status.csv` or the registries; a caller
+that already holds it exports `CHURCHMAP_LOCK_HELD=1`. The wrapper starts the local Postgres and
+runs one pass:
 
 ```bash
 muse_handoff/intake_incremental.sh                    # pull + re-check + rebuild + geocode
@@ -104,10 +107,19 @@ muse_handoff/intake_incremental.sh --no-geocode       # skip the Census step
 
 The source re-check runs at `CHURCHMAP_RECHECK_HOSTS` distinct hosts in parallel (default 48),
 still one request per host every 2 s, and `pull` re-checks every new delivery in one batched pass.
-Measured on 2026-12-12: 600 rows in 73 s (~29k rows/hour); validation is ~0.05 s per 150-row file.
-The fixed cost is the dbt full refresh: ~11 min, dominated by two full-coverage assertions
-(`assert_hidden_scope_never_visit_ready`, `assert_visit_ready_is_california_only`), so a 15–20k-row
-pass lands at ~20–23k rows/hour; run every 3–5 h, or move those two assertions to a nightly build.
+Measured 2026-12-12: 600 rows in 73 s (~29k rows/hour); validation ~0.05 s per 150-row file. The
+intake dbt build now excludes the two slow full-coverage assertions (`--exclude tag:slow`) and
+takes ~72 s instead of ~11 min; run the full build nightly with
+[`muse_handoff/nightly_dbt.sh`](../muse_handoff/nightly_dbt.sh).
+
+### Duplicate rows
+
+The dbt duplicate assertion is `severity='warn'`, so a duplicate never stops a pull. After each
+build, [`analytics/scripts/dedup_review.py`](../analytics/scripts/dedup_review.py) routes its
+findings: exact pairs (same normalized name + verified/directory/published address) go to
+`dedup_auto.csv`, which `build_seeds.py` merges into `CANDIDATE_DUPLICATES` automatically; Census-only
+matches go to `duplicate_review_queue.csv` in the private store for a human. `save_status` also
+merges with the on-disk registry (temp file + rename), so a stale pull snapshot cannot drop rows.
 
 The DeepSeek verifier harness ([`scripts/deepseek_pilot/`](../scripts/deepseek_pilot/README.md))
 is **standby only**: the owner decision of 2026-12-12 sends all church verification to Muse and
@@ -124,7 +136,7 @@ Layout:
 - `seeds/` — the private dbt seeds (`muse_results.csv`, `muse_candidates.csv`, `source_checks.csv`,
   `quality_reviews.csv`, `geocodes.csv`);
 - `registries/` — `status.csv`, `received.csv`, `dispatch_history.jsonl`, `manifests/`;
-- `intake.lock` and `MANIFEST.txt`.
+- `MANIFEST.txt`; the shared writer lock is `churchmap-handoff/.churchmap-intake.lock`.
 
 [`muse_handoff/private_env.sh`](../muse_handoff/private_env.sh) exports the paths:
 
@@ -133,11 +145,12 @@ Layout:
 - `CHURCHMAP_SEEDS_DIR` — the private dbt seeds dir (default: the repo seeds dir, symlinked);
 - `CHURCHMAP_REGISTRY_DIR` — the registry dir holding `status.csv` / `received.csv`.
 
-`CHURCHMAP_PRIVATE_DIR` defaults to the sibling of `CHURCHMAP_DRIVE`, so pointing
-`CHURCHMAP_DRIVE` at the Mac's Drive mirror is enough. `drive_sync.py` and `build_seeds.py` honor
-the seed and registry variables; on the desktop the private seed and registry files are symlinks
-into the Drive store, so the historical repo paths keep working. The local analytics Postgres is
-rebuilt from the seeds with `dbt build --full-refresh`, so no pg_dump is kept.
+`CHURCHMAP_PRIVATE_DIR` defaults to an explicit value, then `CHURCHMAP_PRIVATE_DRIVE`, then
+`$HOME/Library/CloudStorage/GoogleDrive-*/My Drive/churchmap-private` on macOS, then the sibling of
+`CHURCHMAP_DRIVE`. `drive_sync.py` and `build_seeds.py` honor the seed and registry variables; on
+the desktop the private seed and registry files are symlinks into the Drive store, so the
+historical repo paths keep working. The local analytics Postgres is rebuilt from the seeds with
+`dbt build --full-refresh`, so no pg_dump is kept.
 
 What `pull` does:
 - It reads a package only after Muse writes `DONE.md`, and only if every listed file matches its sha256.

@@ -844,3 +844,24 @@ def test_a_verify_manifest_counts_only_once_its_results_are_in(tmp_path, monkeyp
     assert bs.build_manifest() == {}  # published, not delivered: not in muse_manifest yet
     (handoff / "returns" / "results_WP0053.csv").write_text("church_id\n631\n")
     assert bs.build_manifest() == {"631": "WP0053"}
+
+def test_save_status_merges_so_a_stale_pull_cannot_drop_rows(tmp_path, monkeypatch):
+    # The 2026-12-12 overwrite: a pull loaded status before the 685 packages were
+    # published, then saved its stale snapshot and dropped them. save_status must
+    # merge the on-disk registry instead of replacing it.
+    monkeypatch.setattr(ds, "STATUS", tmp_path / "status.csv")
+    monkeypatch.setattr(ds, "DRIVE", tmp_path / "drive")
+    (tmp_path / "drive").mkdir()
+    ds.write_csv(ds.STATUS, ds.STATUS_COLS, [
+        dict(wp_id="WP-0001", title="first", state="queued", published_at="t")])
+    stale = ds.load_status()  # what a long pull holds in memory
+    fresh = ds.load_status()
+    for n in range(2, 687):   # a publisher adds 685 packages meanwhile
+        fresh[f"WP-{n:04d}"] = dict(wp_id=f"WP-{n:04d}", title="new", state="queued", published_at="t")
+    ds.write_csv(ds.STATUS, ds.STATUS_COLS, sorted(fresh.values(), key=lambda r: r["wp_id"]))
+    stale["WP-0001"]["state"] = "ingested"
+    ds.save_status(stale)
+    rows = ds.load_status()
+    assert len(rows) == 686
+    assert rows["WP-0001"]["state"] == "ingested"
+    assert rows["WP-0686"]["state"] == "queued"
