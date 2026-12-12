@@ -69,6 +69,13 @@ python3 muse_handoff/drive_sync.py pull               # validate, re-check and i
 python3 muse_handoff/drive_sync.py status
 ```
 
+The bulk queue (issue #145 §4) is built and published in order by
+[`muse_handoff/build_bulk_queue.py`](../muse_handoff/build_bulk_queue.py): top-20 metros from
+`backend/data/metro_demand.json` first, ordered by evidence likelihood inside each metro,
+staggered across metros, then the national remainder. It creates local `outbox/WP-xxxx/`
+packages and `--publish-plan` copies them to Drive in that order; intake still goes through
+`pull` below.
+
 What `pull` does:
 - It reads a package only after Muse writes `DONE.md`, and only if every listed file matches its sha256.
 - A package that fails validation is not ingested. It goes back to Muse as `feedback/WP-xxxx.md`, with the state set to `needs_fix`.
