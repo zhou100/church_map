@@ -155,10 +155,11 @@ precedence if both are configured.
 ## 5. Build the sidecar from the private store
 
 The desktop keeps private data at `My Drive/churchmap-private/`. Its layout is
-`seeds/`, `registries/`, `124-analytics/` (including the sanitized
-`churches-snapshot.db` that becomes `raw.churches`), `123/`, `127/`, `133/` and the
-`muse-pools-*` / `publish-*` archives. This is not the old checkout bundle, so a
-fresh Mac uses the rebuild script:
+`seeds/`, `registries/`, `124-analytics/` (the sanitized
+`churches-snapshot.db` that becomes `raw.churches`, plus the `returns/`,
+`outbox/` and `exports/` trees that `build_seeds` needs), `123/`, `127/`, `133/`
+and the `muse-pools-*` / `publish-*` archives. This is not the old checkout
+bundle, so a fresh Mac uses the rebuild script:
 
 ```bash
 /Users/agent/churchmap-intake/muse_handoff/mac/rebuild_sidecar.sh
@@ -172,11 +173,11 @@ to the mirror), then point at that folder:
   --from /Volumes/data/code/churchmap-drive/churchmap-private
 ```
 
-It uses `seeds/` and `registries/` in place (`CHURCHMAP_SEEDS_DIR`,
-`CHURCHMAP_REGISTRY_DIR`), links the five private seeds into
-`analytics/dbt/seeds` without copying them, installs
-`124-analytics/churches-snapshot.db` as the gitignored `holyhub.db`, rebuilds the
-seeds from local returns when they exist, and runs `load_snapshot.py` plus
+It links the store's five private seeds into `analytics/dbt/seeds` without copying
+them, adopts the store's current `muse_manifest.csv` when the checkout's is
+older, installs `124-analytics/churches-snapshot.db` as the gitignored
+`holyhub.db`, restores `124-analytics/{returns,outbox,exports}` locally, rebuilds
+the seeds from those returns, and runs `load_snapshot.py` plus
 `dbt build --full-refresh` over the cluster's Unix socket. It is idempotent;
 `--dry-run` prints the plan and `--no-build` stages files without Postgres.
 

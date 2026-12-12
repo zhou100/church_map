@@ -138,7 +138,7 @@ Layout:
 - `registries/` — `status.csv`, `received.csv`, `dispatch_history.jsonl`, `manifests/`;
 - `124-analytics/churches-snapshot.db` — sanitized Churches-only SQLite for `raw.churches`, with a
   `churches-snapshot.json` bytes/sha256 receipt; `124-analytics/` also holds the restore receipts
-  (and, if the desktop provides them, `returns/`, `outbox/`, `exports/`);
+  and the `returns/`, `outbox/` and `exports/` trees that `build_seeds.py` reads;
 - `MANIFEST.txt`; the shared writer lock is `churchmap-handoff/.churchmap-intake.lock`.
 
 [`muse_handoff/private_env.sh`](../muse_handoff/private_env.sh) exports the paths:

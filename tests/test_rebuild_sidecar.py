@@ -76,6 +76,9 @@ def _store(tmp_path: Path) -> Path:
     for name in PRIVATE_SEEDS:
         (seeds / name).write_text("church_id\n1\n", encoding="utf-8")
     (seeds / "dedup_auto.csv").write_text("candidate_id,church_id\n", encoding="utf-8")
+    (seeds / "muse_manifest.csv").write_text(
+        "church_id,name\n1,a\n2,b\n3,c\n", encoding="utf-8"
+    )
     registries = store / "registries"
     (registries / "manifests").mkdir(parents=True)
     (registries / "status.csv").write_text("wp_id,state\n", encoding="utf-8")
@@ -144,13 +147,16 @@ def test_stages_store_in_place_and_installs_snapshot(tmp_path):
     repo, store = _repo(tmp_path), _store(tmp_path)
     proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert f"seeds are in place at {store / 'seeds'}" in proc.stdout
+    assert f"private seeds are used in place from {store / 'seeds'}" in proc.stdout
     for name in PRIVATE_SEEDS:
         dst = repo / "analytics" / "dbt" / "seeds" / name
         assert dst.is_symlink(), name
         assert dst.resolve() == (store / "seeds" / name).resolve()
         assert (store / "seeds" / name).read_text(encoding="utf-8") == "church_id\n1\n"
     assert (repo / "analytics" / "dbt" / "seeds" / "dedup_auto.csv").is_symlink()
+    manifest = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    assert not manifest.is_symlink()
+    assert manifest.read_bytes() == (store / "seeds" / "muse_manifest.csv").read_bytes()
     assert (repo / "holyhub.db").read_bytes() == (store / "124-analytics" / "churches-snapshot.db").read_bytes()
 
 
@@ -164,8 +170,24 @@ def test_second_run_is_idempotent(tmp_path):
     assert second.returncode == 0, second.stdout + second.stderr
     assert "kept the existing holyhub.db (same snapshot)" in second.stdout
     assert "analytics/dbt/seeds/muse_results.csv already linked" in second.stdout
+    assert "kept the existing muse_manifest.csv" in second.stdout
     for path in (repo / "analytics" / "dbt" / "seeds").iterdir():
         assert path.read_bytes() == before[path.name]
+
+
+def test_manifest_is_only_replaced_when_the_store_covers_more(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    dst = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    dst.write_text("church_id,name\n" + "".join(f"{i},x\n" for i in range(1, 10)), encoding="utf-8")
+    kept = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert "kept the existing muse_manifest.csv" in kept.stdout
+    assert dst.read_text(encoding="utf-8").count("\n") == 10
+
+    forced = _run(repo, "--from", str(store), "--no-build", "--force", env=_env(tmp_path))
+    assert forced.returncode == 0, forced.stdout + forced.stderr
+    assert "adopted the store's muse_manifest.csv" in forced.stdout
+    assert dst.read_bytes() == (store / "seeds" / "muse_manifest.csv").read_bytes()
 
 
 def test_dry_run_writes_nothing(tmp_path):
@@ -173,6 +195,7 @@ def test_dry_run_writes_nothing(tmp_path):
     proc = _run(repo, "--from", str(store), "--dry-run", env=_env(tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "would link analytics/dbt/seeds/muse_results.csv" in proc.stdout
+    assert "would adopt the store's muse_manifest.csv" in proc.stdout
     assert "would install" in proc.stdout
     assert "dry run complete; nothing was written" in proc.stdout
     assert not (repo / "holyhub.db").exists()
@@ -234,7 +257,9 @@ def test_build_seeds_runs_when_returns_exist(tmp_path):
                 env=_env(tmp_path, MARKER=str(marker)))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "rebuilding the private seeds from the local returns" in proc.stdout
-    assert marker.read_text(encoding="utf-8") == f"{store / 'seeds'}|{store / 'registries'}"
+    assert marker.read_text(encoding="utf-8") == (
+        f"{repo / 'analytics' / 'dbt' / 'seeds'}|{store / 'registries'}"
+    )
 
 
 def test_build_seeds_is_skipped_without_inputs(tmp_path):

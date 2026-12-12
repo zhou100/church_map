@@ -8,21 +8,22 @@
 # private store on Google Drive (CHURCHMAP_PRIVATE_DIR) is the source of truth
 # for what is not in git:
 #
-#   seeds/                                the five private dbt seeds, used in place
+#   seeds/                                the five private dbt seeds + current muse_manifest.csv
 #   registries/                           status.csv, received.csv, dispatch_history.jsonl, manifests/
 #   124-analytics/churches-snapshot.db    sanitized Churches SQLite -> raw.churches
 #   124-analytics/churches-snapshot.json  bytes/sha256/rows receipt for that file
-#   124-analytics/{returns,outbox,exports}  optional local-only state trees
+#   124-analytics/{returns,outbox,exports}  local-only state that build_seeds reads
 #
 # The 14 columns in churches-snapshot.db are exactly what
 # analytics/scripts/load_snapshot.py copies (no reviews, users, photos or hours).
 #
 # What one run does:
-#   1. points CHURCHMAP_SEEDS_DIR / CHURCHMAP_REGISTRY_DIR at the store (in place);
-#   2. links the private seeds into analytics/dbt/seeds (dbt reads the store, no copy);
+#   1. points CHURCHMAP_REGISTRY_DIR at the store (in place) and links the
+#      store's five private seeds into analytics/dbt/seeds (no copy);
+#   2. adopts the store's current muse_manifest.csv when the checkout's is older;
 #   3. installs churches-snapshot.db as $REPO/holyhub.db (gitignored);
-#   4. copies the optional returns/outbox/exports trees the store carries;
-#   5. rebuilds the seeds from local returns when they exist;
+#   4. copies the returns/outbox/exports trees the store carries;
+#   5. rebuilds the seeds from the restored returns when they exist;
 #   6. loads raw.churches and runs dbt build --full-refresh over the cluster's
 #      Unix socket (CHURCHMAP_PG_SOCKET, port 5433, never TCP).
 #
@@ -85,18 +86,18 @@ if [[ -z $PRIVATE || ! -d $PRIVATE ]]; then
     die "private store not found: ${PRIVATE:-<unset>} (set CHURCHMAP_PRIVATE_DIR in ~/.config/churchmap/intake.env or pass --from DIR)"
 fi
 
-# private_env.sh defaults CHURCHMAP_SEEDS_DIR to the repo seeds dir, which on a
-# fresh Mac has no private files. The store holds the built seeds, so use it
-# unless the owner chose another dir explicitly.
-if [[ $CHURCHMAP_SEEDS_DIR == "$REPO/analytics/dbt/seeds" && -d $PRIVATE/seeds ]]; then
-    export CHURCHMAP_SEEDS_DIR="$PRIVATE/seeds"
-fi
-SEEDS="${CHURCHMAP_SEEDS_DIR:-$REPO/analytics/dbt/seeds}"
+# dbt reads analytics/dbt/seeds (a project path, not an env var), and build_seeds
+# writes the tracked muse_manifest.csv / dedup_candidates.csv there. The five
+# private seeds are gitignored, so they are linked from the store into that dir
+# and stay in place: build_seeds writes them through the links.
+DEFAULT_SEEDS="$REPO/analytics/dbt/seeds"
+SEEDS="${CHURCHMAP_SEEDS_DIR:-$DEFAULT_SEEDS}"
+STORE_SEEDS="$PRIVATE/seeds"
 export CHURCHMAP_SEEDS_DIR="$SEEDS"
 export CHURCHMAP_REGISTRY_DIR="${CHURCHMAP_REGISTRY_DIR:-$PRIVATE/registries}"
 REGISTRY="$CHURCHMAP_REGISTRY_DIR"
 say "rebuild: private store is $PRIVATE"
-say "rebuild: seeds are in place at $SEEDS"
+say "rebuild: private seeds are used in place from $STORE_SEEDS (linked into $DEFAULT_SEEDS)"
 say "rebuild: registries are in place at $REGISTRY"
 
 LOG="$PRIVATE/rebuild_sidecar.log"
@@ -129,12 +130,18 @@ PY
 }
 
 # --- required private seeds -------------------------------------------------
+# The store holds the built private seeds. An existing Mac may already have them
+# in CHURCHMAP_SEEDS_DIR; either source is fine, but one of them must have them.
+SEED_SRC="$STORE_SEEDS"
+if [[ ! -f $SEED_SRC/muse_results.csv && -f $SEEDS/muse_results.csv ]]; then
+    SEED_SRC="$SEEDS"
+fi
 missing=()
 for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv; do
-    [[ -f $SEEDS/$name ]] || missing+=("$name")
+    [[ -f $SEED_SRC/$name ]] || missing+=("$name")
 done
 if ((${#missing[@]})); then
-    die "private seeds are missing in $SEEDS: ${missing[*]} (put the store's seeds/ dir there)"
+    die "private seeds are missing in $STORE_SEEDS and $SEEDS: ${missing[*]} (put the store's seeds/ dir there)"
 fi
 
 # --- the raw.churches snapshot ---------------------------------------------
@@ -209,8 +216,8 @@ with open(sys.argv[1], encoding="utf-8") as fh:
 link_private_seeds() {
     local name src dst
     for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv dedup_auto.csv; do
-        src="$SEEDS/$name"
-        dst="$REPO/analytics/dbt/seeds/$name"
+        src="$SEED_SRC/$name"
+        dst="$DEFAULT_SEEDS/$name"
         [[ -f $src ]] || continue
         [[ $src == "$dst" ]] && continue
         if [[ -L $dst && $(readlink "$dst") == "$src" ]]; then
@@ -240,6 +247,29 @@ link_private_seeds() {
             say "rebuild: linked analytics/dbt/seeds/$name -> $src"
         fi
     done
+}
+
+# muse_manifest.csv is tracked in git (public OSM data), so it cannot be a
+# symlink into the private store. A fresh checkout carries a much older copy;
+# adopt the store's current manifest when it covers more rows. build_seeds then
+# regenerates it locally from the restored returns/outbox.
+adopt_manifest() {
+    local src="$STORE_SEEDS/muse_manifest.csv" dst="$DEFAULT_SEEDS/muse_manifest.csv"
+    local src_rows dst_rows=0
+    [[ -f $src ]] || return 0
+    [[ $src == "$dst" ]] && return 0
+    src_rows="$(wc -l <"$src" | tr -d ' ')"
+    [[ -f $dst ]] && dst_rows="$(wc -l <"$dst" | tr -d ' ')"
+    if ((FORCE == 0)) && ((src_rows <= dst_rows)); then
+        say "rebuild: kept the existing muse_manifest.csv ($dst_rows lines; store has $src_rows)"
+        return 0
+    fi
+    if ((DRY_RUN)); then
+        say "rebuild: would adopt the store's muse_manifest.csv ($src_rows lines)"
+        return 0
+    fi
+    cp "$src" "$dst" || die "could not install $src as $dst"
+    say "rebuild: adopted the store's muse_manifest.csv ($src_rows lines)"
 }
 
 # --- optional local-only state trees ---------------------------------------
@@ -276,6 +306,7 @@ if ! verify_snapshot "$SNAPSHOT"; then
 fi
 
 link_private_seeds
+adopt_manifest
 for rel in muse_handoff/returns muse_handoff/outbox analytics/exports; do
     copy_state_tree "$rel"
 done
