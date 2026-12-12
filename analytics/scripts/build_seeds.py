@@ -172,7 +172,8 @@ CANDIDATE_DUPLICATES = {"CN-025": "78022", "C-030": "76688", "C-064": "77437",
                         # Exact name + verified street + city the dbt duplicate test found.
                         "WP0043-082": "46826", "WP0045-023": "26523", "WP0045-033": "26398",
                         "WP0045-036": "26213", "WP0045-072": "23266", "WP0046-053": "25368",
-                        "WP0046-064": "23121", "WP0083-001": "22896"}
+                        "WP0046-064": "23121", "WP0083-001": "22896",
+                        "WP0021-042": "24476", "WP0041-006": "24358"}
 CANDIDATE_DUPLICATES_BY_NAME = {("B", "Bridge City Church"): "76692"}
 # A candidate found again after its first candidate was published (source = 'muse'
 # in production, so not a directory church_id): the later one points at the first.
