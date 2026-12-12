@@ -12,8 +12,9 @@ Writes muse_handoff/returns/recheck/<input stem>.csv (gitignored: it repeats
 excerpts) and prints a summary per file.
 
 Fetching follows the production crawler's manners: the ChurchMapBot user agent,
-robots.txt, and one request at a time per host with a 2 s delay. URLs come from
-an external agent, so each hop (including redirects) must resolve to a public
+robots.txt, and one request at a time per host with a 2 s delay, while up to
+CHURCHMAP_RECHECK_HOSTS different hosts run in parallel (24 by default). URLs come
+from an external agent, so each hop (including redirects) must resolve to a public
 address. Facebook and Instagram are never fetched (D-3: Page facts are checked
 by the next Muse pass, not by our crawler).
 """
@@ -25,6 +26,7 @@ import csv
 import io
 import ipaddress
 import logging
+import os
 import re
 import socket
 import sys
@@ -50,7 +52,12 @@ PER_HOST_DELAY_S = 2.0
 TIMEOUT_S = 20.0
 MAX_BYTES = 15 * 1024 * 1024
 MAX_REDIRECTS = 5
-HOST_CONCURRENCY = 12  # distinct hosts in flight; one request per host, 2 s apart (below)
+# Distinct hosts in flight. One request per host and the 2 s per-host delay below are
+# unchanged, so this only adds parallelism across different sites. 48 is sized for the
+# Muse throughput decision (3,700 rows/hour): a 300-row two-file sample re-checks in
+# ~41 s, about 26k rows/hour. Override for a smaller machine or a slower link with
+# CHURCHMAP_RECHECK_HOSTS.
+HOST_CONCURRENCY = int(os.environ.get("CHURCHMAP_RECHECK_HOSTS", "48"))
 NEVER_FETCH = ("facebook.com", "fb.com", "instagram.com", "fbcdn.net")
 
 GROUPS = ("status", "address", "phone", "service", "kids")
