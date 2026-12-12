@@ -51,6 +51,13 @@ for env_file in \
     fi
 done
 
+# Shared private-store paths and the one cross-machine lock helper. Sourcing this
+# before PRIVATE means the Drive private root is used when it is configured.
+# shellcheck source=private_env.sh
+. "$REPO/muse_handoff/private_env.sh"
+# shellcheck source=intake_lock.sh
+. "$REPO/muse_handoff/intake_lock.sh"
+
 PRIVATE="${CHURCHMAP_PRIVATE_DIR:-$HOME/churchmap-private}"
 LOG="$PRIVATE/intake.log"
 SUMMARY="$PRIVATE/intake_log.csv"
@@ -95,83 +102,26 @@ write_summary() {
         "$open" "$approved" "$written" "${note//,/;}" >>"$SUMMARY"
 }
 
-# One cycle at a time. shlock removes a lock whose PID is gone, so a killed
-# launchd job cannot wedge the schedule forever.
-LOCK_FILE=""
-LOCK_DIR=""
-LOCK_OWNED=0
-if [[ -n $RCLONE_REMOTE ]]; then
-    # The local lock serialises this host; the remote lock serialises the Mac
-    # against the desktop G: worker through the same shared file name.
-    LOCK_FILE="$PRIVATE/.intake.lock"
-elif [[ -n ${CHURCHMAP_DRIVE_LOCK:-} ]]; then
-    LOCK_FILE="$CHURCHMAP_DRIVE_LOCK"
-elif [[ -n ${CHURCHMAP_DRIVE:-} && -d ${CHURCHMAP_DRIVE:-} ]]; then
-    LOCK_FILE="$CHURCHMAP_DRIVE/.churchmap-intake.lock"
-else
-    LOCK_FILE="$PRIVATE/.intake.lock"
+# One shared Drive lock for every writer (the desktop hourly pull, this cycle and
+# intake_incremental.sh). The Mac may also hold the rclone remote lock below for
+# transport; the wrapper is told the shared lock is already held.
+LOCK_FILE="$CHURCHMAP_DRIVE/.churchmap-intake.lock"
+if ! intake_lock_acquire "$LOCK_FILE"; then
+    log "another intake cycle holds $LOCK_FILE; skipping"
+    write_summary "locked" 0 0 0 0 0 "lock-held"
+    exit 0
 fi
+export CHURCHMAP_LOCK_HELD=1
+REMOTE_LOCK_OWNED=0
 
-# shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap (SC2329 is 0.11's name)
+# shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap
 release_lock() {
     if ((REMOTE_LOCK_OWNED == 1)) && [[ -n $RCLONE_REMOTE && -x $RCLONE_DRIVE ]]; then
         "$RCLONE_DRIVE" lock-release >>"$LOG" 2>&1 || true
     fi
-    if ((LOCK_OWNED == 1)) && [[ -n $LOCK_FILE ]]; then
-        rm -f "$LOCK_FILE" 2>/dev/null || true
-    fi
-    if ((LOCK_OWNED == 1)) && [[ -n $LOCK_DIR ]]; then
-        rm -rf "$LOCK_DIR" 2>/dev/null || true
-    fi
+    intake_lock_release
 }
 trap release_lock EXIT
-
-acquired=0
-held=0
-if command -v shlock >/dev/null 2>&1; then
-    if shlock -f "$LOCK_FILE" -p $$ 2>/dev/null; then
-        acquired=1
-        LOCK_OWNED=1
-    elif [[ -f $LOCK_FILE ]]; then
-        held=1
-    fi
-elif [[ -n $LOCK_FILE ]]; then
-    if mkdir "$LOCK_FILE.d" 2>/dev/null; then
-        LOCK_DIR="$LOCK_FILE.d"
-        printf '%s\n' $$ >"$LOCK_DIR/pid"
-        acquired=1
-        LOCK_OWNED=1
-    elif [[ -d $LOCK_FILE.d ]]; then
-        held=1
-    fi
-fi
-
-if ((held == 1)); then
-    log "another intake cycle holds $LOCK_FILE; skipping"
-    write_summary "locked" 0 0 0 0 0 "lock-held"
-    exit 0
-fi
-
-if ((acquired == 0)) && [[ -n $LOCK_FILE && $LOCK_FILE != "$PRIVATE/.intake.lock" ]]; then
-    log "Drive lock file could not be created ($LOCK_FILE); trying the local lock"
-    LOCK_FILE="$PRIVATE/.intake.lock"
-    if command -v shlock >/dev/null 2>&1; then
-        if shlock -f "$LOCK_FILE" -p $$ 2>/dev/null; then
-            acquired=1
-            LOCK_OWNED=1
-        fi
-    elif mkdir "$LOCK_FILE.d" 2>/dev/null; then
-        LOCK_DIR="$LOCK_FILE.d"
-        printf '%s\n' $$ >"$LOCK_DIR/pid"
-        acquired=1
-        LOCK_OWNED=1
-    fi
-fi
-if ((acquired == 0)); then
-    log "another intake cycle holds $LOCK_FILE; skipping"
-    write_summary "locked" 0 0 0 0 0 "lock-held"
-    exit 0
-fi
 
 # --- remote lock, then pull (only when rclone is configured) ---------------
 if [[ -n $RCLONE_REMOTE ]]; then
@@ -367,7 +317,7 @@ elif [[ -x $REPO/muse_handoff/incremental_intake.sh ]]; then
     "$REPO/muse_handoff/incremental_intake.sh" >>"$LOG" 2>&1 || pull_rc=$?
 elif [[ -x $REPO/muse_handoff/intake_incremental.sh ]]; then
     log "pull: running muse_handoff/intake_incremental.sh"
-    "$REPO/muse_handoff/intake_incremental.sh" >>"$LOG" 2>&1 || pull_rc=$?
+    CHURCHMAP_LOCK_HELD=1 "$REPO/muse_handoff/intake_incremental.sh" >>"$LOG" 2>&1 || pull_rc=$?
 elif [[ -f $REPO/muse_handoff/incremental_intake.py ]]; then
     log "pull: running muse_handoff/incremental_intake.py"
     "$PY" "$REPO/muse_handoff/incremental_intake.py" >>"$LOG" 2>&1 || pull_rc=$?
@@ -403,11 +353,11 @@ dbt_build() {
     if [[ -n $PG_SOCKET ]]; then
         ANALYTICS_PGHOST="$PG_SOCKET" DBT_PROFILES_DIR="$REPO/analytics/dbt" \
             "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
-            --vars "{as_of_date: '$today'}"
+            --exclude tag:slow --vars "{as_of_date: '$today'}"
     else
         DBT_PROFILES_DIR="$REPO/analytics/dbt" \
             "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
-            --vars "{as_of_date: '$today'}"
+            --exclude tag:slow --vars "{as_of_date: '$today'}"
     fi
 }
 if ! dbt_build >>"$LOG" 2>&1; then

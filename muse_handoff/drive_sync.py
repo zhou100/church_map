@@ -148,7 +148,16 @@ def load_status() -> dict[str, dict]:
 
 
 def save_status(status: dict[str, dict]) -> None:
-    rows = sorted(status.values(), key=lambda r: r["wp_id"])
+    """Write the registry, merging with what is already on disk.
+
+    A pull loads status.csv once and may save much later; a publisher can add
+    packages in between. Merging by wp_id (the in-memory row wins for the rows it
+    knows) means a stale snapshot can no longer drop rows, which is how the 685
+    published packages were lost on 2026-12-12.
+    """
+    merged = load_status()
+    merged.update(status)
+    rows = sorted(merged.values(), key=lambda r: r["wp_id"])
     write_csv(STATUS, STATUS_COLS, rows)
     if DRIVE.exists():
         copy_if_changed(STATUS, DRIVE / "status.csv")
@@ -1204,10 +1213,18 @@ def rebuild() -> str:
     if subprocess.run([sys.executable, str(ROOT / "analytics/scripts/build_seeds.py")]).returncode != 0:
         return "build_seeds.py failed"
     env = {**os.environ, "DBT_PROFILES_DIR": str(ROOT / "analytics/dbt")}
+    # The two full-coverage assertions are tagged slow (nightly full build); the
+    # duplicate test is severity=warn, so a duplicate never stops intake.
     p = subprocess.run([str(ROOT / "analytics/.venv/bin/dbt"), "build", "--project-dir", str(ROOT / "analytics/dbt"),
-                        "--full-refresh", "--quiet"], env=env)
+                        "--full-refresh", "--quiet", "--exclude", "tag:slow"], env=env)
     if p.returncode != 0:
         return "dbt build failed"
+    # Route the duplicate test's findings: exact pairs to dedup_auto.csv (which
+    # build_seeds merges into CANDIDATE_DUPLICATES) and census-only pairs to the
+    # non-blocking review queue.
+    subprocess.run([str(ROOT / "analytics/.venv/bin/python"),
+                    str(ROOT / "analytics/scripts/dedup_review.py")],
+                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     built_marker().write_text(reading + "\n", encoding="utf-8")
     return ""
 

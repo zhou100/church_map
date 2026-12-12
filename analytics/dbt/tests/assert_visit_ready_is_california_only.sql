@@ -1,3 +1,5 @@
+{{ config(tags=['slow']) }}
+
 -- The default switch position labels visit_ready California-only (owner decision
 -- 2026-12-10, #124), so no church outside California may count. Set
 -- visit_ready_coverage=national only after the national pin re-run (#145); then

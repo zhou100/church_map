@@ -127,6 +127,8 @@ def _stage_repo(tmp_path):
     repo = tmp_path / "repo"
     (repo / "muse_handoff" / "mac").mkdir(parents=True)
     shutil.copy2(INTAKE_CYCLE, repo / "muse_handoff" / "intake_cycle.sh")
+    for helper in ("private_env.sh", "intake_lock.sh"):
+        shutil.copy2(_ROOT / "muse_handoff" / helper, repo / "muse_handoff" / helper)
     shutil.copy2(RCLONE_DRIVE, repo / "muse_handoff" / "mac" / "rclone_drive.sh")
     shutil.copy2(PG_TARGET, repo / "muse_handoff" / "mac" / "pg_target.sh")
     shutil.copy2(COUNTS, repo / "muse_handoff" / "mac" / "intake_counts.py")
@@ -309,7 +311,7 @@ def test_cycle_locks_pulls_pushes_and_never_deletes_on_the_remote(tmp_path):
     # The lock is released by overwrite, not deletion, and the desktop sees this name.
     lock_text = (remote / ".churchmap-intake.lock").read_text(encoding="utf-8")
     assert "state=released" in lock_text and "host=" in lock_text
-    assert not (mirror / ".churchmap-intake.lock").exists()
+    assert "state=released" in (mirror / ".churchmap-intake.lock").read_text(encoding="utf-8")
 
     summary = (tmp_path / "private" / "intake_log.csv").read_text().splitlines()[-1]
     assert ",ok," in summary
@@ -393,8 +395,10 @@ def test_lock_fails_closed_when_the_remote_cannot_be_listed(tmp_path):
 
 
 def test_desktop_g_flow_checks_the_same_lock_file_and_never_deletes_it():
-    text = DESKTOP_PULL.read_text(encoding="utf-8")
+    helper = _ROOT / "muse_handoff" / "intake_lock.sh"
+    text = DESKTOP_PULL.read_text(encoding="utf-8") + helper.read_text(encoding="utf-8")
     assert '.churchmap-intake.lock' in text
+    assert "intake_lock.sh" in DESKTOP_PULL.read_text(encoding="utf-8")
     for field in ("state=held", "state=released", "host=", "epoch="):
         assert field in text
     assert ".churchmap-intake.lock" in RCLONE_DRIVE.read_text(encoding="utf-8")
