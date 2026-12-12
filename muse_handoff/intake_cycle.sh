@@ -1,0 +1,415 @@
+#!/usr/bin/env bash
+# Unattended Muse returns intake for the always-on Mac mini.
+#
+# One cycle, safe to run every 2-4 hours and safe to overlap with a delayed run:
+#   1. pull delivered packages from the shared Drive queue;
+#   2. validate and ingest them (incremental command if the checkout has one,
+#      otherwise drive_sync.py pull, which already validates/rechecks/rebuilds);
+#   3. rebuild the analytics sidecar with dbt;
+#   4. run the read-only publication gate (no writes);
+#   5. publish only the routine gate sections A, B and E, and only when the
+#      approved counts match the dry-run counts. C, D and every full-review row
+#      stay for a human/bot review. This script never calls --revert, so it never
+#      deletes a production row.
+#   6. top up Muse's queue with muse_handoff/topup_queue.sh when open work is
+#      under about one day (CHURCHMAP_TOPUP_BELOW, default 12 packages).
+#   7. append a one-line counts summary to $CHURCHMAP_PRIVATE_DIR/intake_log.csv
+#      and commit/push only tracked, non-private changes.
+#
+# Missing Drive folder, secrets, virtualenv or database are logged as a skip and
+# the script exits 0. A step that ran and failed exits non-zero.
+#
+# Configuration: ~/.config/churchmap/intake.env (created by
+# muse_handoff/mac/setup_mac_intake.sh), plus the owner's env.local and
+# ~/.config/churchmap/publish.env. See OWNER_TODO.md. Never echo secret values.
+
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+
+# --- configuration ---------------------------------------------------------
+# Sourcing is deliberately quiet: an unreadable file is an owner task, not an
+# error, and no value is ever printed.
+for env_file in \
+    "${CHURCHMAP_INTAKE_ENV:-$HOME/.config/churchmap/intake.env}" \
+    "$REPO/env.local" \
+    "$HOME/.config/churchmap/publish.env"; do
+    if [[ -r $env_file ]]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "$env_file"
+        set +a
+    fi
+done
+
+PRIVATE="${CHURCHMAP_PRIVATE_DIR:-$HOME/churchmap-private}"
+LOG="$PRIVATE/intake.log"
+SUMMARY="$PRIVATE/intake_log.csv"
+COUNTS="$REPO/muse_handoff/mac/intake_counts.py"
+mkdir -p "$PRIVATE" 2>/dev/null || true
+chmod 700 "$PRIVATE" 2>/dev/null || true
+touch "$LOG" 2>/dev/null || true
+chmod 600 "$LOG" 2>/dev/null || true
+
+log() {
+    local line
+    line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
+    printf '%s\n' "$line" >>"$LOG" 2>/dev/null || true
+    printf '%s\n' "$line" >&2
+}
+
+write_summary() {
+    local status=$1 pulled=$2 ingested=$3 open=$4 approved=$5 written=$6 note=$7
+    [[ -f $SUMMARY ]] || printf 'utc,status,pulled,ingested,open,approved,written,note\n' >"$SUMMARY"
+    printf '%s,%s,%s,%s,%s,%s,%s,%s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$status" "$pulled" "$ingested" \
+        "$open" "$approved" "$written" "${note//,/;}" >>"$SUMMARY"
+}
+
+# One cycle at a time. shlock removes a lock whose PID is gone, so a killed
+# launchd job cannot wedge the schedule forever.
+LOCK_FILE=""
+LOCK_DIR=""
+LOCK_OWNED=0
+if [[ -n ${CHURCHMAP_DRIVE_LOCK:-} ]]; then
+    LOCK_FILE="$CHURCHMAP_DRIVE_LOCK"
+elif [[ -n ${CHURCHMAP_DRIVE:-} && -d ${CHURCHMAP_DRIVE:-} ]]; then
+    LOCK_FILE="$CHURCHMAP_DRIVE/.churchmap-intake.lock"
+else
+    LOCK_FILE="$PRIVATE/.intake.lock"
+fi
+
+# shellcheck disable=SC2317  # invoked by the EXIT trap
+release_lock() {
+    if ((LOCK_OWNED == 1)) && [[ -n $LOCK_FILE ]]; then
+        rm -f "$LOCK_FILE" 2>/dev/null || true
+    fi
+    if ((LOCK_OWNED == 1)) && [[ -n $LOCK_DIR ]]; then
+        rm -rf "$LOCK_DIR" 2>/dev/null || true
+    fi
+}
+trap release_lock EXIT
+
+acquired=0
+held=0
+if command -v shlock >/dev/null 2>&1; then
+    if shlock -f "$LOCK_FILE" -p $$ 2>/dev/null; then
+        acquired=1
+        LOCK_OWNED=1
+    elif [[ -f $LOCK_FILE ]]; then
+        held=1
+    fi
+elif [[ -n $LOCK_FILE ]]; then
+    if mkdir "$LOCK_FILE.d" 2>/dev/null; then
+        LOCK_DIR="$LOCK_FILE.d"
+        printf '%s\n' $$ >"$LOCK_DIR/pid"
+        acquired=1
+        LOCK_OWNED=1
+    elif [[ -d $LOCK_FILE.d ]]; then
+        held=1
+    fi
+fi
+
+if ((held == 1)); then
+    log "another intake cycle holds $LOCK_FILE; skipping"
+    write_summary "locked" 0 0 0 0 0 "lock-held"
+    exit 0
+fi
+
+if ((acquired == 0)) && [[ -n $LOCK_FILE && $LOCK_FILE != "$PRIVATE/.intake.lock" ]]; then
+    log "Drive lock file could not be created ($LOCK_FILE); trying the local lock"
+    LOCK_FILE="$PRIVATE/.intake.lock"
+    if command -v shlock >/dev/null 2>&1; then
+        if shlock -f "$LOCK_FILE" -p $$ 2>/dev/null; then
+            acquired=1
+            LOCK_OWNED=1
+        fi
+    elif mkdir "$LOCK_FILE.d" 2>/dev/null; then
+        LOCK_DIR="$LOCK_FILE.d"
+        printf '%s\n' $$ >"$LOCK_DIR/pid"
+        acquired=1
+        LOCK_OWNED=1
+    fi
+fi
+if ((acquired == 0)); then
+    log "another intake cycle holds $LOCK_FILE; skipping"
+    write_summary "locked" 0 0 0 0 0 "lock-held"
+    exit 0
+fi
+
+# --- preflight -------------------------------------------------------------
+DRIVE="${CHURCHMAP_DRIVE:-}"
+if [[ -z $DRIVE ]]; then
+    log "skip: CHURCHMAP_DRIVE is not set (see OWNER_TODO.md)"
+    write_summary "skipped" 0 0 0 0 0 "drive-unset"
+    exit 0
+fi
+if [[ ! -d $DRIVE ]]; then
+    log "skip: Drive folder is not present: $DRIVE"
+    write_summary "skipped" 0 0 0 0 0 "drive-missing"
+    exit 0
+fi
+
+cd "$REPO" || exit 1
+PY="$REPO/analytics/.venv/bin/python"
+DBT="$REPO/analytics/.venv/bin/dbt"
+if [[ ! -x $PY || ! -x $DBT ]]; then
+    log "skip: analytics virtualenv is missing ($REPO/analytics/.venv)"
+    write_summary "skipped" 0 0 0 0 0 "venv-missing"
+    exit 0
+fi
+if [[ ! -f $COUNTS ]]; then
+    log "error: $COUNTS is missing"
+    write_summary "failed" 0 0 0 0 0 "counts-helper-missing"
+    exit 1
+fi
+
+PGHOST="${ANALYTICS_PGHOST:-127.0.0.1}"
+PGPORT="${ANALYTICS_PGPORT:-5433}"
+PGDATA="${CHURCHMAP_PG_DIR:-$HOME/churchmap-pg}"
+PG_BIN="${CHURCHMAP_PG_BIN:-}"
+if [[ -z $PG_BIN ]]; then
+    if prefix="$(brew --prefix postgresql@16 2>/dev/null)"; then
+        PG_BIN="$prefix/bin"
+    fi
+fi
+
+pg_ready() {
+    [[ -n $PG_BIN && -x $PG_BIN/pg_isready ]] && "$PG_BIN/pg_isready" -h "$PGHOST" -p "$PGPORT" -q 2>/dev/null
+}
+
+if ! pg_ready; then
+    if [[ -n $PG_BIN && -x $PG_BIN/pg_ctl && -d $PGDATA ]]; then
+        log "starting local Postgres on $PGHOST:$PGPORT"
+        "$PG_BIN/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" \
+            -o "-p $PGPORT -k $PGDATA -c listen_addresses=$PGHOST" start >>"$LOG" 2>&1 || true
+        for _ in $(seq 1 30); do
+            pg_ready && break
+            sleep 1
+        done
+    fi
+fi
+if ! pg_ready; then
+    log "skip: local Postgres is not ready on $PGHOST:$PGPORT (run setup_mac_intake.sh)"
+    write_summary "skipped" 0 0 0 0 0 "postgres-missing"
+    exit 0
+fi
+
+export ANALYTICS_DATABASE_URL="${ANALYTICS_DATABASE_URL:-postgresql://${ANALYTICS_PGUSER:-analytics}@$PGHOST:$PGPORT/${ANALYTICS_PGDATABASE:-churchmap_analytics}}"
+if ! "$PY" - "$ANALYTICS_DATABASE_URL" <<'PY' >>"$LOG" 2>&1
+import sys
+import psycopg
+
+with psycopg.connect(sys.argv[1], connect_timeout=5) as con:
+    if con.execute("select to_regclass('raw.churches')").fetchone()[0] is None:
+        raise SystemExit(2)
+PY
+then
+    log "skip: sidecar database is not initialised (run restore_from_bundle.sh or load_snapshot.py)"
+    write_summary "skipped" 0 0 0 0 0 "database-uninitialised"
+    exit 0
+fi
+
+get_count() {
+    printf '%s\n' "$1" | sed -n "s/^$2=//p"
+}
+
+before="$("$PY" "$COUNTS" status "$REPO/muse_handoff/outbox/status.csv" 2>>"$LOG" || true)"
+before_packages=$(get_count "$before" packages)
+before_ingested=$(get_count "$before" ingested)
+
+# --- 1-2. pull, validate, ingest ------------------------------------------
+log "pull: starting"
+pull_rc=0
+if [[ -n ${CHURCHMAP_INTAKE_CMD:-} ]]; then
+    log "pull: running CHURCHMAP_INTAKE_CMD"
+    bash -c "$CHURCHMAP_INTAKE_CMD" >>"$LOG" 2>&1 || pull_rc=$?
+elif [[ -x $REPO/muse_handoff/incremental_intake.sh ]]; then
+    log "pull: running muse_handoff/incremental_intake.sh"
+    "$REPO/muse_handoff/incremental_intake.sh" >>"$LOG" 2>&1 || pull_rc=$?
+elif [[ -x $REPO/muse_handoff/intake_incremental.sh ]]; then
+    log "pull: running muse_handoff/intake_incremental.sh"
+    "$REPO/muse_handoff/intake_incremental.sh" >>"$LOG" 2>&1 || pull_rc=$?
+elif [[ -f $REPO/muse_handoff/incremental_intake.py ]]; then
+    log "pull: running muse_handoff/incremental_intake.py"
+    "$PY" "$REPO/muse_handoff/incremental_intake.py" >>"$LOG" 2>&1 || pull_rc=$?
+elif [[ -x $REPO/analytics/scripts/muse_intake_incremental.sh ]]; then
+    log "pull: running analytics/scripts/muse_intake_incremental.sh"
+    "$REPO/analytics/scripts/muse_intake_incremental.sh" >>"$LOG" 2>&1 || pull_rc=$?
+else
+    log "pull: drive_sync.py pull (validates, rechecks, rebuilds seeds and dbt)"
+    CHURCHMAP_ANALYTICS_PYTHON="$PY" "$PY" "$REPO/muse_handoff/drive_sync.py" pull >>"$LOG" 2>&1 || pull_rc=$?
+fi
+if ((pull_rc != 0)); then
+    log "pull failed (rc=$pull_rc); see $LOG"
+    write_summary "pull-failed" 0 0 0 0 0 "pull-failed"
+    exit 1
+fi
+
+after="$("$PY" "$COUNTS" status "$REPO/muse_handoff/outbox/status.csv" 2>>"$LOG" || true)"
+after_packages=$(get_count "$after" packages)
+after_ingested=$(get_count "$after" ingested)
+open_work=$(get_count "$after" open)
+pulled=$((after_packages - before_packages))
+ingested=$((after_ingested - before_ingested))
+((pulled < 0)) && pulled=0
+((ingested < 0)) && ingested=0
+log "pull: packages +$pulled, ingested +$ingested, open work ${open_work:-0}"
+
+# --- 3. dbt ----------------------------------------------------------------
+today="$(TZ=America/Los_Angeles date +%F)"
+log "dbt: build (as_of_date=$today)"
+if ! DBT_PROFILES_DIR="$REPO/analytics/dbt" "$DBT" build \
+        --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
+        --vars "{as_of_date: '$today'}" >>"$LOG" 2>&1; then
+    log "dbt build failed; see $LOG"
+    write_summary "dbt-failed" "$pulled" "$ingested" "${open_work:-0}" 0 0 "dbt-failed"
+    exit 1
+fi
+
+# The read-only gate needs an as-of date and the run results of this build.
+# This local receipt records only what the build actually used; it holds no
+# secrets and is not the cloud accepted.json. CHURCHMAP_RECEIPT overrides it
+# when the owner supplies a cloud receipt.
+mkdir -p "$PRIVATE/dbt" 2>/dev/null || true
+chmod 700 "$PRIVATE/dbt" 2>/dev/null || true
+receipt="${CHURCHMAP_RECEIPT:-$PRIVATE/dbt/intake_receipt.json}"
+if [[ -z ${CHURCHMAP_RECEIPT:-} ]]; then
+    revision="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
+    printf '{"as_of_date":"%s","kind":"local-intake-build","revision":"%s","created_at":"%s"}\n' \
+        "$today" "$revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$receipt"
+    chmod 600 "$receipt" 2>/dev/null || true
+fi
+
+# --- 4-5. read-only publication gate, then routine sections ----------------
+approved=0
+written=0
+publish_note=""
+run_dir=""
+
+if [[ -z ${PUBLISH_DATABASE_URL:-} ]]; then
+    log "publish: skipped (PUBLISH_DATABASE_URL is not set)"
+    publish_note="publish-secret-missing"
+elif [[ -z ${BACKEND_URL:-} ]]; then
+    log "publish: skipped (BACKEND_URL is not set)"
+    publish_note="backend-url-missing"
+else
+    run_dir="${CHURCHMAP_PUBLISH_RUN_DIR:-}"
+    if [[ -z $run_dir ]]; then
+        run_dir="$PRIVATE/publish/intake-$(date -u +%Y%m%dT%H%M%SZ)"
+        log "publish: read-only dry run into $run_dir"
+        if ! "$PY" -m scripts.publish_gate \
+                --private-dir "$run_dir" \
+                --receipt "$receipt" \
+                --run-results "$REPO/analytics/dbt/target/run_results.json" >>"$LOG" 2>&1; then
+            log "publish: read-only dry run failed; nothing was written"
+            publish_note="dry-run-failed"
+            run_dir=""
+        fi
+    fi
+    if [[ -n $run_dir && -f $run_dir/run.json ]]; then
+        expected="$("$PY" "$COUNTS" sections "$run_dir" 2>>"$LOG" || true)"
+        a=$(get_count "$expected" A)
+        b=$(get_count "$expected" B)
+        e=$(get_count "$expected" E)
+        routine=$((a + b + e))
+        if ((routine == 0)); then
+            log "publish: dry run has no A/B/E rows; full-review rows stay for review"
+            publish_note="nothing-routine"
+        else
+            can_apply=1
+            if [[ -f $run_dir/approval.json ]]; then
+                log "publish: reusing the existing A/B/E approval for this run"
+            elif ! "$PY" -m scripts.publish_approved approve --run-dir "$run_dir" --sections A,B,E >>"$LOG" 2>&1; then
+                log "publish: approval failed (blocked run or no rows); nothing was written"
+                publish_note="approval-failed"
+                can_apply=0
+            fi
+            if ((can_apply == 1)) && ! "$PY" "$COUNTS" verify-approval "$run_dir" >>"$LOG" 2>&1; then
+                log "publish: approved counts do not match the dry run; nothing was written"
+                publish_note="count-mismatch"
+                can_apply=0
+            fi
+            if ((can_apply == 1)); then
+                approved=$routine
+                check="$("$PY" -m scripts.publish_approved apply --run-dir "$run_dir" 2>>"$LOG" || true)"
+                planned=$(printf '%s' "$check" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("approved", -1))' 2>/dev/null || printf '%s' -1)
+                to_write=$(printf '%s' "$check" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("to_write", -1))' 2>/dev/null || printf '%s' -1)
+                already=$(printf '%s' "$check" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("already_done", -1))' 2>/dev/null || printf '%s' -1)
+                if [[ $planned != "$approved" || $to_write -lt 0 || $already -lt 0 || $((to_write + already)) != "$approved" ]]; then
+                    log "publish: production check does not match the approved run; nothing was written"
+                    publish_note="production-changed"
+                elif result="$("$PY" -m scripts.publish_approved apply --run-dir "$run_dir" --apply 2>>"$LOG")"; then
+                    inserted=$(printf '%s' "$result" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("inserted", 0))' 2>/dev/null || printf '0')
+                    updated=$(printf '%s' "$result" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("updated", 0))' 2>/dev/null || printf '0')
+                    written=$((inserted + updated))
+                    log "publish: approved A/B/E=$approved, wrote $written (inserted=$inserted updated=$updated); full-review rows untouched"
+                    publish_note="published"
+                else
+                    log "publish: apply failed; see $LOG"
+                    publish_note="apply-failed"
+                fi
+            else
+                log "publish: no apply this cycle (${publish_note:-not-ready})"
+            fi
+        fi
+    elif [[ -z $publish_note ]]; then
+        log "publish: no reviewed dry run is available; nothing was written"
+        publish_note="no-dry-run"
+    fi
+fi
+
+# --- 6. top up Muse's queue ----------------------------------------------
+if [[ -x $REPO/muse_handoff/topup_queue.sh ]]; then
+    threshold="${CHURCHMAP_TOPUP_BELOW:-12}"
+    if (( ${open_work:-0} < threshold )); then
+        log "topup: open work ${open_work:-0} < $threshold; running topup_queue.sh"
+        "$REPO/muse_handoff/topup_queue.sh" >>"$LOG" 2>&1 || log "topup: topup_queue.sh failed (rc=$?)"
+    else
+        log "topup: open work ${open_work:-0} >= $threshold; not needed"
+    fi
+else
+    log "topup: muse_handoff/topup_queue.sh is not present; skipped"
+fi
+
+# --- 7. commit/push non-private tracked changes ---------------------------
+commit_and_push() {
+    [[ "${CHURCHMAP_GIT_PUSH:-1}" == "0" ]] && { log "git: disabled by CHURCHMAP_GIT_PUSH=0"; return 0; }
+    local branch names
+    branch="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    if [[ -z $branch || $branch == "HEAD" ]]; then
+        log "git: detached HEAD; not committing"
+        return 0
+    fi
+    # -u stages only tracked paths: private state lives in gitignored folders
+    # and untracked files are never swept in.
+    git -C "$REPO" add -u -- . >/dev/null 2>&1 || true
+    if git -C "$REPO" diff --cached --quiet >/dev/null 2>&1; then
+        log "git: no tracked changes"
+        return 0
+    fi
+    names="$(git -C "$REPO" diff --cached --name-only)"
+    if printf '%s\n' "$names" | grep -Eq '(^|/)(env\.local|\.env|publish\.env|outbox|returns|exports)/|(^|/)(env\.local|\.env)$'; then
+        git -C "$REPO" reset -q
+        log "git: refusing to commit private or secret paths"
+        return 0
+    fi
+    git -C "$REPO" -c user.name="${CHURCHMAP_GIT_NAME:-ChurchMap intake}" \
+        -c user.email="${CHURCHMAP_GIT_EMAIL:-intake@localhost}" \
+        commit -q -m "Muse intake: counts update $(date -u +%FT%TZ)" >/dev/null 2>&1 || {
+        log "git: commit failed"
+        return 0
+    }
+    if git -C "$REPO" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+        git -C "$REPO" push -q origin "$branch" >>"$LOG" 2>&1 || log "git: push failed"
+        log "git: committed and pushed non-private tracked changes on $branch"
+    else
+        log "git: committed on $branch (no upstream; not pushed)"
+    fi
+}
+commit_and_push
+
+write_summary "ok" "$pulled" "$ingested" "${open_work:-0}" "$approved" "$written" "${publish_note:-ok}"
+log "done: pulled=$pulled ingested=$ingested open=${open_work:-0} approved=$approved written=$written ${publish_note:-}"
+exit 0
