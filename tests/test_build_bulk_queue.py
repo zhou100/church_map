@@ -98,6 +98,34 @@ def test_plan_takes_top20_first_then_other_by_tier_and_caps_at_target():
     assert chosen[1]["tier"] == "4_contact_or_osm"
 
 
+def test_remaining_places_are_ordered_by_church_count_then_long_tail():
+    # The seed only ranks the top 20, so a bigger (state, city) group must come first and
+    # the one-church towns last.
+    rows = [row(n, city="Big Place", state="TX") for n in range(1, 8)]
+    rows += [row(20 + n, city="Little Town", state="TX") for n in range(1, 3)]
+    rows += [row(30, city="Big Place", state="TX")]
+    items = items_for(rows, index_for(rank=1))
+    ordered = q.ordered(items)
+    assert ordered[0]["row"]["city"] == "Big Place"
+    assert ordered[-1]["row"]["city"] == "Little Town"
+    # a remaining-metro #123 candidate leads its own phase
+    i123 = {str(30): {"checker_verdict": "C2:address", "candidate_urls": ["https://x.org"]}}
+    plan = q.plan_queue([row(30, city="Big Place", state="TX")], index_for(rank=1),
+                        set(), set(), i123, set(), target=10, reserved=0)
+    assert [x["tier"] for x in plan["chosen"]] == ["1_i123"]
+
+
+def test_a_tiny_tail_is_rebalanced_not_left_below_the_minimum():
+    # 683 packages would be 682 x 150 + 24; the last three must be re-split to ~108 each.
+    items = [make_item(i, host="") for i in range(1, 102325)]
+    batches = q.stagger_batches(items, size=150, min_size=100)
+    assert len(batches) == 683
+    assert all(100 <= len(b) <= 150 for b in batches)
+    assert sum(len(b) for b in batches) == len(items)
+    # ordering is preserved, so the queue is still contiguous
+    assert [i["church_id"] for b in batches for i in b] == [i["church_id"] for i in items]
+
+
 def test_facebook_rows_are_a_separate_queue():
     rows = [row(1, website="https://www.facebook.com/page")]
     plan = q.plan_queue(rows, index_for(), set(), set(), {}, set(), target=10, reserved=0)

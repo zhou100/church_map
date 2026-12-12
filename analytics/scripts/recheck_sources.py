@@ -50,7 +50,7 @@ PER_HOST_DELAY_S = 2.0
 TIMEOUT_S = 20.0
 MAX_BYTES = 15 * 1024 * 1024
 MAX_REDIRECTS = 5
-HOST_CONCURRENCY = 6
+HOST_CONCURRENCY = 12  # distinct hosts in flight; one request per host, 2 s apart (below)
 NEVER_FETCH = ("facebook.com", "fb.com", "instagram.com", "fbcdn.net")
 
 GROUPS = ("status", "address", "phone", "service", "kids")

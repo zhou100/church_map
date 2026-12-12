@@ -69,12 +69,31 @@ python3 muse_handoff/drive_sync.py pull               # validate, re-check and i
 python3 muse_handoff/drive_sync.py status
 ```
 
-The bulk queue (issue #145 §4) is built and published in order by
-[`muse_handoff/build_bulk_queue.py`](../muse_handoff/build_bulk_queue.py): top-20 metros from
+The bulk queue (issue #145 §4) is built by
+[`muse_handoff/build_bulk_queue.py`](../muse_handoff/build_bulk_queue.py): the top-20 metros from
 `backend/data/metro_demand.json` first, ordered by evidence likelihood inside each metro,
-staggered across metros, then the national remainder. It creates local `outbox/WP-xxxx/`
-packages and `--publish-plan` copies them to Drive in that order; intake still goes through
-`pull` below.
+staggered across metros, then the remaining places by the church count of their `(state, city)`
+group (the metro seed stops at 20) with the small-town tail last. It creates local `outbox/WP-xxxx/`
+packages.
+
+All remaining verification is queued from the 2026-12-12 build: **WP-0355–WP-1039, 102,362 rows**
+(102,324 no-website directory records and 38 re-checks). The earlier packages — websites,
+contact-only, Facebook leads and discovery — are already queued or ingested. The new packages stay
+in `outbox/` until published: Drive and Muse hold only a rolling window of about two days (≈20,000
+open rows), not the whole ~102k-row queue. [`muse_handoff/topup_queue.sh`](../muse_handoff/topup_queue.sh)
+publishes the next packages in queue order whenever fewer than that are open; the daily returns
+check runs it after `pull`:
+
+```bash
+muse_handoff/topup_queue.sh              # fill the window up to ~20,000 open rows
+muse_handoff/topup_queue.sh --dry-run    # show what it would publish, change nothing
+MUSE_OPEN_ROWS_TARGET=25000 muse_handoff/topup_queue.sh
+```
+
+The DeepSeek verifier harness ([`scripts/deepseek_pilot/`](../scripts/deepseek_pilot/README.md))
+is **standby only**: the owner decision of 2026-12-12 sends all church verification to Muse and
+drops the DeepSeek and agy bulk lanes. Keep the harness in place for an emergency or a
+measurement, do not publish its scratch output, and do not run it as a production lane.
 
 What `pull` does:
 - It reads a package only after Muse writes `DONE.md`, and only if every listed file matches its sha256.

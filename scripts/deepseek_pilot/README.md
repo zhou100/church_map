@@ -1,5 +1,10 @@
 # DeepSeek verifier pilot (issue #145, section 3)
 
+> **Standby only (owner decision, 2026-12-12).** All church verification goes to
+> Muse, which is much faster; the DeepSeek and agy bulk lanes are dropped. Keep
+> this harness for an emergency or a measurement, never ingest or publish its
+> scratch output, and do not run it as a production lane.
+
 A small worker that follows the same Drive protocol as Muse: one church per call,
 BRIEF v3.7 fact-by-fact sourcing, `validate_returns.py` and `recheck_sources.py` as
 the acceptance controls. Two modes:
