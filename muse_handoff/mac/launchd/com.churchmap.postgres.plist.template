@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.churchmap.postgres</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__APP_HOME__/muse_handoff/mac/pg_start.sh</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__PATH__</string>
+        <key>CHURCHMAP_PG_DIR</key>
+        <string>__PG_DATA__</string>
+        <key>ANALYTICS_PGPORT</key>
+        <string>__PG_PORT__</string>
+        <key>CHURCHMAP_PG_BIN</key>
+        <string>__PG_BIN__</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>__PG_DATA__/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__PG_DATA__/launchd.err.log</string>
+</dict>
+</plist>

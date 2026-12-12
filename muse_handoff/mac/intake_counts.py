@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Counts-only helpers for the unattended macOS Muse intake.
+
+The intake cycle must never print package names, subjects, URLs, excerpts or
+credentials. This helper emits only integer/status counts consumed by
+``muse_handoff/intake_cycle.sh``.
+
+    intake_counts.py status <muse_handoff/outbox/status.csv>
+    intake_counts.py sections <publish-run-dir>
+    intake_counts.py verify-approval <publish-run-dir>
+
+``sections`` deliberately re-implements the gate's A/B/E/C/D classification
+instead of importing it: it is the independent count the cycle compares with
+``scripts/publish_approved.py approve`` before applying anything.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from pathlib import Path
+
+OPEN_STATES = ("queued", "started", "needs_fix")
+ALL_STATES = OPEN_STATES + ("delivered", "pending_build", "build_failed", "ingested")
+
+
+def _rows(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def status(path: Path) -> int:
+    rows = _rows(path)
+    counts = {state: 0 for state in ALL_STATES}
+    for row in rows:
+        state = row.get("state", "")
+        counts[state] = counts.get(state, 0) + 1
+    print(f"packages={len(rows)}")
+    for state in ALL_STATES:
+        print(f"{state}={counts[state]}")
+    print(f"open={sum(counts[state] for state in OPEN_STATES)}")
+    return 0
+
+
+def _own_reasons(row: dict, run_reasons: set[str]) -> set[str]:
+    return set(row.get("reasons") or []) - run_reasons
+
+
+def _section(row: dict, run_reasons: set[str]) -> str:
+    """A/B/C/D/E/full_review/other, matching scripts/publish_approved.section."""
+    own = _own_reasons(row, run_reasons)
+    fields = [(change[0], change[1]) for change in row.get("changes") or []]
+    d1 = {"scope_status", "display_tradition"}
+    if row.get("kind") == "insert":
+        if not own and not any(field in d1 for field, _ in fields):
+            return "A"
+        if own == {"low_match_confidence"}:
+            return "B"
+        if own == {"shared_address"} or own == {"low_match_confidence", "shared_address"}:
+            return "C"
+        return "full_review"
+    if row.get("kind") == "update" and row.get("church_id") is not None:
+        directory = row.get("subject") == str(row.get("church_id"))
+        if fields == [("denomination", "replace")] and own == {"replace"} and not directory:
+            return "D"
+        if fields == [("scope_status", "fill")] and not own and directory:
+            return "E"
+    return "full_review"
+
+
+def _counts(run_dir: Path) -> dict[str, int]:
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    rows = json.loads((run_dir / "rows.json").read_text(encoding="utf-8"))
+    run_reasons = set(run.get("run_reasons") or [])
+    counts = {key: 0 for key in ("A", "B", "C", "D", "E", "full_review")}
+    for row in rows.get("rows") or []:
+        counts[_section(row, run_reasons)] += 1
+    counts["rows"] = len(rows.get("rows") or [])
+    counts["run_blocked"] = int(bool(run_reasons))
+    return counts
+
+
+def sections(run_dir: Path) -> int:
+    counts = _counts(run_dir)
+    for key in ("A", "B", "E", "C", "D", "full_review", "rows", "run_blocked"):
+        print(f"{key}={counts[key]}")
+    return 0
+
+
+def verify_approval(run_dir: Path) -> int:
+    """Exit 0 only if the recorded approval is exactly the expected A/B/E set."""
+    expected = _counts(run_dir)
+    approval = json.loads((run_dir / "approval.json").read_text(encoding="utf-8"))
+    got = approval.get("counts") or {}
+    problems = []
+    for key in ("A", "B", "E"):
+        if int(got.get(key, -1)) != expected[key]:
+            problems.append(f"{key}: approved {got.get(key, 'missing')}, dry run {expected[key]}")
+    approved_total = len(approval.get("subjects") or [])
+    if approved_total != expected["A"] + expected["B"] + expected["E"]:
+        problems.append(f"subjects: approved {approved_total}, dry run {expected['A'] + expected['B'] + expected['E']}")
+    if set((approval.get("sections") or [])) != {"A", "B", "E"}:
+        problems.append(f"sections: {approval.get('sections')!r}")
+    if approval.get("full_review_subjects"):
+        problems.append("full-review subjects were approved by the unattended cycle")
+    print(f"approved={approved_total} expected={expected['A'] + expected['B'] + expected['E']}")
+    for problem in problems:
+        print(f"mismatch: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("status")
+    p.add_argument("path", type=Path)
+    p.set_defaults(fn=lambda a: status(a.path))
+    p = sub.add_parser("sections")
+    p.add_argument("run_dir", type=Path)
+    p.set_defaults(fn=lambda a: sections(a.run_dir))
+    p = sub.add_parser("verify-approval")
+    p.add_argument("run_dir", type=Path)
+    p.set_defaults(fn=lambda a: verify_approval(a.run_dir))
+    args = ap.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
