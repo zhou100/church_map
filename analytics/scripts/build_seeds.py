@@ -168,7 +168,11 @@ CAND_COLS = [
 CANDIDATE_DUPLICATES = {"CN-025": "78022", "C-030": "76688", "C-064": "77437",
                         "WP0026-004": "76313", "WP0026-026": "76294",
                         "WP0028-015": "76396", "WP0028-017": "78028", "WP0028-018": "77612",
-                        "L-045": "77752", "WP0021-058": "25462"}
+                        "L-045": "77752", "WP0021-058": "25462",
+                        # Exact name + verified street + city the dbt duplicate test found.
+                        "WP0043-082": "46826", "WP0045-023": "26523", "WP0045-033": "26398",
+                        "WP0045-036": "26213", "WP0045-072": "23266", "WP0046-053": "25368",
+                        "WP0046-064": "23121", "WP0083-001": "22896"}
 CANDIDATE_DUPLICATES_BY_NAME = {("B", "Bridge City Church"): "76692"}
 # A candidate found again after its first candidate was published (source = 'muse'
 # in production, so not a directory church_id): the later one points at the first.
