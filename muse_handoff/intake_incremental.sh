@@ -16,8 +16,10 @@ cd "$REPO"
 source "$REPO/muse_handoff/private_env.sh"
 
 PRIVATE="${CHURCHMAP_PRIVATE_DIR:-$REPO/muse_handoff}"
-LOCK="$PRIVATE/intake.lock"
-LOCK_STALE_S=$((6 * 3600))
+# Same file intake_cycle.sh uses on the Mac, so a direct desktop run and the Mac
+# cycle cannot overlap. The Mac cycle also holds the remote .churchmap-intake.lock.
+LOCK="$PRIVATE/.intake.lock"
+LOCK_STALE_S=$((3 * 3600))
 
 # Best-effort cross-machine lock: O_EXCL create, with a stale-age override so a crashed
 # run cannot block intake forever. Drive mirror latency means this is advisory.
