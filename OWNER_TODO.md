@@ -49,8 +49,8 @@ that file instead of deleting it. Re-running the setup is safe.
 `env.local` is gitignored and is only read from the checkout; do not put the
 publisher credential there. `publish.env` is read before the cycle publishes
 anything. `ANALYTICS_DATABASE_URL`, `BACKEND_URL`, `CHURCHMAP_RCLONE_REMOTE`,
-`CHURCHMAP_DRIVE` and `CHURCHMAP_PRIVATE_DIR` are **not secrets** and belong in
-`intake.env`.
+`CHURCHMAP_DRIVE`, `CHURCHMAP_PG_SOCKET` and `CHURCHMAP_PRIVATE_DIR` are **not
+secrets** and belong in `intake.env`.
 
 There is no `GDRIVE_*` or `R2_*` requirement for this Mac intake. The rclone
 token lives in `~/.config/rclone/rclone.conf`, not in an environment variable,
@@ -275,6 +275,56 @@ a human/bot review. The cycle never calls `--revert`, so it never deletes a
 production row. Set `CHURCHMAP_GIT_PUSH=0` in `intake.env` to stop the
 commit/push step.
 
+## If a launchd intake run hangs on Postgres
+
+The LaunchAgent runs in the `gui` session. On macOS a loopback TCP connect from
+there can stall for minutes on Local Network privacy, even when
+`pg_isready -h 127.0.0.1 -p 5433` answers instantly over SSH. The intake
+therefore uses the cluster's Unix socket (started with `-k $CHURCHMAP_PG_DIR`)
+for its client connections. The server still listens on `127.0.0.1:5433` only.
+
+New installs from `setup_mac_intake.sh` already write `CHURCHMAP_PG_SOCKET` and
+leave `ANALYTICS_PGHOST`/`ANALYTICS_DATABASE_URL` unset. For an **existing**
+install, comment those two TCP client settings out so the socket default wins.
+One line, macOS `sed`:
+
+```bash
+sed -i '' -E 's/^(ANALYTICS_DATABASE_URL|ANALYTICS_PGHOST)=/#\1=/' ~/.config/churchmap/intake.env
+```
+
+Then set the socket directory explicitly (use the same path as
+`CHURCHMAP_PG_DIR`; on this Mac it is `/Volumes/data/code/churchmap-pg`):
+
+```bash
+printf 'CHURCHMAP_PG_SOCKET="/Volumes/data/code/churchmap-pg"\n' >> ~/.config/churchmap/intake.env
+```
+
+Alternatively keep both variables and set them to the socket form instead:
+
+```bash
+ANALYTICS_PGHOST="/Volumes/data/code/churchmap-pg"
+ANALYTICS_DATABASE_URL="postgresql://analytics@/churchmap_analytics?host=/Volumes/data/code/churchmap-pg&port=5433"
+```
+
+Reload the agent and read the log:
+
+```bash
+launchctl kickstart -k "gui/$(id -u)/com.churchmap.intake"
+tail -n 20 ~/churchmap-private/intake.log
+```
+
+A healthy cycle logs `pg: using Unix socket ...` plus one `step <name>:` line
+per step (pull, preflight, pg, ingest, dbt, publish, topup); if it ever hangs,
+the last step line names where. Every `pg_isready` and database probe is bound
+by `-t 3` and a shell watchdog, so a stall now ends in a logged skip such as
+`postgres-missing` instead of minutes of silence. Confirm the server itself did
+not move off loopback:
+
+```bash
+/opt/homebrew/opt/postgresql@16/bin/psql -h /Volumes/data/code/churchmap-pg -p 5433 \
+  -d postgres -Atc "show listen_addresses; show unix_socket_directories"
+```
+
 ## If the Homebrew Postgres is unusable by agent
 
 `/opt/homebrew` belongs to `yujunzhou`; the agent never owns it. If agent cannot
@@ -301,6 +351,7 @@ binaries, then re-run the restore.
 | `CHURCHMAP_INTAKE_LOCK_TTL` | `10800` (3 hours) | seconds before the shared `.churchmap-intake.lock` is treated as stale |
 | `CHURCHMAP_RCLONE_BIN` | `rclone` | rclone executable |
 | `CHURCHMAP_PG_DIR` | `~/churchmap-pg` | agent-owned Postgres data directory |
+| `CHURCHMAP_PG_SOCKET` | macOS: `CHURCHMAP_PG_DIR` when it holds `.s.PGSQL.<port>`; unset elsewhere | Unix socket directory for `pg_isready`, psycopg and dbt client connections; the server still listens on `127.0.0.1` only |
 | `CHURCHMAP_PG_BIN` | Homebrew `postgresql@16/bin` | Postgres binaries |
 | `CHURCHMAP_TOPUP_BELOW` | `12` | top up the Muse queue when open packages are below this |
 | `CHURCHMAP_INTAKE_CMD` | unset | explicit incremental intake command, if it is not one of the auto-detected paths |

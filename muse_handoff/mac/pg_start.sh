@@ -10,6 +10,7 @@ PGDATA="${CHURCHMAP_PG_DIR:-$HOME/churchmap-pg}"
 PGPORT="${ANALYTICS_PGPORT:-5433}"
 PGHOST="${ANALYTICS_PGHOST:-127.0.0.1}"
 PG_BIN="${CHURCHMAP_PG_BIN:-}"
+PG_TARGET_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pg_target.sh"
 
 if [[ -z $PG_BIN ]]; then
     if prefix="$(brew --prefix postgresql@16 2>/dev/null)"; then
@@ -25,9 +26,30 @@ if [[ ! -d $PGDATA ]]; then
     exit 1
 fi
 
-if "$PG_BIN/pg_isready" -h "$PGHOST" -p "$PGPORT" -q 2>/dev/null; then
+if [[ ! -r $PG_TARGET_LIB ]]; then
+    printf 'pg_start: %s is missing (update the checkout)\n' "$PG_TARGET_LIB" >&2
+    exit 1
+fi
+# shellcheck source=muse_handoff/mac/pg_target.sh
+. "$PG_TARGET_LIB"
+
+# launchd is the reported hang: probe the Unix socket when one is configured or
+# already present, with -t 3 and a watchdog so a stall cannot delay the start.
+PG_SOCKET=""
+if PG_SOCKET="$(churchmap_pg_socket "$PGDATA" "$PGPORT")"; then :; else PG_SOCKET=""; fi
+PG_TARGET_HOST="${PG_SOCKET:-$PGHOST}"
+
+ready_rc=0
+churchmap_run_timeout 3 "$PG_BIN/pg_isready" -h "$PG_TARGET_HOST" -p "$PGPORT" \
+    -t 3 -q 2>/dev/null || ready_rc=$?
+if ((ready_rc == 0)); then
     exit 0
 fi
+if ((ready_rc == 124)); then
+    printf 'pg_start: pg_isready on %s:%s timed out after 3s; starting the cluster\n' \
+        "$PG_TARGET_HOST" "$PGPORT" >&2
+fi
 
+# listen_addresses stays loopback; the socket path is only ever passed to -k.
 exec "$PG_BIN/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" -w \
-    -o "-p $PGPORT -k $PGDATA -c listen_addresses=$PGHOST" start
+    -o "-p $PGPORT -k $PGDATA -c listen_addresses=127.0.0.1" start
