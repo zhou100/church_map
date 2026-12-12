@@ -32,5 +32,7 @@ pg_isready -h localhost -p 5433 -q || /usr/lib/postgresql/14/bin/pg_ctl -D analy
     -o "-p 5433 -k $REPO/analytics/.pgdata -c listen_addresses=localhost" -l analytics/.pgdata/server.log start 9>&-
 for _ in $(seq 60); do pg_isready -h localhost -p 5433 -q && break; sleep 1; done
 
-python3 muse_handoff/drive_sync.py pull
+# The wrapper adds the private-store env (CHURCHMAP_PRIVATE_DIR etc.) and the
+# cross-machine intake lock, so the desktop never runs intake alongside the Mac.
+bash muse_handoff/intake_incremental.sh
 echo "exit=$?"

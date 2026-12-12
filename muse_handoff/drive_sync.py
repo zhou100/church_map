@@ -49,9 +49,22 @@ OUTBOX = HANDOFF / "outbox"
 RET = HANDOFF / "returns"
 # Registries can live in the shared private store (CHURCHMAP_REGISTRY_DIR), e.g. on
 # Google Drive, so the desktop and the Mac mini read and write one status.csv and
-# received.csv.  Unset means the historical local paths.
+# received.csv.  Unset means the historical local paths.  A registry file may also be
+# a symlink into that store: resolve it so write_csv's tmp+rename replaces the real
+# file rather than the symlink.
 REGISTRY = Path(os.environ["CHURCHMAP_REGISTRY_DIR"]) if os.environ.get("CHURCHMAP_REGISTRY_DIR") else None
-STATUS = (REGISTRY / "status.csv") if REGISTRY else (OUTBOX / "status.csv")  # mirrored read-only to the Drive root
+
+
+def _real(path: Path) -> Path:
+    if path.is_symlink():
+        try:
+            return path.resolve()
+        except OSError:
+            return path
+    return path
+
+
+STATUS = _real((REGISTRY / "status.csv") if REGISTRY else (OUTBOX / "status.csv"))  # mirrored read-only to the Drive root
 STATUS_COLS = ["wp_id", "title", "state", "published_at", "started_at", "delivered_at", "ingested_at",
                "done_sha256", "note", "build_error"]
 RECEIVED_COLS = ["file", "wp_id", "received_at", "done_sha256"]
@@ -1038,7 +1051,7 @@ def write_feedback(wp_id: str, problems: list[str]) -> None:
 
 def received_path() -> Path:
     """received.csv beside status.csv when the registries live outside the repo."""
-    return (REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv")
+    return _real((REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv"))
 
 
 def record_received(entries: list[dict]) -> None:
@@ -1237,6 +1250,12 @@ def cmd_pull(args) -> int:
             status[wp]["done_sha256"] = ""
     processed = 0
     max_packages = getattr(args, "max_packages", 0)
+    # Re-check every new delivery in one process: the fetch pool then spans all of
+    # them (one request per host, 48 hosts in flight) instead of paying process and
+    # robots.txt startup per 150-row package. --no-batch-recheck restores the old
+    # per-package behaviour; --no-recheck skips it entirely.
+    batch_recheck = not args.no_recheck and not getattr(args, "no_batch_recheck", False)
+    rechecked_before = {p.name for p in RET.glob("*.csv")}
     for wp_dir in sorted((DRIVE / "returns").glob("WP-*")):
         if not (wp_dir.is_dir() and WP_RE.match(wp_dir.name)):
             continue
@@ -1244,10 +1263,28 @@ def cmd_pull(args) -> int:
         if new and max_packages and processed >= max_packages:
             print(f"reached --max-packages {max_packages}; the rest waits for the next run")
             break
-        print(f"{wp_dir.name}: {pull_package(wp_dir, status, recheck=not args.no_recheck)}")
+        print(f"{wp_dir.name}: {pull_package(wp_dir, status, recheck=not batch_recheck and not args.no_recheck)}")
         if new:
             processed += 1
     save_status(status)
+    if batch_recheck:
+        new_files = [p for p in sorted(RET.glob("*.csv"))
+                     if p.name not in rechecked_before
+                     and p.name.rsplit("_", 1)[0] in RECHECKED]
+        if new_files:
+            print(f"re-checking {len(new_files)} new return file(s) in one pass")
+            python = os.environ.get("CHURCHMAP_ANALYTICS_PYTHON", str(ROOT / "analytics/.venv/bin/python"))
+            p = subprocess.run([python, str(ROOT / "analytics/scripts/recheck_sources.py"),
+                                *map(str, new_files)])
+            if p.returncode != 0:
+                # Do not rebuild unverified facts: make these packages reprocess (and
+                # re-check) on the next pull rather than building them without a check.
+                for wp, row in status.items():
+                    if row["state"] == "pending_build":
+                        row["done_sha256"] = ""
+                save_status(status)
+                print("source re-check failed; packages will be reprocessed on the next pull")
+                return 1
     # Every accepted package not yet built in, including ones whose build failed before:
     # their DONE.md is already handled, so this is the only place they get retried.
     pending = sorted(wp for wp, r in status.items() if r["state"] in ("pending_build", "build_failed"))
@@ -1322,6 +1359,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("pull", help="ingest delivered packages")
     p.add_argument("--no-recheck", action="store_true")
+    p.add_argument("--no-batch-recheck", action="store_true",
+                   help="re-check each package in its own process instead of one pass over all new files")
     p.add_argument("--no-build", action="store_true")
     p.add_argument("--no-geocode", action="store_true", help="skip the Census step for addresses without a pin")
     p.add_argument("--max-packages", type=int, default=0, metavar="N",
