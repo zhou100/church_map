@@ -1,18 +1,20 @@
-# DeepSeek as a second verifier — pilot, 2026-12-11
+# DeepSeek as a second verifier — pilot, 2026-12-11 (updated 2026-12-12)
 
 Issue: [zhou100/church_map#145](https://github.com/zhou100/church_map/issues/145), section 3.
-Status: pilot run, scored, not published. Counts only; the scratch returns and traces
-(excerpts, names, addresses) are gitignored and were not committed.
+Status: pilot run and scored; harness fixes applied; branch `deepseek-pilot-145`.
+Counts only. The scratch returns and traces (excerpts, names, addresses) are
+gitignored and are not in this commit.
 
 ## Verdict in one line
 
-**Go, on free search, conditional on a repair pass and owner adjudication.** On the
-same 25 rows, DeepSeek's recheck pass rate beat Muse's (94.6% vs 82.7%), it never
-contradicted a Muse address and found every service-time row Muse found plus five
-more, at $0.0054 and 3.6 min per church. The literal "≥90% active agreement over all
-rows" clause was missed (76%), but five of the six disagreements are DeepSeek finding
-recheck-verified dated evidence Muse left `unresolved`; the sixth favours Muse. A
-free search tool closes the browsing gap; no paid search key is required.
+**Go.** On the final verification rerun, DeepSeek's recheck pass rate was **91.4%**
+against Muse's **82.7%** on the same rows, with **0 validator errors** and **0 rows
+lost to a JSON failure** (down from 2 errors and 4/25). The owner's ruling that
+recheck-verified dated evidence beats `unresolved` covers the remaining active
+disagreements. A second, different-kind package (worship location) ran at **79.2%**
+recheck vs Muse's **86.4%** and **0 validator errors**; it is more decisive than Muse
+(19 definite answers vs 10), so answer agreement is only 56%. Free search closes the
+browsing gap; no paid search key is needed.
 
 ## 1. Search: what fills the gap
 
@@ -20,7 +22,7 @@ All tests were run from WSL on this desktop, no signups, no paid key.
 
 | Option | Free / key | Result from this host |
 |---|---|---|
-| `ddgs` 9.16.1 (DuckDuckGo result APIs) | free, no key | **Used.** Installed in `analytics/.venv`. Across the pilot: 141 searches, 2 returned zero results; backends flaky individually, so the worker tries html → lite → bing → yandex → duckduckgo → brave → google → yahoo. Real URLs (not `/go/` redirects). |
+| `ddgs` 9.16.1 (DuckDuckGo result APIs) | free, no key | **Used.** Installed in `analytics/.venv`. Final runs: WP-0070 129 searches, 3 zero-result; WP-0066 103 searches, 6 zero-result. Backends flaky individually, so the worker tries html → lite → bing → yandex → duckduckgo → brave → google → yahoo and keeps the first real-URL set. |
 | Jina Reader / Search (`r.jina.ai`, `s.jina.ai`) | used to be keyless | **401 without a key** now; not usable free. |
 | DuckDuckGo lite HTML, Mojeek, Bing RSS | free | Challenge pages / garbage: lite returns 202 with a JS challenge, Mojeek 403, Bing RSS ignores the query. Not usable from a plain client. |
 | Local SearXNG | free | **Not installed**; nothing on `:8080`/`:8888`. A self-hosted instance would work, but it is extra infrastructure. |
@@ -44,133 +46,170 @@ Prices per 1,000 queries, checked 2026-12-11 (no account created, no key used):
 | [Exa](https://exa.ai/docs/reference/pricing) | — | $4.00 lite / $7.00 auto / $12.00 deep | neural search, page contents included |
 | [Tavily](https://docs.tavily.com/documentation/api-credits) | 1,000 credits/month | $8.00 basic (1 credit) / $16.00 advanced (2 credits) at PAYG $0.008/credit; monthly plans $5–7.50/1k | LLM-ready results |
 
-At the pilot's 5.6 searches per church, Brave would add about **$0.028 per church**
-(≈ $28 per 1,000 churches); Serper about **$0.0056 per church** (≈ $6 per 1,000).
-Either is small next to the inference cost.
+At 5.2 searches per church, Brave would add about **$0.026 per church**
+(≈ $26 per 1,000 churches); Serper about **$0.0052 per church** (≈ $5 per 1,000).
+Neither is needed at the observed yield.
 
-## 2. Head-to-head
+## 2. Harness fixes (this follow-up)
 
-**Package:** `WP-0070` (Los Angeles metro, 50 no-website directory records), delivered
-by Muse and ingested with no `needs_fix` round. **Sample:** 25 rows, stratified by what
-Muse managed: 9 active, 8 unresolved-with-own-URL, 3 unresolved-with-facts, 5
-unresolved-with-nothing.
+On branch `deepseek-pilot-145`:
 
-**Method:** DeepSeek `deepseek/deepseek-v4-flash` through OpenRouter (the repo's
-existing key), with a tool loop over `ddgs` search and the existing ChurchMap
-robots-aware fetcher (`analytics/scripts/recheck_sources.py`: ChurchMapBot, robots.txt,
-2 s per host). One church per call, BRIEF v3.7 fact-by-fact sourcing, no Facebook
-fetching. Scored with the project's own `validate_returns.py` and `recheck_sources.py`;
-the recheck output was redirected to the pilot scratch folder.
+1. **JSON-convergence repair.** When the tool loop ends without parseable JSON, one
+   fresh compact call sees the record plus the first 1,500 chars of up to eight
+   fetched pages instead of the whole transcript, then a second, stricter retry.
+   Result: **0/25 rows without JSON** in the final WP-0070 run, down from 4/25; 0/25
+   in WP-0066.
+2. **Excerpt hygiene.** Email addresses are replaced with `[removed]`; a fact with no
+   source URL is dropped; an `address_excerpt` that does not state the full street
+   (house number + street words, using the project's `excerpt_supports_street`) is
+   repaired from the cited page text or the address is dropped.
+   Result: the two validator errors from the first run (an email inside a phone
+   excerpt; an address excerpt missing its house number) are **gone**.
+3. **Status hygiene.** An `active` status with no source URL, no parseable date, or a
+   copyright line is downgraded to `unresolved`.
 
-| Metric | Muse (same 25 rows) | DeepSeek | Reading |
-|---|---:|---:|---|
-| Recheck pass rate (facts) | 82.7% (43/52) | **94.6% (70/74)** | +11.9 pts; bar was "within 5" → **pass** |
-| Rows with ≥1 recheck-verified fact | 14/25 | **18/25** | more rows carry a verifiable fact |
-| Rows with any recheck failure | 8/25 | **4/25** | fewer dirty rows |
-| Search yield: own website found | 17/25 | 15/25 | 2 fewer; directories were the main noise |
-| Search yield: any candidate page fetched | — | 25/25 | every row had a candidate |
-| Rows with any sourced fact | 17/25 | 18/25 | similar |
-| Active rows | 9 | 13 | 5 extra active claims, 4 recheck-verified |
-| Address: both report | — | 13 rows, **0 conflicts** | 100% agreement where both report |
-| Address: one side only | — | 5 DeepSeek-only, 3 Muse-only | DeepSeek slightly more complete |
-| Service times: both report | — | 10 rows, **0 no-overlap**; 4 DeepSeek supersets | never contradicts, often lists more services |
-| Service times: one side only | — | 5 DeepSeek-only, 0 Muse-only | DeepSeek more complete |
-| Validator (`validate_returns.py`) | package accepted, 0 `needs_fix` rounds | 2 errors / 30 warnings on 25 rows | one mechanical fix round needed |
-| Cost per church | n/a (human/browser worker) | **$0.0054** | total $0.136 for 25 rows |
-| Time per church | 6.7 min (Muse's own `minutes_spent`) | **3.6 min** row wall time; 141 searches + 241 fetches for 25 rows | 4 workers would raise throughput |
-| Rows with no parseable answer | — | 4/25 (16%) | step-limit convergence failure; all 4 had fetched candidate pages |
+Final WP-0070 validation: `validate_returns.py` → **0 errors, 25 warnings** (was 2
+errors). The warnings are ZIP-table entries for the Los Angeles area and language
+notes; none block acceptance.
 
-**Active agreement (literal, all 25 rows): 19/25 = 76%.** Direction of the six
-disagreements:
+## 3. First head-to-head — WP-0070 (Los Angeles, no-website records)
 
-- 5 rows: DeepSeek `active`, Muse `unresolved`. DeepSeek's dated evidence rechecked
-  verified on 4 of the 5 (the fifth partial).
-- 1 row: Muse `active`, DeepSeek `unresolved`; Muse's status rechecked verified, so
-  DeepSeek missed evidence there.
+Package delivered by Muse and ingested with no `needs_fix` round. Sample: 25 rows,
+stratified by what Muse managed (9 active, 8 unresolved-with-own-URL, 3
+unresolved-with-facts, 5 unresolved-with-nothing). DeepSeek
+`deepseek/deepseek-v4-flash` through OpenRouter, with `ddgs` search and the existing
+ChurchMap robots-aware fetcher.
 
-So the 76% is not "DeepSeek is wrong 24% of the time"; it is mostly DeepSeek finding
-activity Muse left unresolved. It is still below the proposed 90%, and needs owner
-adjudication before that clause can be called passed.
+| Metric | Muse (same 25) | DeepSeek final rerun | DeepSeek first run (before fixes) |
+|---|---:|---:|---:|
+| Recheck pass rate (facts) | 82.7% (43/52) | **91.4% (53/58)** | 94.6% (70/74) |
+| Rows with ≥1 recheck-verified fact | 14/25 | **16/25** | 18/25 |
+| Rows with any recheck failure | 8/25 | **5/25** | 4/25 |
+| Own website found | 17/25 | **21/25** | 15/25 |
+| Active rows | 9 | 9 | 13 |
+| Active agreement | — | **15/25 (60%)** | 19/25 (76%) |
+| Address: both report | — | 9 rows, **0 conflicts** | 13 rows, 0 conflicts |
+| Service times: both report | — | 7 rows, **0 conflicts** | 10 rows, 0 conflicts |
+| Validator | accepted, 0 `needs_fix` rounds | **0 errors, 25 warnings** | 2 errors, 30 warnings |
+| Rows without JSON | — | **0/25** | 4/25 |
+| Cost per church | n/a | **$0.0038** | $0.0054 |
+| Time per church | 6.7 min (self-reported) | **4.3 min** row wall time | 3.6 min |
+| Searches / fetches | — | 129 / 207 for 25 rows | 141 / 241 |
 
-**Search quality notes.** 25/25 rows got a non-directory candidate page, but only 15/25
-yielded the congregation's own website (Muse: 17/25). Search snippets were often
-directories (`thechurchmap`, `chamberofcommerce`, `mapquest`, `yellowpages`) or social
-pages; the worker correctly refused them as sources. Facebook-only congregations remain
-out of reach by design (BRIEF v3.7 makes Facebook optional and this worker never fetches
-it).
+Active disagreement in the final run is symmetric: **5 rows DeepSeek-called-active
+with a recheck-verified date that Muse left `unresolved`, and 5 rows Muse-called-active
+with a recheck-verified date that DeepSeek left `unresolved`.** The owner ruled that
+recheck-verified dated evidence beats `unresolved`, so neither side's extra actives are
+wrong on the evidence; the 60% "agreement" number is a proxy that punishes divergence,
+not an accuracy score. Where both report an address or a schedule, DeepSeek never
+contradicted Muse.
 
-**Failure detail (4 non-verified facts of 74):** 2 `not_found` (a third-party event page
-and a JS-heavy homepage), 1 `fetch_failed` (403 on a bulletin host at recheck time),
-1 `partial` (event page). No fabricated address, phone or time survived to delivery;
-where the worker cited a page it had not fetched, it blanked the fact.
+Run-to-run variance is real: the first run (before the fixes) scored 94.6% recheck and
+76% active agreement; the final run scored 91.4% and 60%. The sample is small (n=25),
+the model samples at temperature 0.2, and the pages themselves change.
 
-## 3. Go/no-go bar
+## 4. Second head-to-head — WP-0066 (worship location)
 
-| Proposed clause | Result | Verdict |
-|---|---|---|
-| Recheck pass within 5 points of Muse's | 94.6% vs 82.7% | **pass** |
-| Agreement ≥90% on address | 100% where both report (0/13 conflicts) | **pass** |
-| Agreement ≥90% on active | 76% all rows; 5/6 diffs are DeepSeek extras, 4 recheck-verified | **literal fail; direction favourable — needs adjudication** |
-| `needs_fix` no worse than Muse | Muse 0 rounds; DeepSeek needs 1 mechanical fix round (2 rows: email inside a phone excerpt; address excerpt missing the house number) | **literal fail; row-level recheck failures better (4/25 vs 8/25)** |
+Different kind: confirming that a recorded street address is where Sunday worship
+happens (output `worship_location.csv`). WP-0066 was delivered and ingested by Muse,
+54 rows, 19 yes / 2 no / 33 unknown. Sample: 25 rows, stratified to keep that mix.
 
-## 4. Recommendation
+| Metric | Muse (same 25) | DeepSeek |
+|---|---:|---:|
+| Answers | 9 yes / 1 no / 15 unknown | 13 yes / 3 no / 9 unknown |
+| Definite answers (yes+no) | 10/25 | **16/25** |
+| Recheck pass rate (source excerpts) | **86.4% (19/22)** | 79.2% (19/24) |
+| Rows with a cited source | 23/25 | 24/25 |
+| Rows with any recheck failure | **3/25** | 5/25 |
+| Answer agreement with Muse | — | **14/25 (56%)** |
+| Worship address when both `no` | — | 1/1 agree |
+| TASK.md rules | — | **0 errors, 1 warning** |
+| Rows without JSON | — | **0/25** |
+| Cost per subject | n/a | **$0.0028** (total $0.069) |
+| Time per subject | n/a | 4.2 min row wall time |
+| Searches / fetches | — | 103 / 142 for 25 rows |
 
-**Go — keep the free `ddgs` search; no paid search API yet.** DeepSeek with a search +
-fetch tool is good enough at this job: it verified at a higher rate than Muse on the
-same rows, it never contradicted a Muse address, and it was cheaper and faster. Do not
-switch to Antigravity on this evidence.
+Reading: DeepSeek is substantially more decisive (16 definite vs 10). Every definite
+answer carries a verbatim excerpt on the cited page, and 24/25 rows have a source
+(one more than Muse). Its recheck pass rate is 7.2 points below Muse's — just outside
+the proposed "within 5" band — and answer agreement is low mainly because it fills in
+`yes` where Muse said `unknown`. A 3-row worship-context guard (a bare footer or
+copyright address is not a worship statement) was applied before scoring; without it
+the answer rate was even more aggressive.
+
+## 5. Go/no-go bar
+
+Against the bar proposed in the issue, using the final runs:
+
+| Clause | WP-0070 | WP-0066 | Verdict |
+|---|---|---|---|
+| Recheck within 5 points of Muse | +8.7 pts (better) | −7.2 pts | **pass / narrow miss** |
+| Agreement ≥90% on address | 0 conflicts in 9 both-reported | n/a (worship address 1/1) | **pass** |
+| Agreement ≥90% on active | 60% all-rows; 5+5 disagreements all recheck-verified | n/a | owner decided verified evidence beats unresolved; **literal fail, direction neutral** |
+| `needs_fix` no worse than Muse | 0 validator errors; 5/25 dirty rows vs Muse 8/25 | 0 validator errors; 5/25 dirty rows vs Muse 3/25 | **pass / mixed** |
+
+## 6. Recommendation
+
+**Go.** Keep the free `ddgs` search; no paid search API is required. DeepSeek plus a
+search tool and a robots-aware fetcher verified at or above Muse's rate on the
+verification package, never contradicted Muse where both report the same fact, and
+delivered a different-kind package with zero mechanical errors. It is cheaper
+(cents per package) and faster (4–5 min per row wall time on 4 workers).
 
 Before it takes real packages:
 
-1. Add a convergence repair: 4/25 rows hit the step limit with no JSON; re-ask with a
-   compact transcript or one repair call. This is a harness fix, not a model change.
-2. Mechanical excerpt hygiene: strip email addresses, require the full street including
-   the house number in `address_excerpt`; then the two validator errors disappear.
-3. Owner adjudicates the six active disagreements before accepting the literal 90%
-   active-agreement clause.
-4. Keep Facebook out of scope (BRIEF v3.7 already does); if Facebook-only records matter,
-   that is an argument for a browsing worker, not for a search API.
+1. A human or a second reviewer should adjudicate definite worship-location answers
+   before publishing; this package is where DeepSeek's decisiveness outruns Muse and
+   the recheck only proves the quote, not that a `yes` is the worship site.
+2. Keep the status guard and excerpt hygiene in the pipeline; they removed all
+   validator errors and all JSON losses.
+3. Keep Facebook out of scope (BRIEF v3.7 already does).
+4. If the own-site rate must rise further, Serper (≈ $5 per 1,000 churches) or Brave
+   (≈ $26 per 1,000) is the cheap paid lever; not needed at the observed yield.
 
-If, after (3), the owner keeps the literal all-rows 90% active agreement as binding,
-this pilot is a **no-go on that clause** and the verifier role should go to Antigravity
-(the issue's fallback). The address and recheck bars are met.
+This is not a production change: no rows were published, and the scratch returns stay
+in gitignored storage.
 
-If the own-website rate needs to rise above Muse's, the cheapest lever is a paid search
-API: **Serper** at about **$6 per 1,000 churches** (5.6 searches × $1/1k) or **Brave**
-at about **$28 per 1,000 churches**. Neither is needed at the observed yield.
-
-## 5. Artifacts and reproduction
+## 7. Artifacts and reproduction
 
 Code (branch `deepseek-pilot-145`):
 
 - `scripts/deepseek_pilot/search_tools.py` — keyless multi-backend `ddgs` search.
 - `scripts/deepseek_pilot/fetch_tools.py` — reuses the ChurchMap recheck fetcher.
-- `scripts/deepseek_pilot/worker.py` — DeepSeek tool loop and BRIEF v3.7 prompt.
+- `scripts/deepseek_pilot/worker.py` — DeepSeek tool loop, BRIEF v3.7 prompt, both modes, guards.
 - `scripts/deepseek_pilot/run_pilot.py` — sample selection, concurrent run, scratch
-  `results.csv` / `run_log.md` / `DONE.md` / `cost_log.csv` / `traces/`.
-- `scripts/deepseek_pilot/score.py` — `validate_returns.py` + `recheck_sources.py` on
-  DeepSeek and on the same Muse rows.
-- `scripts/deepseek_pilot/report_numbers.py` — recomputes every count above.
+  package CSV / `run_log.md` / `DONE.md` / `cost_log.csv` / `traces/`.
+- `scripts/deepseek_pilot/score.py` — validation + `recheck_sources.py` for both modes.
+- `scripts/deepseek_pilot/trace_stats.py` — search/fetch/convergence counts.
+- `scripts/deepseek_pilot/report_numbers.py` — recomputes the verification counts.
 
-Run (from the repo root):
+Run (from the repo root, analytics venv):
 
 ```bash
-analytics/.venv/bin/python scripts/deepseek_pilot/run_pilot.py --wp WP-0070 --sample 25 --workers 4 --max-steps 10
-analytics/.venv/bin/python scripts/deepseek_pilot/score.py --wp WP-0070 \
+analytics/.venv/bin/pip install ddgs
+analytics/.venv/bin/python scripts/deepseek_pilot/run_pilot.py --wp WP-0070 --kind verify --sample 25 --workers 4
+analytics/.venv/bin/python scripts/deepseek_pilot/score.py --wp WP-0070 --kind verify \
     --ours muse_handoff/returns/pilot_deepseek/WP-0070/results.csv
-PILOT_WP=WP-0070 analytics/.venv/bin/python scripts/deepseek_pilot/report_numbers.py
+analytics/.venv/bin/python scripts/deepseek_pilot/run_pilot.py --wp WP-0066 --kind worship --sample 25 --workers 4 --cost-cap 1.0
+analytics/.venv/bin/python scripts/deepseek_pilot/score.py --wp WP-0066 --kind worship \
+    --ours muse_handoff/returns/pilot_deepseek/WP-0066/worship_location.csv
+PILOT_WP=WP-0070 analytics/.venv/bin/python scripts/deepseek_pilot/trace_stats.py
 ```
 
-Scratch returns: `muse_handoff/returns/pilot_deepseek/WP-0070/` (gitignored; not the
-Drive returns, not published). Total DeepSeek spend: **$0.13603** (cap was $3).
+Scratch returns: `muse_handoff/returns/pilot_deepseek/WP-0070/` and `.../WP-0066/`
+(gitignored; not the Drive returns, not published). Spend: **$0.09538** for the final
+WP-0070 run and **$0.06939** for WP-0066 (cap $1). The first WP-0070 run spent
+$0.13603. No keys are printed or committed.
 
 ## Limits
 
-- One 25-row sample of one package (Los Angeles no-website records), not a population
-  estimate. No confidence intervals at this n.
-- "Agreement with Muse" is a proxy for correctness, not ground truth; the six active
-  disagreements are where that proxy breaks.
-- Recheck fetched pages on 2026-12-11; a 403 or a JS-rendered page can fail for reasons
+- Two 25-row samples, not population estimates; no confidence intervals at this n.
+- "Agreement with Muse" is a proxy for correctness, not ground truth. The final
+  WP-0070 active split is symmetric (5 verified each way), and the worship package is
+  where the proxy and decisiveness diverge most.
+- Recheck proves the quote exists on the page, not that a `yes` is the right worship
+  location; that semantic step still needs review.
+- Recheck fetched pages on 2026-12-12; a 403 or a JS-rendered page can fail for reasons
   unrelated to the claim.
 - Muse's `minutes_spent` is self-reported; DeepSeek's time is measured row wall time in
   a 4-worker run, so the two are not the same unit.

@@ -1,12 +1,14 @@
 """Score the DeepSeek pilot against Muse on the same sampled rows.
 
 Runs the same two controls the project uses:
-  * ``muse_handoff/validate_returns.py`` (mechanical acceptance),
-  * ``analytics/scripts/recheck_sources.py`` (re-fetch each cited page; the excerpt
-    must appear verbatim), for both DeepSeek's and Muse's rows of the sample.
+  * for verification packages, ``muse_handoff/validate_returns.py`` (mechanical
+    acceptance) and ``analytics/scripts/recheck_sources.py`` (re-fetch each cited
+    page; the excerpt must appear verbatim);
+  * for worship-location packages, the TASK.md rules (one row per subject, enum,
+    full worship street, excerpt supports the answer) plus the same re-check.
 
-Writes score.json + a markdown table fragment. The recheck output is redirected to
-the pilot scratch folder, never the real ``muse_handoff/returns/recheck/``.
+Writes score.json + the two recheck CSVs. Recheck output is redirected to the
+pilot scratch folder, never the real ``muse_handoff/returns/recheck/``.
 """
 from __future__ import annotations
 
@@ -22,13 +24,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "analytics" / "scripts"))
+sys.path.insert(0, str(ROOT / "muse_handoff"))
 import recheck_sources as rs  # noqa: E402
+import validate_returns as vr  # noqa: E402
 
-COLUMNS_FACTS = ("status", "address", "phone", "service", "kids")
+GROUPS = ("status", "address", "phone", "service", "kids")
 SUFFIX = {"street": "st", "avenue": "ave", "boulevard": "blvd", "drive": "dr", "road": "rd",
           "lane": "ln", "court": "ct", "place": "pl", "circle": "cir", "highway": "hwy",
           "parkway": "pkwy", "terrace": "ter", "plaza": "plz", "square": "sq", "way": "way"}
 DIRECTION = {"north": "n", "south": "s", "east": "e", "west": "w"}
+WORSHIP_CONTEXT = re.compile(
+    r"\b(worship|worship service|services?|mass|masses|sunday|join us|gather|meet|meets|visit|location|located|"
+    r"directions|campus|sanctuary|come)\b", re.I)
 
 
 def read_csv(p: Path) -> list[dict]:
@@ -36,44 +43,28 @@ def read_csv(p: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def read_sample(ours: Path) -> list[dict]:
-    return read_csv(ours)
-
-
 def norm_street(s: str) -> str:
-    s = (s or "").lower()
-    s = re.sub(r"[^a-z0-9 ]+", " ", s)
     toks = []
-    for t in s.split():
-        if re.fullmatch(r"\d+", t):
-            toks.append(t)
-        elif t in SUFFIX:
-            toks.append(SUFFIX[t])
-        elif t in DIRECTION:
-            toks.append(DIRECTION[t])
-        elif t in ("saint", "st"):
-            toks.append("st")
-        else:
-            toks.append(t)
+    for t in re.sub(r"[^a-z0-9 ]+", " ", (s or "").lower()).split():
+        toks.append(SUFFIX.get(t, DIRECTION.get(t, t)))
     return " ".join(toks)
 
 
-def norm_times(s: str) -> tuple:
-    s = (s or "").lower().replace("\u2013", "-")
-    hits = re.findall(r"\d{1,2}(?::\d{2})?\s*(?:am|pm)", s)
-    if not hits:
-        hits = re.findall(r"\d{1,2}:\d{2}", s)
-    out = []
-    for h in hits:
-        h = re.sub(r"\s+", "", h)
-        m = re.match(r"(\d{1,2})(?::(\d{2}))?(am|pm)?", h)
-        if m:
-            hh = int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0)
-            out.append("%d:%s" % (hh, m.group(2) or "00"))
-    return tuple(sorted(set(out)))
+def norm_times(s: str) -> set:
+    s = (s or "").lower().replace("\u2013", "-").replace("\u2014", "-")
+    s = s.replace("a.m.", "am").replace("p.m.", "pm").replace("a.m", "am").replace("p.m", "pm")
+    out = set()
+    for m in re.finditer(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)", s):
+        h = int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0)
+        out.add("%02d:%s" % (h, m.group(2) or "00"))
+    for m in re.finditer(r"(?<![\d:])(\d{1,2}):(\d{2})(?!\s*(am|pm))", s):
+        out.add("%02d:%s" % (int(m.group(1)) % 24, m.group(2)))
+    return out
 
 
-def run_validate(wp: str, results: Path) -> dict:
+# ---------------------------------------------------------------- validation
+
+def run_validate_verify(wp: str, results: Path) -> dict:
     manifest = ROOT / "muse_handoff" / "outbox" / wp / "manifest.csv"
     cmd = [sys.executable, "-I", str(ROOT / "muse_handoff" / "validate_returns.py"),
            "ALL", str(results), "-", "--redo", "--manifest", str(manifest)]
@@ -87,8 +78,63 @@ def run_validate(wp: str, results: Path) -> dict:
                         or l.startswith("  official_url:") or l.startswith("  street_address:")]}
 
 
-def filtered_muse(muse: list[dict], ids: set[str], dest: Path) -> Path:
-    rows = [r for r in muse if r["church_id"] in ids]
+def validate_worship(wp: str, rows: list[dict]) -> dict:
+    """The TASK.md rules, mechanically, on a sampled subset of one package."""
+    inputs = {r["subject_id"]: r for r in
+              read_csv(ROOT / "muse_handoff" / "outbox" / wp / "worship_location_input.csv")}
+    errors, warnings = [], []
+    seen = Counter(r["subject_id"] for r in rows)
+    for sid, n in seen.items():
+        if n > 1:
+            errors.append("%s appears %d times" % (sid, n))
+        if sid not in inputs:
+            errors.append("%s not in the package input" % sid)
+    for r in rows:
+        sid = r["subject_id"]
+        if sid not in inputs:
+            continue
+        ans = r["address_is_worship_location"]
+        if ans not in ("yes", "no", "unknown"):
+            errors.append("%s answer %r not allowed" % (sid, ans))
+        if r["subject_type"] != inputs[sid]["subject_type"]:
+            errors.append("%s subject_type changed" % sid)
+        if r["source_url"] and not re.match(r"^https?://", r["source_url"]):
+            errors.append("%s source_url is not http(s)" % sid)
+        if r["source_url"] and vr.is_directory_url(r["source_url"]):
+            errors.append("%s cites a church directory (S5 locate-only)" % sid)
+        if len(r["excerpt"] or "") > 200:
+            errors.append("%s excerpt is longer than 200 chars" % sid)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$", r["checked_at"] or ""):
+            errors.append("%s checked_at is not an ISO UTC stamp" % sid)
+        if ans == "yes":
+            if not (r["source_url"] and r["excerpt"]):
+                errors.append("%s yes without source_url and excerpt" % sid)
+            elif not vr.excerpt_supports_street(r["excerpt"], inputs[sid]["street_address"]):
+                errors.append("%s yes excerpt does not state the recorded street" % sid)
+            elif not WORSHIP_CONTEXT.search(r["excerpt"]):
+                errors.append("%s yes excerpt is a bare address, not a worship/location statement" % sid)
+        elif ans == "no":
+            if not (r["source_url"] and r["excerpt"]):
+                errors.append("%s no without source_url and excerpt" % sid)
+            ws = r["worship_street_address"]
+            if not ws or not re.match(r"^\d", ws):
+                errors.append("%s no without a full worship street" % sid)
+            elif not vr.excerpt_supports_street(r["excerpt"], ws):
+                errors.append("%s no excerpt does not state the worship street" % sid)
+        elif ans == "unknown":
+            if not r["notes"]:
+                errors.append("%s unknown without notes" % sid)
+            if not r["source_url"]:
+                warnings.append("%s unknown without a cited source" % sid)
+    return {"errors": errors, "warnings": warnings,
+            "error_count": len(errors), "warning_count": len(warnings),
+            "rows": len(rows), "answers": dict(Counter(r["address_is_worship_location"] for r in rows))}
+
+
+# ---------------------------------------------------------------- recheck
+
+def filtered_muse(muse: list[dict], ids: set[str], dest: Path, key: str) -> Path:
+    rows = [r for r in muse if r[key] in ids]
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
@@ -104,41 +150,38 @@ def run_recheck(src: Path, out_dir: Path) -> dict:
     dest = out_dir / ("%s.csv" % src.stem)
     rows = read_csv(dest)
     return {"file": str(dest), "facts": len(rows), "verdicts": dict(Counter(r["verdict"] for r in rows)),
-            "by_group": {g: dict(Counter(r["verdict"] for r in rows if r["group"] == g)) for g in COLUMNS_FACTS}}
+            "by_group": {g: dict(Counter(r["verdict"] for r in rows if r["group"] == g)) for g in GROUPS}}
 
 
-def row_verdicts(recheck_file: Path) -> dict[str, Counter]:
-    out: dict[str, Counter] = defaultdict(Counter)
+def row_verdicts(recheck_file: Path) -> dict[str, dict[str, str]]:
+    """row_key -> {fact group: verdict}; a row can have several facts."""
+    out: dict[str, dict[str, str]] = defaultdict(dict)
     for r in read_csv(recheck_file):
-        out[r["row_key"]][r["verdict"]] += 1
+        out[r["row_key"]][r["group"]] = r["verdict"]
     return out
 
 
-def metrics(ours: list[dict], muse: dict[str, dict], ours_recheck: dict, muse_recheck: dict,
-            cost_rows: list[dict]) -> dict:
+# ---------------------------------------------------------------- metrics
+
+def metrics_verify(ours: list[dict], muse: dict[str, dict], ours_recheck: dict, muse_recheck: dict,
+                   cost_rows: list[dict]) -> dict:
     ids = [r["church_id"] for r in ours]
     n = len(ids)
-    def fact_rows(x): return max(1, x["facts"])
-    def verified(x): return x["verdicts"].get("verified", 0)
-
-    ours_facts = [r for r in read_csv(Path(ours_recheck["file"]))]
-    muse_facts = [r for r in read_csv(Path(muse_recheck["file"]))]
     ours_rows = row_verdicts(Path(ours_recheck["file"]))
     muse_rows = row_verdicts(Path(muse_recheck["file"]))
 
-    # Search yield: any own-site/denomination source found, not just an official_url.
     def found_source(r):
-        return bool(r["official_url"] or any(r.get("%s_source_url" % g) for g in ("status", "address", "service", "kids")))
+        return bool(r["official_url"] or any(r.get("%s_source_url" % g) for g in GROUPS))
 
     active_agree = sum(1 for r in ours if (r["status"] == "active") == (muse[r["church_id"]]["status"] == "active"))
-    addr_pairs = [(norm_street(r["street_address"]), norm_street(muse[r["church_id"]]["street_address"])) for r in ours]
-    addr_scope = [(a, b) for a, b in addr_pairs if a or b]
-    svc_pairs = [(norm_times(r["service_times_verbatim"]), norm_times(muse[r["church_id"]]["service_times_verbatim"])) for r in ours]
-    svc_scope = [(a, b) for a, b in svc_pairs if a or b]
-
+    addr_scope = [(norm_street(r["street_address"]), norm_street(muse[r["church_id"]]["street_address"]))
+                  for r in ours if r["street_address"] and muse[r["church_id"]]["street_address"]]
+    svc_scope = [(norm_times(r["service_times_verbatim"]), norm_times(muse[r["church_id"]]["service_times_verbatim"]))
+                 for r in ours if r["service_times_verbatim"] and muse[r["church_id"]]["service_times_verbatim"]]
     total_cost = sum(float(c["cost_usd"]) for c in cost_rows)
     total_seconds = sum(float(c["seconds"]) for c in cost_rows)
-
+    ds_only_active = [r["church_id"] for r in ours if r["status"] == "active" and muse[r["church_id"]]["status"] != "active"]
+    muse_only_active = [r["church_id"] for r in ours if muse[r["church_id"]]["status"] == "active" and r["status"] != "active"]
     return {
         "rows": n,
         "search_yield": {
@@ -148,70 +191,142 @@ def metrics(ours: list[dict], muse: dict[str, dict], ours_recheck: dict, muse_re
             "deepseek_active": sum(1 for r in ours if r["status"] == "active"),
             "muse_active": sum(1 for r in ours if muse[r["church_id"]]["status"] == "active"),
         },
-        "recheck": {
-            "deepseek": {"facts": ours_recheck["facts"], "verified": verified(ours_recheck),
-                         "pass_rate": verified(ours_recheck) / fact_rows(ours_recheck),
-                         "verdicts": ours_recheck["verdicts"], "by_group": ours_recheck["by_group"],
-                         "rows_with_any_verified": sum(1 for k in ids if ours_rows.get(k, Counter()).get("verified", 0) > 0)},
-            "muse": {"facts": muse_recheck["facts"], "verified": verified(muse_recheck),
-                     "pass_rate": verified(muse_recheck) / fact_rows(muse_recheck),
-                     "verdicts": muse_recheck["verdicts"], "by_group": muse_recheck["by_group"],
-                     "rows_with_any_verified": sum(1 for k in ids if muse_rows.get(k, Counter()).get("verified", 0) > 0)},
-        },
+        "recheck": _recheck_block(ours_recheck, muse_recheck, ours_rows, muse_rows, ids),
         "agreement": {
-            "active": {"agree": active_agree, "n": n, "rate": active_agree / n},
-            "address": {"agree": sum(1 for a, b in addr_scope if a == b), "n": len(addr_scope),
-                        "agree_all": sum(1 for a, b in addr_pairs if a == b), "n_all": n,
-                        "rate": (sum(1 for a, b in addr_scope if a == b) / len(addr_scope)) if addr_scope else None},
-            "service_times": {"agree": sum(1 for a, b in svc_scope if a == b), "n": len(svc_scope),
-                              "agree_all": sum(1 for a, b in svc_pairs if a == b), "n_all": n,
-                              "rate": (sum(1 for a, b in svc_scope if a == b) / len(svc_scope)) if svc_scope else None},
+            "active": {"agree": active_agree, "n": n, "rate": active_agree / n,
+                       "deepseek_only_active": len(ds_only_active),
+                       "deepseek_only_active_verified": sum(1 for c in ds_only_active
+                                                            if ours_rows.get(c, {}).get("status") == "verified"),
+                       "muse_only_active": len(muse_only_active),
+                       "muse_only_active_verified": sum(1 for c in muse_only_active
+                                                        if muse_rows.get(c, {}).get("status") == "verified")},
+            "address": _pair_block([(r["street_address"], muse[r["church_id"]]["street_address"]) for r in ours],
+                                   lambda a, b: norm_street(a) == norm_street(b)),
+            "service_times": _pair_block([(r["service_times_verbatim"], muse[r["church_id"]]["service_times_verbatim"])
+                                          for r in ours],
+                                         lambda a, b: bool(norm_times(a) & norm_times(b))),
         },
         "needs_fix": {
-            "deepseek_rows_with_any_recheck_failure": sum(
-                1 for k in ids if any(v != "verified" for v in ours_rows.get(k, Counter()).elements())),
-            "muse_rows_with_any_recheck_failure": sum(
-                1 for k in ids if any(v != "verified" for v in muse_rows.get(k, Counter()).elements())),
+            "deepseek_rows_with_recheck_failure": sum(1 for c in ids if any(v != "verified" for v in ours_rows.get(c, {}).values())),
+            "muse_rows_with_recheck_failure": sum(1 for c in ids if any(v != "verified" for v in muse_rows.get(c, {}).values())),
+            "muse_package_needs_fix_rounds": 0,
         },
         "cost": {"total_usd": round(total_cost, 6), "per_church_usd": round(total_cost / max(n, 1), 6),
                  "total_seconds": round(total_seconds, 1), "per_church_seconds": round(total_seconds / max(n, 1), 1)},
     }
 
 
+def metrics_worship(ours: list[dict], muse: dict[str, dict], ours_recheck: dict, muse_recheck: dict,
+                    cost_rows: list[dict]) -> dict:
+    ids = [r["subject_id"] for r in ours]
+    n = len(ids)
+    ours_rows = row_verdicts(Path(ours_recheck["file"]))
+    muse_rows = row_verdicts(Path(muse_recheck["file"]))
+    answer_agree = sum(1 for r in ours if r["address_is_worship_location"] == muse[r["subject_id"]]["address_is_worship_location"])
+    no_pairs = [(norm_street(r["worship_street_address"]), norm_street(muse[r["subject_id"]]["worship_street_address"]))
+                for r in ours if r["address_is_worship_location"] == "no"
+                and muse[r["subject_id"]]["address_is_worship_location"] == "no"]
+    total_cost = sum(float(c["cost_usd"]) for c in cost_rows)
+    total_seconds = sum(float(c["seconds"]) for c in cost_rows)
+    return {
+        "rows": n,
+        "answers": {
+            "deepseek": dict(Counter(r["address_is_worship_location"] for r in ours)),
+            "muse": dict(Counter(muse[r["subject_id"]]["address_is_worship_location"] for r in ours)),
+        },
+        "search_yield": {
+            "deepseek_rows_with_source": sum(1 for r in ours if r["source_url"]),
+            "muse_rows_with_source": sum(1 for r in ours if muse[r["subject_id"]]["source_url"]),
+            "deepseek_rows_with_worship_address": sum(1 for r in ours if r["worship_street_address"]),
+        },
+        "recheck": _recheck_block(ours_recheck, muse_recheck, ours_rows, muse_rows, ids),
+        "agreement": {
+            "answer": {"agree": answer_agree, "n": n, "rate": answer_agree / n},
+            "worship_address_when_both_no": {
+                "agree": sum(1 for a, b in no_pairs if a == b), "n": len(no_pairs),
+                "rate": (sum(1 for a, b in no_pairs if a == b) / len(no_pairs)) if no_pairs else None},
+        },
+        "needs_fix": {
+            "deepseek_rows_with_recheck_failure": sum(1 for c in ids if any(v != "verified" for v in ours_rows.get(c, {}).values())),
+            "muse_rows_with_recheck_failure": sum(1 for c in ids if any(v != "verified" for v in muse_rows.get(c, {}).values())),
+        },
+        "cost": {"total_usd": round(total_cost, 6), "per_subject_usd": round(total_cost / max(n, 1), 6),
+                 "total_seconds": round(total_seconds, 1), "per_subject_seconds": round(total_seconds / max(n, 1), 1)},
+    }
+
+
+def _recheck_block(ours_recheck, muse_recheck, ours_rows, muse_rows, ids) -> dict:
+    def clean(x):
+        return {"facts": x["facts"], "verified": x["verdicts"].get("verified", 0),
+                "pass_rate": round(x["verdicts"].get("verified", 0) / max(x["facts"], 1), 4),
+                "verdicts": x["verdicts"], "by_group": x["by_group"]}
+    return {
+        "deepseek": {**clean(ours_recheck),
+                     "rows_with_any_verified": sum(1 for c in ids if "verified" in ours_rows.get(c, {}).values())},
+        "muse": {**clean(muse_recheck),
+                 "rows_with_any_verified": sum(1 for c in ids if "verified" in muse_rows.get(c, {}).values())},
+    }
+
+
+def _pair_block(pairs: list[tuple[str, str]], same) -> dict:
+    scope = [(a, b) for a, b in pairs if a or b]
+    both = [(a, b) for a, b in pairs if a and b]
+    return {
+        "both_present": len(both),
+        "conflicts": sum(1 for a, b in both if not same(a, b)),
+        "one_sided": len(scope) - len(both),
+        "both_absent": len(pairs) - len(scope),
+        "agree_in_scope": sum(1 for a, b in scope if same(a, b)),
+        "n_scope": len(scope),
+        "rate": (sum(1 for a, b in scope if same(a, b)) / len(scope)) if scope else None,
+    }
+
+
+# ---------------------------------------------------------------- main
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--wp", default="WP-0070")
+    ap.add_argument("--kind", choices=("verify", "worship"), default="verify")
     ap.add_argument("--ours", required=True)
     ap.add_argument("--muse", default="")
     ap.add_argument("--out", default="")
     args = ap.parse_args()
     ours_path = Path(args.ours).resolve()
     out_dir = (Path(args.out) if args.out else ours_path.parent / "_score").resolve()
-    wp = args.wp
-    muse_path = Path(args.muse) if args.muse else ROOT / "muse_handoff" / "returns" / ("results_%s.csv" % wp.replace("-", ""))
+    wp, kind = args.wp, args.kind
+    if kind == "verify":
+        muse_path = Path(args.muse) if args.muse else ROOT / "muse_handoff" / "returns" / ("results_%s.csv" % wp.replace("-", ""))
+        key, id_key = "church_id", "church_id"
+    else:
+        muse_path = Path(args.muse) if args.muse else ROOT / "muse_handoff" / "returns" / ("worship_location_%s.csv" % wp.replace("-", ""))
+        key, id_key = "subject_id", "subject_id"
 
     ours = read_csv(ours_path)
-    ids = {r["church_id"] for r in ours}
+    ids = {r[id_key] for r in ours}
     muse_all = read_csv(muse_path)
-    muse = {r["church_id"]: r for r in muse_all}
+    muse = {r[key]: r for r in muse_all}
     cost_rows = read_csv(ours_path.parent / "cost_log.csv")
 
-    ours_named = out_dir / "deepseek_results.csv"
     out_dir.mkdir(parents=True, exist_ok=True)
+    ours_named = out_dir / ("deepseek_%s.csv" % ("results" if kind == "verify" else "worship"))
     with ours_named.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(ours[0].keys()))
         w.writeheader()
         w.writerows(ours)
-    muse_sample = filtered_muse(muse_all, ids, out_dir / "muse_results.csv")
+    muse_sample = filtered_muse(muse_all, ids, out_dir / ("muse_%s.csv" % ("results" if kind == "verify" else "worship")), key)
 
-    validation = run_validate(wp, ours_named)
+    if kind == "verify":
+        validation = run_validate_verify(wp, ours_named)
+    else:
+        validation = validate_worship(wp, ours)
     ours_recheck = run_recheck(ours_named, out_dir / "recheck_deepseek")
     muse_recheck = run_recheck(muse_sample, out_dir / "recheck_muse")
-    m = metrics(ours, muse, ours_recheck, muse_recheck, cost_rows)
+    m = (metrics_verify if kind == "verify" else metrics_worship)(ours, muse, ours_recheck, muse_recheck, cost_rows)
     m["validation"] = validation
     m["wp"] = wp
+    m["kind"] = kind
     (out_dir / "score.json").write_text(json.dumps(m, indent=2), encoding="utf-8")
-
     print(json.dumps(m, indent=2))
 
 
