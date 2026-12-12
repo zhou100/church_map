@@ -24,6 +24,7 @@ def main() -> None:
     searches = fetches = zero_searches = rows_any_hit = rows_own = no_json = no_json_own = 0
     verdicts: collections.Counter = collections.Counter()
     step_counts = []
+    backends: collections.Counter = collections.Counter()
     for f in files:
         d = json.load(open(f, encoding="utf-8"))
         tr = d.get("trace", [])
@@ -32,6 +33,7 @@ def main() -> None:
         searches += len(s)
         fetches += len(ft)
         zero_searches += sum(1 for t in s if t.get("n", 0) == 0)
+        backends.update(t.get("backend") or "unknown" for t in s)
         rows_any_hit += 1 if any(t.get("n", 0) > 0 for t in s) else 0
         for t in ft:
             verdicts[t.get("verdict")] += 1
@@ -47,6 +49,7 @@ def main() -> None:
         "traces": n,
         "searches": searches, "searches_per_row": round(searches / max(n, 1), 1),
         "zero_result_searches": zero_searches,
+        "searches_by_backend": dict(backends),
         "rows_with_any_hit": rows_any_hit,
         "rows_with_non_directory_fetch": rows_own,
         "fetches": fetches, "fetch_verdicts": dict(verdicts),

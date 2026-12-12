@@ -23,7 +23,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from search_tools import search
+from search_tools import search_with_backend
 from fetch_tools import FetchSession
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -375,10 +375,10 @@ def run_row(row: dict, chat: Chat, session: FetchSession, today: str, max_steps:
                 except json.JSONDecodeError:
                     args = {}
                 if name == "search_web":
-                    result = search(args.get("query", ""), max_results=8)
+                    backend, result = search_with_backend(args.get("query", ""), max_results=8)
                     payload = {"results": result}
                     trace.append({"tool": "search", "query": args.get("query", ""), "n": len(result),
-                                  "kinds": sorted({r["kind"] for r in result})})
+                                  "backend": backend, "kinds": sorted({r["kind"] for r in result})})
                 elif name == "fetch_page":
                     url = args.get("url", "")
                     res = session.fetch(url)

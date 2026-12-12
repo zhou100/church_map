@@ -1,9 +1,9 @@
 # DeepSeek as a second verifier — pilot, 2026-12-11 (updated 2026-12-12)
 
 Issue: [zhou100/church_map#145](https://github.com/zhou100/church_map/issues/145), section 3.
-Status: pilot run and scored; harness fixes applied; branch `deepseek-pilot-145`.
-Counts only. The scratch returns and traces (excerpts, names, addresses) are
-gitignored and are not in this commit.
+Status: pilot run and scored; harness fixes applied; free Tavily second backend added;
+branch `deepseek-pilot-145`. Counts only. The scratch returns and traces (excerpts,
+names, addresses) are gitignored and are not in this commit.
 
 ## Verdict in one line
 
@@ -13,72 +13,105 @@ lost to a JSON failure** (down from 2 errors and 4/25). The owner's ruling that
 recheck-verified dated evidence beats `unresolved` covers the remaining active
 disagreements. A second, different-kind package (worship location) ran at **79.2%**
 recheck vs Muse's **86.4%** and **0 validator errors**; it is more decisive than Muse
-(19 definite answers vs 10), so answer agreement is only 56%. Free search closes the
-browsing gap; no paid search key is needed.
+(19 definite answers vs 10), so answer agreement is only 56%. Search runs free on
+Tavily's free tier plus keyless ddgs; no paid search key is needed.
 
 ## 1. Search: what fills the gap
 
-All tests were run from WSL on this desktop, no signups, no paid key.
+All tests were run from WSL on this desktop, no paid search, no signups.
 
 | Option | Free / key | Result from this host |
 |---|---|---|
-| `ddgs` 9.16.1 (DuckDuckGo result APIs) | free, no key | **Used.** Installed in `analytics/.venv`. Final runs: WP-0070 129 searches, 3 zero-result; WP-0066 103 searches, 6 zero-result. Backends flaky individually, so the worker tries html → lite → bing → yandex → duckduckgo → brave → google → yahoo and keeps the first real-URL set. |
+| **Tavily** | free tier: 1,000 credits/month | **Used as the second backend.** Key `TAVILY_API_KEY` in `env.local`; 1 credit per basic search; ledger + monthly cap; ddgs fallback. |
+| `ddgs` 9.16.1 (DuckDuckGo result APIs) | free, no key | **Used as the volume backend.** Final runs: WP-0070 129 searches, 3 zero-result; WP-0066 103 searches, 6 zero-result. Backends flaky individually, so the worker tries html → lite → bing → yandex → duckduckgo → brave → google → yahoo. |
 | Jina Reader / Search (`r.jina.ai`, `s.jina.ai`) | used to be keyless | **401 without a key** now; not usable free. |
-| DuckDuckGo lite HTML, Mojeek, Bing RSS | free | Challenge pages / garbage: lite returns 202 with a JS challenge, Mojeek 403, Bing RSS ignores the query. Not usable from a plain client. |
-| Local SearXNG | free | **Not installed**; nothing on `:8080`/`:8888`. A self-hosted instance would work, but it is extra infrastructure. |
-| dsh native `web_search` / `web_fetch` | DeepSeek credential for search; fetch needs none | **Exists.** The installed DeepSeek Harness bundle contains `dsh-web-search-deepseek` ("DeepSeek-backed search provider (native `web_search` via the Anthropic-compatible API)"), `dsh-web-fetch-http`, and `dsh-tool-web` (the `web_search`/`web_fetch` schemas). This dsh session itself exposes both tools plus a `skill` tool. |
-| MCP servers / skills for search | free (DuckDuckGo-based) or keyed | **Exist and fit.** The bundle carries an `@modelcontextprotocol` client and a `SKILL.md` catalog. Free examples: [`mcp-web-engine`](https://pypi.org/project/mcp-web-engine/1.1.0/) (SearXNG with optional DuckDuckGo fallback), [`web-researcher-mcp`](https://pypi.org/project/web-researcher-mcp/1.37.1/) (DuckDuckGo zero-config, SearXNG, Brave, Tavily), [`free-search-mcp`](https://pypi.org/project/free-search-mcp/0.4.2/), and a DuckDuckGo `SKILL.md` skill ([openclaw-skill-freeUnlimited-websearch](https://github.com/lngu/openclaw-skill-freeUnlimited-websearch)). |
+| DuckDuckGo lite HTML, Mojeek, Bing RSS | free | Challenge pages / garbage: lite returns 202 with a JS challenge, Mojeek 403, Bing RSS ignores the query. |
+| Local SearXNG | free | **Not installed**; nothing on `:8080`/`:8888`. |
+| dsh native `web_search` / `web_fetch` | DeepSeek credential for search; fetch needs none | **Exists.** The installed DeepSeek Harness bundle contains `dsh-web-search-deepseek`, `dsh-web-fetch-http` and `dsh-tool-web` (the `web_search`/`web_fetch` schemas). This dsh session itself exposes both tools plus a `skill` tool. |
+| MCP servers / skills for search | free (DuckDuckGo-based) or keyed | **Exist and fit.** The bundle carries an `@modelcontextprotocol` client and a `SKILL.md` catalog. Free examples: [`mcp-web-engine`](https://pypi.org/project/mcp-web-engine/1.1.0/), [`web-researcher-mcp`](https://pypi.org/project/web-researcher-mcp/1.37.1/), [`free-search-mcp`](https://pypi.org/project/free-search-mcp/0.4.2/), and a DuckDuckGo `SKILL.md` skill ([openclaw-skill-freeUnlimited-websearch](https://github.com/lngu/openclaw-skill-freeUnlimited-websearch)). |
 
 **Does a skill or tool close the gap? Yes.** The gap is only a search tool plus a
 reader. dsh already has that pair; a free DuckDuckGo MCP server or `ddgs` skill is the
-portable equivalent. What a free tool does not fix is search *quality*: DuckDuckGo
-returns directories and aggregators first for many small churches, so the worker still
-has to fetch candidate pages and decide which is the church's own site.
+portable equivalent.
 
-### Paid options, for the owner to decide
+### Paid options (not used; for reference)
 
-Prices per 1,000 queries, checked 2026-12-11 (no account created, no key used):
+Prices per 1,000 queries, checked 2026-12-11:
 
 | Provider | Free tier | Price / 1k | Notes |
 |---|---|---|---|
-| [Serper](https://serper.dev/) | 2,500 queries | $1.00 (starter, $50/50k) → $0.30 at 12.5M scale | Google SERP; credits expire (reports differ: 6 months to 1 year) |
-| [Brave Search API](https://brave.com/search/api/) | 1,000 queries/month ($5 credit) | $5.00 | Independent index; 50 QPS |
-| [Exa](https://exa.ai/docs/reference/pricing) | — | $4.00 lite / $7.00 auto / $12.00 deep | neural search, page contents included |
-| [Tavily](https://docs.tavily.com/documentation/api-credits) | 1,000 credits/month | $8.00 basic (1 credit) / $16.00 advanced (2 credits) at PAYG $0.008/credit; monthly plans $5–7.50/1k | LLM-ready results |
+| [Serper](https://serper.dev/) | 2,500 queries | $1.00 (starter, $50/50k) → $0.30 at 12.5M scale | Google SERP |
+| [Brave Search API](https://brave.com/search/api/) | 1,000 queries/month ($5 credit) | $5.00 | Independent index |
+| [Exa](https://exa.ai/docs/reference/pricing) | — | $4.00 lite / $7.00 auto / $12.00 deep | neural search |
+| [Tavily](https://docs.tavily.com/documentation/api-credits) | 1,000 credits/month | $8.00 basic / $16.00 advanced at PAYG $0.008/credit | the free tier is what this pilot uses |
 
-At 5.2 searches per church, Brave would add about **$0.026 per church**
-(≈ $26 per 1,000 churches); Serper about **$0.0052 per church** (≈ $5 per 1,000).
-Neither is needed at the observed yield.
+## 1b. Search backends: ddgs + Tavily (measured 2026-12-12)
 
-## 2. Harness fixes (this follow-up)
+Policy now in `scripts/deepseek_pilot/search_tools.py`:
 
-On branch `deepseek-pilot-145`:
+- **Tavily first while free credits remain** (key + ledger + cap). Basic search = 1
+  credit; the ledger is one JSON file per host, month-keyed; `TAVILY_MONTHLY_CAP`
+  defaults to 1000. A 429 disables it for an hour; a bad key disables it for the run.
+  When it is out or missing, ddgs takes over.
+- **ddgs is the volume/fallback backend.** After two consecutive empty results it
+  backs off, sets a 60 s cooldown, and Tavily is tried first until the cooldown ends.
+- `SEARCH_PREFERENCE=ddgs` forces the keyless backend first (0 credits); `=tavily`
+  forces Tavily first. Default is "Tavily if available, else ddgs".
+
+**Measured queries per church (8-row samples of WP-0070):**
+
+| Backend | Searches/church | Credits/church | 8-row wall time | Free capacity at this rate |
+|---|---:|---:|---:|---|
+| Tavily (Tavily-first) | **4.25** (34 searches / 8) | **4.25** | **378 s** | 1,000/month ≈ **235 churches/month** (~8/day) |
+| ddgs (ddgs-first) | **4.88** (39 searches / 8) | 0 | 1,336 s | see ceiling below |
+
+(A 3-row default-preference smoke run used Tavily for 8/8 searches, 2.7/church; the
+per-church count varies with the model's search appetite, roughly 2.7–5.)
+
+**Measured ddgs rate-limit ceiling** (`search_bench.py`, real WP-0070 queries,
+0.4 s pacing):
+
+- 95 attempted, **95 successful, 0 empty**, in 901 s → **380 successful queries/hour**,
+  with 64 backend-level errors absorbed by the multi-backend fallback.
+- **No rate-limit ceiling reached** in 15 minutes; the run stopped on its time limit.
+  Earlier full runs sustained ~390 searches/hour. The practical ddgs limit observed
+  here is therefore **≥380 queries/hour**, not a hard block; expect it to vary with IP
+  and query mix.
+
+**Free daily throughput estimate:**
+
+- Search layer on ddgs alone: ~380 searches/hour ÷ ~4.9 searches/church ≈ **78
+  churches/hour** of search capacity (not the end-to-end rate).
+- End-to-end pilot: 25 rows in ~25 min with 4 workers ≈ **60 churches/hour**; at 8
+  hours/day that is ~480 churches/day, so search is not the binding limit on ddgs.
+- Tavily free tier: **~235 churches/month if Tavily serves every search**, so it is a
+  speed supplement, not the volume plan. Using it first makes the 8-row run **3.5×
+  faster** (378 s vs 1,336 s).
+- Recommended setting: keep the default (Tavily first) while the monthly cap is
+  comfortable; set `TAVILY_MONTHLY_CAP` to the owner's tolerance and let ddgs carry
+  the rest. `SEARCH_PREFERENCE=ddgs` preserves all 1,000 credits for rate-limit relief.
+
+## 2. Harness fixes
 
 1. **JSON-convergence repair.** When the tool loop ends without parseable JSON, one
    fresh compact call sees the record plus the first 1,500 chars of up to eight
-   fetched pages instead of the whole transcript, then a second, stricter retry.
-   Result: **0/25 rows without JSON** in the final WP-0070 run, down from 4/25; 0/25
-   in WP-0066.
+   fetched pages, then a second, stricter retry. Result: **0/25 rows without JSON** in
+   the final WP-0070 run, down from 4/25; 0/25 in WP-0066.
 2. **Excerpt hygiene.** Email addresses are replaced with `[removed]`; a fact with no
-   source URL is dropped; an `address_excerpt` that does not state the full street
-   (house number + street words, using the project's `excerpt_supports_street`) is
-   repaired from the cited page text or the address is dropped.
-   Result: the two validator errors from the first run (an email inside a phone
-   excerpt; an address excerpt missing its house number) are **gone**.
+   source URL is dropped; an `address_excerpt` that does not state the full street is
+   repaired from the cited page text or the address is dropped. The two validator
+   errors from the first run are **gone**.
 3. **Status hygiene.** An `active` status with no source URL, no parseable date, or a
    copyright line is downgraded to `unresolved`.
 
-Final WP-0070 validation: `validate_returns.py` → **0 errors, 25 warnings** (was 2
-errors). The warnings are ZIP-table entries for the Los Angeles area and language
-notes; none block acceptance.
+Final WP-0070 validation: `validate_returns.py` → **0 errors, 25 warnings**.
 
 ## 3. First head-to-head — WP-0070 (Los Angeles, no-website records)
 
 Package delivered by Muse and ingested with no `needs_fix` round. Sample: 25 rows,
-stratified by what Muse managed (9 active, 8 unresolved-with-own-URL, 3
-unresolved-with-facts, 5 unresolved-with-nothing). DeepSeek
-`deepseek/deepseek-v4-flash` through OpenRouter, with `ddgs` search and the existing
-ChurchMap robots-aware fetcher.
+stratified by what Muse managed. DeepSeek `deepseek/deepseek-v4-flash` through
+OpenRouter, with the search backends above and the existing ChurchMap robots-aware
+fetcher.
 
 | Metric | Muse (same 25) | DeepSeek final rerun | DeepSeek first run (before fixes) |
 |---|---:|---:|---:|
@@ -105,14 +138,13 @@ not an accuracy score. Where both report an address or a schedule, DeepSeek neve
 contradicted Muse.
 
 Run-to-run variance is real: the first run (before the fixes) scored 94.6% recheck and
-76% active agreement; the final run scored 91.4% and 60%. The sample is small (n=25),
-the model samples at temperature 0.2, and the pages themselves change.
+76% active agreement; the final run scored 91.4% and 60%.
 
 ## 4. Second head-to-head — WP-0066 (worship location)
 
 Different kind: confirming that a recorded street address is where Sunday worship
-happens (output `worship_location.csv`). WP-0066 was delivered and ingested by Muse,
-54 rows, 19 yes / 2 no / 33 unknown. Sample: 25 rows, stratified to keep that mix.
+happens. WP-0066 was delivered and ingested by Muse, 54 rows, 19 yes / 2 no / 33
+unknown. Sample: 25 rows, stratified to keep that mix.
 
 | Metric | Muse (same 25) | DeepSeek |
 |---|---:|---:|
@@ -130,16 +162,13 @@ happens (output `worship_location.csv`). WP-0066 was delivered and ingested by M
 | Searches / fetches | — | 103 / 142 for 25 rows |
 
 Reading: DeepSeek is substantially more decisive (16 definite vs 10). Every definite
-answer carries a verbatim excerpt on the cited page, and 24/25 rows have a source
-(one more than Muse). Its recheck pass rate is 7.2 points below Muse's — just outside
-the proposed "within 5" band — and answer agreement is low mainly because it fills in
+answer carries a verbatim excerpt on the cited page, and 24/25 rows have a source (one
+more than Muse). Its recheck pass rate is 7.2 points below Muse's — just outside the
+proposed "within 5" band — and answer agreement is low mainly because it fills in
 `yes` where Muse said `unknown`. A 3-row worship-context guard (a bare footer or
-copyright address is not a worship statement) was applied before scoring; without it
-the answer rate was even more aggressive.
+copyright address is not a worship statement) was applied before scoring.
 
 ## 5. Go/no-go bar
-
-Against the bar proposed in the issue, using the final runs:
 
 | Clause | WP-0070 | WP-0066 | Verdict |
 |---|---|---|---|
@@ -150,22 +179,23 @@ Against the bar proposed in the issue, using the final runs:
 
 ## 6. Recommendation
 
-**Go.** Keep the free `ddgs` search; no paid search API is required. DeepSeek plus a
-search tool and a robots-aware fetcher verified at or above Muse's rate on the
+**Go.** Keep the free search stack (Tavily free tier + ddgs); no paid search API. DeepSeek
+plus a search tool and a robots-aware fetcher verified at or above Muse's rate on the
 verification package, never contradicted Muse where both report the same fact, and
-delivered a different-kind package with zero mechanical errors. It is cheaper
-(cents per package) and faster (4–5 min per row wall time on 4 workers).
+delivered a different-kind package with zero mechanical errors. It is cheap
+(cents per package) and fast (4–5 min per row wall time on 4 workers).
 
 Before it takes real packages:
 
 1. A human or a second reviewer should adjudicate definite worship-location answers
-   before publishing; this package is where DeepSeek's decisiveness outruns Muse and
-   the recheck only proves the quote, not that a `yes` is the worship site.
+   before publishing; the recheck only proves the quote, not that a `yes` is the
+   worship site.
 2. Keep the status guard and excerpt hygiene in the pipeline; they removed all
    validator errors and all JSON losses.
-3. Keep Facebook out of scope (BRIEF v3.7 already does).
-4. If the own-site rate must rise further, Serper (≈ $5 per 1,000 churches) or Brave
-   (≈ $26 per 1,000) is the cheap paid lever; not needed at the observed yield.
+3. Keep the search policy as code: Tavily first while the monthly cap allows, ddgs
+   otherwise. Set `TAVILY_MONTHLY_CAP` to the owner's tolerance; `SEARCH_PREFERENCE=ddgs`
+   preserves the free credits for rate-limit relief.
+4. Keep Facebook out of scope (BRIEF v3.7 already does).
 
 This is not a production change: no rows were published, and the scratch returns stay
 in gitignored storage.
@@ -174,16 +204,18 @@ in gitignored storage.
 
 Code (branch `deepseek-pilot-145`):
 
-- `scripts/deepseek_pilot/search_tools.py` — keyless multi-backend `ddgs` search.
+- `scripts/deepseek_pilot/search_tools.py` — ddgs + Tavily (free tier, cap, rotation).
 - `scripts/deepseek_pilot/fetch_tools.py` — reuses the ChurchMap recheck fetcher.
 - `scripts/deepseek_pilot/worker.py` — DeepSeek tool loop, BRIEF v3.7 prompt, both modes, guards.
 - `scripts/deepseek_pilot/run_pilot.py` — sample selection, concurrent run, scratch
-  package CSV / `run_log.md` / `DONE.md` / `cost_log.csv` / `traces/`.
+  package CSV / `run_log.md` / `DONE.md` / `cost_log.csv` / `traces/` (with the
+  backend per search and the run's backend split).
 - `scripts/deepseek_pilot/score.py` — validation + `recheck_sources.py` for both modes.
-- `scripts/deepseek_pilot/trace_stats.py` — search/fetch/convergence counts.
+- `scripts/deepseek_pilot/trace_stats.py` — search/fetch/convergence/backend counts.
+- `scripts/deepseek_pilot/search_bench.py` — ddgs ceiling measurement.
 - `scripts/deepseek_pilot/report_numbers.py` — recomputes the verification counts.
 
-Run (from the repo root, analytics venv):
+Run:
 
 ```bash
 analytics/.venv/bin/pip install ddgs
@@ -194,24 +226,23 @@ analytics/.venv/bin/python scripts/deepseek_pilot/run_pilot.py --wp WP-0066 --ki
 analytics/.venv/bin/python scripts/deepseek_pilot/score.py --wp WP-0066 --kind worship \
     --ours muse_handoff/returns/pilot_deepseek/WP-0066/worship_location.csv
 PILOT_WP=WP-0070 analytics/.venv/bin/python scripts/deepseek_pilot/trace_stats.py
+analytics/.venv/bin/python scripts/deepseek_pilot/search_bench.py --wp WP-0070 --max-queries 250 --delay 0.4
 ```
 
 Scratch returns: `muse_handoff/returns/pilot_deepseek/WP-0070/` and `.../WP-0066/`
 (gitignored; not the Drive returns, not published). Spend: **$0.09538** for the final
-WP-0070 run and **$0.06939** for WP-0066 (cap $1). The first WP-0070 run spent
-$0.13603. No keys are printed or committed.
+WP-0070 run and **$0.06939** for WP-0066 (cap $1). Tavily credits used in the
+measurement month: 44 of 1,000 (2 test + 34 Tavily-first + 8 default smoke). No keys
+are printed or committed.
 
 ## Limits
 
 - Two 25-row samples, not population estimates; no confidence intervals at this n.
-- "Agreement with Muse" is a proxy for correctness, not ground truth. The final
-  WP-0070 active split is symmetric (5 verified each way), and the worship package is
-  where the proxy and decisiveness diverge most.
+- "Agreement with Muse" is a proxy for correctness, not ground truth.
+- The ddgs ceiling was not reached in 15 minutes; the reported 380/hour is a sustained
+  observed rate, not a hard limit. The Tavily free-tier capacity estimate assumes
+  1 credit per basic search and no plan change.
 - Recheck proves the quote exists on the page, not that a `yes` is the right worship
   location; that semantic step still needs review.
-- Recheck fetched pages on 2026-12-12; a 403 or a JS-rendered page can fail for reasons
-  unrelated to the claim.
-- Muse's `minutes_spent` is self-reported; DeepSeek's time is measured row wall time in
-  a 4-worker run, so the two are not the same unit.
 - No Facebook evidence was used. A worker that needs Facebook-only records is not
   covered by this pilot.

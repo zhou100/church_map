@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from worker import Chat, COLUMNS, WORSHIP_COLUMNS, DEFAULT_MODEL, load_key, run_row  # noqa: E402
 from fetch_tools import FetchSession  # noqa: E402
+from search_tools import stats_snapshot  # noqa: E402
 
 
 def read_csv(path: Path) -> list[dict]:
@@ -236,6 +237,10 @@ def write_deliverable(results: list[dict], costs: list[dict], errors: list[dict]
         "- Facebook/Instagram/YouTube/Vimeo were never fetched.",
         "- Paid tools: OpenRouter only (DeepSeek inference). No paid search API was used.",
         "",
+        "## Search backends",
+        "",
+        "- `%s`" % json.dumps(stats_snapshot(), sort_keys=True),
+        "",
         "## Errors / skipped",
         "",
     ]
@@ -299,6 +304,7 @@ def main() -> None:
     write_deliverable(results, costs, errors, rows, args, out_dir, started, mode)
     total = sum(c["cost_usd"] for c in costs)
     print("\nWrote %s (%d rows, $%.5f, %.0fs)" % (out_dir, len(results), total, sum(c["seconds"] for c in costs)))
+    print("search backends:", json.dumps(stats_snapshot(), sort_keys=True))
 
 
 if __name__ == "__main__":
