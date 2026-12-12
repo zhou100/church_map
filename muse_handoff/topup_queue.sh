@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # Publish the next bulk-queue packages while fewer than TARGET rows are open.
 #
-#   muse_handoff/topup_queue.sh              # fill the window up to ~20,000 open rows
+#   muse_handoff/topup_queue.sh              # fill the window up to ~130,000 open rows
 #   muse_handoff/topup_queue.sh --dry-run    # show what it would publish, change nothing
-#   MUSE_OPEN_ROWS_TARGET=25000 muse_handoff/topup_queue.sh
+#   MUSE_OPEN_ROWS_TARGET=150000 muse_handoff/topup_queue.sh
 #
-# The 2026-12-12 remaining queue (WP-0355..WP-0399...) is built locally but only
-# published as a rolling window: Drive and Muse hold about two days of work
-# (~20,000 rows) instead of the whole ~102k-row queue. Run this from the daily
-# returns check after `drive_sync.py pull`; it publishes in queue order and stops
-# as soon as the open window is full. Packages already in status.csv are skipped,
-# so running it twice is safe.
+# The 2026-12-12 remaining queue is published in full because Muse measures
+# 3,700 rows/hour (about 89k/day). The default window is now 130,000 open rows
+# (~1.5 days at that rate), so the queue stays ahead of Muse; lower it only if
+# Drive or Muse reports a hard limit. Run this from the daily returns check after
+# `drive_sync.py pull`; it publishes in queue order and stops as soon as the open
+# window is full. Packages already in status.csv are skipped, so it is safe to
+# run twice.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PLAN="${MUSE_QUEUE_PLAN:-muse_handoff/outbox/bulk-queue-2026-12-12-remaining/queue_plan.csv}"
-TARGET="${MUSE_OPEN_ROWS_TARGET:-20000}"
+TARGET="${MUSE_OPEN_ROWS_TARGET:-130000}"
 DRY=0
 case "${1:-}" in
     --dry-run|-n) DRY=1 ;;
