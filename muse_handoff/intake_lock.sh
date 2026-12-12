@@ -37,7 +37,8 @@ intake_lock_acquire() {
     tmp="$file.tmp.$$"
     printf 'version=1\nstate=held\nhost=%s\nstarted_at=%s\nepoch=%s\npid=%s\n' \
         "$host" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$now" "$$" >"$tmp" 2>/dev/null \
-        && mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 1; }
+        || { rm -f "$tmp" 2>/dev/null; return 1; }
+    mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 1; }
     INTAKE_LOCK_OWNED=1
     return 0
 }
@@ -55,6 +56,7 @@ intake_lock_release() {
     tmp="$file.tmp.$$"
     printf 'version=1\nstate=released\nhost=%s\nstarted_at=%s\nepoch=%s\npid=%s\n' \
         "$host" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date -u +%s)" "$$" >"$tmp" 2>/dev/null \
-        && mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+        || rm -f "$tmp" 2>/dev/null
+    mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp" 2>/dev/null
     INTAKE_LOCK_OWNED=0
 }

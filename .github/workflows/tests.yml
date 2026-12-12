@@ -29,20 +29,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The Mac intake is shell, and a launchd-only hang is easy to reintroduce.
+      # The intake is shell, and a launchd-only hang is easy to reintroduce.
+      # Lint every tracked script so a new one is covered without editing a list.
+      # -x follows the `# shellcheck source=SCRIPTDIR/...` directives; without it
+      # the only way to silence SC1091 is a suppression that hides the sourced file.
       # shellcheck is preinstalled on ubuntu-latest; install it if that changes.
-      - name: Shellcheck the Muse intake scripts
+      - name: Shellcheck every tracked shell script
         run: |
           if ! command -v shellcheck >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq shellcheck
           fi
           shellcheck --version
-          shellcheck \
-            muse_handoff/intake_cycle.sh \
-            muse_handoff/mac/pg_target.sh \
-            muse_handoff/mac/pg_start.sh \
-            muse_handoff/mac/setup_mac_intake.sh
+          git ls-files -z -- '*.sh' | xargs -0 shellcheck -x
 
   pytest:
     runs-on: ubuntu-latest
