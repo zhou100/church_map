@@ -362,7 +362,7 @@ if ((REBUILD_SEEDS)); then
     if ((have_inputs)); then
         lock_lib="$REPO/muse_handoff/intake_lock.sh"
         if [[ -r $lock_lib ]]; then
-            # shellcheck disable=SC1090,SC1091  # resolved from the checkout at runtime
+            # shellcheck source=SCRIPTDIR/../intake_lock.sh
             . "$lock_lib"
         fi
         if declare -F intake_lock_acquire >/dev/null 2>&1 \
@@ -402,7 +402,7 @@ fi
 
 PG_TARGET_LIB="$REPO/muse_handoff/mac/pg_target.sh"
 [[ -r $PG_TARGET_LIB ]] || die "$PG_TARGET_LIB is missing (update the checkout)"
-# shellcheck source=muse_handoff/mac/pg_target.sh
+# shellcheck source=SCRIPTDIR/pg_target.sh
 . "$PG_TARGET_LIB"
 
 if [[ -x $REPO/muse_handoff/mac/pg_start.sh ]]; then

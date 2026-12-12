@@ -30,7 +30,7 @@ if [[ ! -r $PG_TARGET_LIB ]]; then
     printf 'pg_start: %s is missing (update the checkout)\n' "$PG_TARGET_LIB" >&2
     exit 1
 fi
-# shellcheck source=muse_handoff/mac/pg_target.sh
+# shellcheck source=SCRIPTDIR/pg_target.sh
 . "$PG_TARGET_LIB"
 
 # launchd is the reported hang: probe the Unix socket when one is configured or
