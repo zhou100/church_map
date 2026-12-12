@@ -2,7 +2,8 @@
 # Unattended Muse returns intake for the always-on Mac mini.
 #
 # One cycle, safe to run every 2-4 hours and safe to overlap with a delayed run:
-#   1. pull delivered packages from the shared Drive queue;
+#   1. pull delivered packages from the shared Drive queue (with rclone, first
+#      pull the remote handoff folder into the local mirror);
 #   2. validate and ingest them (incremental command if the checkout has one,
 #      otherwise drive_sync.py pull, which already validates/rechecks/rebuilds);
 #   3. rebuild the analytics sidecar with dbt;
@@ -13,7 +14,8 @@
 #      deletes a production row.
 #   6. top up Muse's queue with muse_handoff/topup_queue.sh when open work is
 #      under about one day (CHURCHMAP_TOPUP_BELOW, default 12 packages).
-#   7. append a one-line counts summary to $CHURCHMAP_PRIVATE_DIR/intake_log.csv
+#   7. with rclone, push new packages, status and reference files back to Drive;
+#   8. append a one-line counts summary to $CHURCHMAP_PRIVATE_DIR/intake_log.csv
 #      and commit/push only tracked, non-private changes.
 #
 # Missing Drive folder, secrets, virtualenv or database are logged as a skip and
@@ -22,6 +24,12 @@
 # Configuration: ~/.config/churchmap/intake.env (created by
 # muse_handoff/mac/setup_mac_intake.sh), plus the owner's env.local and
 # ~/.config/churchmap/publish.env. See OWNER_TODO.md. Never echo secret values.
+#
+# Headless Drive: when CHURCHMAP_RCLONE_REMOTE is set, CHURCHMAP_DRIVE becomes
+# the local mirror, rclone runs pull before the cycle and push after publish and
+# top-up, and the lock is the remote .churchmap-intake.lock (three-hour stale
+# timeout). Without it, the original filesystem/Google Drive for desktop path
+# is unchanged.
 
 set -uo pipefail
 
@@ -52,6 +60,20 @@ chmod 700 "$PRIVATE" 2>/dev/null || true
 touch "$LOG" 2>/dev/null || true
 chmod 600 "$LOG" 2>/dev/null || true
 
+# --- optional headless Drive through rclone --------------------------------
+# A remotely administered Mac has no GUI login, so Google Drive for desktop
+# cannot sign in. With CHURCHMAP_RCLONE_REMOTE set, the intake reads and writes
+# a local mirror and rclone moves only returns/status in and new work out.
+RCLONE_REMOTE="${CHURCHMAP_RCLONE_REMOTE:-}"
+MIRROR="${CHURCHMAP_DRIVE_MIRROR:-/Volumes/data/code/churchmap-drive/churchmap-handoff}"
+RCLONE_DRIVE="$REPO/muse_handoff/mac/rclone_drive.sh"
+REMOTE_LOCK_OWNED=0
+if [[ -n $RCLONE_REMOTE ]]; then
+    export CHURCHMAP_DRIVE="$MIRROR"
+    export CHURCHMAP_DRIVE_MIRROR="$MIRROR"
+    export CHURCHMAP_RCLONE_REMOTE="$RCLONE_REMOTE"
+fi
+
 log() {
     local line
     line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
@@ -72,7 +94,11 @@ write_summary() {
 LOCK_FILE=""
 LOCK_DIR=""
 LOCK_OWNED=0
-if [[ -n ${CHURCHMAP_DRIVE_LOCK:-} ]]; then
+if [[ -n $RCLONE_REMOTE ]]; then
+    # The local lock serialises this host; the remote lock serialises the Mac
+    # against the desktop G: worker through the same shared file name.
+    LOCK_FILE="$PRIVATE/.intake.lock"
+elif [[ -n ${CHURCHMAP_DRIVE_LOCK:-} ]]; then
     LOCK_FILE="$CHURCHMAP_DRIVE_LOCK"
 elif [[ -n ${CHURCHMAP_DRIVE:-} && -d ${CHURCHMAP_DRIVE:-} ]]; then
     LOCK_FILE="$CHURCHMAP_DRIVE/.churchmap-intake.lock"
@@ -82,6 +108,9 @@ fi
 
 # shellcheck disable=SC2317  # invoked by the EXIT trap
 release_lock() {
+    if ((REMOTE_LOCK_OWNED == 1)) && [[ -n $RCLONE_REMOTE && -x $RCLONE_DRIVE ]]; then
+        "$RCLONE_DRIVE" lock-release >>"$LOG" 2>&1 || true
+    fi
     if ((LOCK_OWNED == 1)) && [[ -n $LOCK_FILE ]]; then
         rm -f "$LOCK_FILE" 2>/dev/null || true
     fi
@@ -136,6 +165,43 @@ if ((acquired == 0)); then
     log "another intake cycle holds $LOCK_FILE; skipping"
     write_summary "locked" 0 0 0 0 0 "lock-held"
     exit 0
+fi
+
+# --- remote lock, then pull (only when rclone is configured) ---------------
+if [[ -n $RCLONE_REMOTE ]]; then
+    if [[ ! -x $RCLONE_DRIVE ]]; then
+        log "skip: $RCLONE_DRIVE is missing (update the checkout)"
+        write_summary "skipped" 0 0 0 0 0 "rclone-wrapper-missing"
+        exit 0
+    fi
+    if ! command -v "${CHURCHMAP_RCLONE_BIN:-rclone}" >/dev/null 2>&1; then
+        log "skip: rclone is not installed (run: brew install rclone)"
+        write_summary "skipped" 0 0 0 0 0 "rclone-missing"
+        exit 0
+    fi
+    if ! mkdir -p "$MIRROR" 2>>"$LOG"; then
+        log "skip: could not create the rclone mirror $MIRROR"
+        write_summary "skipped" 0 0 0 0 0 "mirror-unwritable"
+        exit 0
+    fi
+    "$RCLONE_DRIVE" lock-acquire >>"$LOG" 2>&1
+    lock_rc=$?
+    if ((lock_rc == 1)); then
+        log "another host holds the remote lock $RCLONE_REMOTE/.churchmap-intake.lock; skipping"
+        write_summary "locked" 0 0 0 0 0 "remote-lock-held"
+        exit 0
+    elif ((lock_rc != 0)); then
+        log "could not acquire the remote lock (rc=$lock_rc); see $LOG"
+        write_summary "failed" 0 0 0 0 0 "rclone-lock-failed"
+        exit 1
+    fi
+    REMOTE_LOCK_OWNED=1
+    log "pull: rclone $RCLONE_REMOTE -> $MIRROR"
+    if ! "$RCLONE_DRIVE" pull >>"$LOG" 2>&1; then
+        log "pull: rclone pull failed; see $LOG"
+        write_summary "pull-failed" 0 0 0 0 0 "rclone-pull-failed"
+        exit 1
+    fi
 fi
 
 # --- preflight -------------------------------------------------------------
@@ -373,7 +439,18 @@ else
     log "topup: muse_handoff/topup_queue.sh is not present; skipped"
 fi
 
-# --- 7. commit/push non-private tracked changes ---------------------------
+# --- 7. push new work and status back to the Drive remote ------------------
+if [[ -n $RCLONE_REMOTE ]]; then
+    log "push: rclone $MIRROR -> $RCLONE_REMOTE"
+    if ! "$RCLONE_DRIVE" push >>"$LOG" 2>&1; then
+        log "push: rclone push failed; see $LOG"
+        write_summary "push-failed" "$pulled" "$ingested" "${open_work:-0}" \
+            "$approved" "$written" "rclone-push-failed"
+        exit 1
+    fi
+fi
+
+# --- 8. commit/push non-private tracked changes ---------------------------
 commit_and_push() {
     [[ "${CHURCHMAP_GIT_PUSH:-1}" == "0" ]] && { log "git: disabled by CHURCHMAP_GIT_PUSH=0"; return 0; }
     local branch names
