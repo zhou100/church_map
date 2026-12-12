@@ -18,7 +18,8 @@ recovery note.
 | `intake_counts.py` | counts-only status and independent A/B/E classification for the cycle |
 | `launchd/*.plist.template` | Postgres at login, intake every 2 hours, `caffeinate -s` |
 | `../intake_cycle.sh` | the unattended cycle (lock, rclone pull, dbt, gate, A/B/E, top-up, rclone push, log, commit) |
-| `../restore_from_bundle.sh` | copy private state from Drive and rebuild Postgres with dbt |
+| `rebuild_sidecar.sh` | build the sidecar from the Drive private store: seeds in place, snapshot to `holyhub.db`, `load_snapshot.py`, dbt |
+| `../restore_from_bundle.sh` | old checkout-bundle restore; delegates the private-store layout to `rebuild_sidecar.sh` |
 
 ## What runs where
 
@@ -96,10 +97,10 @@ data volume is readable. To revert, see `OWNER_TODO.md`.
    `muse_handoff/mac/pg_start.sh` manually.
 4. If dbt fails, `analytics/dbt/target/run_results.json` and the tail of
    `intake.log` identify the model/test; nothing is published for that cycle.
-5. If the private bundle changes, pull it (`rclone_drive.sh pull` when
+5. If the private store changes, pull it (`rclone_drive.sh pull` when
    `CHURCHMAP_RCLONE_PRIVATE_REMOTE` is set), re-run
-   `restore_from_bundle.sh --force`, then `dbt build --full-refresh`; never
-   restore a Postgres dump.
+   `muse_handoff/mac/rebuild_sidecar.sh --force`, then
+   `dbt build --full-refresh`; never restore a Postgres dump.
 6. To stop the GUI agents:
 
    ```bash

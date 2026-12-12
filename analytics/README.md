@@ -136,6 +136,9 @@ Layout:
 - `seeds/` — the private dbt seeds (`muse_results.csv`, `muse_candidates.csv`, `source_checks.csv`,
   `quality_reviews.csv`, `geocodes.csv`);
 - `registries/` — `status.csv`, `received.csv`, `dispatch_history.jsonl`, `manifests/`;
+- `124-analytics/churches-snapshot.db` — sanitized Churches-only SQLite for `raw.churches`, with a
+  `churches-snapshot.json` bytes/sha256 receipt; `124-analytics/` also holds the restore receipts
+  (and, if the desktop provides them, `returns/`, `outbox/`, `exports/`);
 - `MANIFEST.txt`; the shared writer lock is `churchmap-handoff/.churchmap-intake.lock`.
 
 [`muse_handoff/private_env.sh`](../muse_handoff/private_env.sh) exports the paths:
@@ -151,6 +154,14 @@ Layout:
 the desktop the private seed and registry files are symlinks into the Drive store, so the
 historical repo paths keep working. The local analytics Postgres is rebuilt from the seeds with
 `dbt build --full-refresh`, so no pg_dump is kept.
+
+A fresh Mac rebuilds the sidecar with
+[`muse_handoff/mac/rebuild_sidecar.sh`](../muse_handoff/mac/rebuild_sidecar.sh): it links the
+store's five private seeds into `analytics/dbt/seeds` in place, installs
+`124-analytics/churches-snapshot.db` as the gitignored `holyhub.db`, loads it with
+`load_snapshot.py`, and runs `dbt build --full-refresh` over the cluster's Unix socket. The old
+`restore_from_bundle.sh` still restores an old checkout bundle and delegates this store layout to
+the rebuild script.
 
 What `pull` does:
 - It reads a package only after Muse writes `DONE.md`, and only if every listed file matches its sha256.

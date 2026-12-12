@@ -40,8 +40,10 @@ jobs:
           shellcheck --version
           shellcheck \
             muse_handoff/intake_cycle.sh \
+            muse_handoff/restore_from_bundle.sh \
             muse_handoff/mac/pg_target.sh \
             muse_handoff/mac/pg_start.sh \
+            muse_handoff/mac/rebuild_sidecar.sh \
             muse_handoff/mac/setup_mac_intake.sh
 
   pytest:

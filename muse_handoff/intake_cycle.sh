@@ -289,7 +289,7 @@ with psycopg.connect(sys.argv[1], connect_timeout=5) as con:
         raise SystemExit(2)
 PY
 then
-    log "skip: sidecar database is not initialised or the probe timed out (run restore_from_bundle.sh or load_snapshot.py)"
+    log "skip: sidecar database is not initialised; run: $REPO/muse_handoff/mac/rebuild_sidecar.sh"
     write_summary "skipped" 0 0 0 0 0 "database-uninitialised"
     exit 0
 fi
