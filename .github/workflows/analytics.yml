@@ -20,6 +20,8 @@ name: analytics
 #            ANALYTICS_INPUTS_MANIFEST_SHA256 manifest hash of the input snapshot
 #   vars     ANALYTICS_INPUTS_RUN_ID          run id of that snapshot
 #            R2_PRIVATE_CONFIRMED=true
+#            VISIT_READY_COVERAGE             optional coverage switch (#145):
+#                                             california_only (default) or national
 
 on:
   schedule:
@@ -62,6 +64,9 @@ jobs:
     env:
       R2_PRIVATE_CONFIRMED: ${{ vars.R2_PRIVATE_CONFIRMED }}
       ANALYTICS_INPUTS_RUN_ID: ${{ vars.ANALYTICS_INPUTS_RUN_ID }}
+      # National-geocoding switch (#145): leave unset for california_only; set the
+      # repository variable to national only after the national pin re-run is reviewed.
+      VISIT_READY_COVERAGE: ${{ vars.VISIT_READY_COVERAGE || 'california_only' }}
     steps:
       - name: Require secrets and variables
         env:

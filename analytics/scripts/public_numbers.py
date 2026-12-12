@@ -15,7 +15,6 @@ phones, URLs or excerpts are read into the record; stdout carries counts only.
 """
 from __future__ import annotations
 
-import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import json
@@ -29,7 +28,7 @@ from analytics.scripts.cloud_dbt import job_connection
 from analytics.scripts.snapshot_state import AcceptanceStore, previous_record
 from backend.demand_priority import city_key_sql, load_metros, state_key_sql
 from backend.public_numbers import (FUNNEL_FIELDS, LANGUAGE, LANGUAGE_FIELDS, LATEST_KEY,
-                                    MAX_BYTES, PREFIX, SCHEMA, VISIT_READY_COVERAGE,
+                                    MAX_BYTES, PREFIX, SCHEMA, coverage_from_env,
                                     validate)
 from scripts.muse_state_store import Store
 
@@ -108,7 +107,7 @@ def build_record(receipt, funnel, city, languages, metros, now=None):
         "as_of_date": receipt["as_of_date"],
         "snapshot_taken_at": receipt["taken_at"],
         "generated_at": (now or datetime.now(timezone.utc)).isoformat(),
-        "visit_ready_coverage": VISIT_READY_COVERAGE,
+        "visit_ready_coverage": coverage_from_env(),
         "funnel": funnel_rows(funnel),
         "metros": metro_rows(city, metros),
         "languages": language_rows(languages),
@@ -188,7 +187,8 @@ def main(argv=None):
                           "scopes": len(record["funnel"]), "metros": len(record["metros"]),
                           "languages": len(record["languages"]),
                           "national_records": national["records"],
-                          "visit_ready_california_only": national["visit_ready"]}))
+                          "visit_ready": national["visit_ready"],
+                          "visit_ready_coverage": record["visit_ready_coverage"]}))
         return 0
     except Exception as error:
         print(json.dumps({"step": "public_numbers", "status": "failed",

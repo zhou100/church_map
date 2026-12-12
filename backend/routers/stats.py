@@ -280,8 +280,9 @@ async def stats(response: Response = None) -> dict:
 # R2; this endpoint relays the latest one. It re-validates the object with the
 # same schema the job used, so a malformed or unexpected object is a 503, never
 # relayed. Absent means no accepted run yet (404), which the page must show as
-# unknown rather than zero. visit_ready counts cover California only, and the
-# record says so in `visit_ready_coverage`. `previous_week` is added beside the
+# unknown rather than zero. `visit_ready_coverage` says which area the counts
+# cover (California-only by default, national after #145's re-run).
+# `previous_week` is added beside the
 # record (never inside it): last week's visit_ready, or why it is unknown.
 # ---------------------------------------------------------------------------
 

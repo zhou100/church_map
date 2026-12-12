@@ -46,11 +46,11 @@ DEFAULT_URL = "postgresql://analytics@localhost:5433/churchmap_analytics"
 # docs/plans/geocode_and_publish_plan.md, appendix: every verified address that needs a pin.
 INPUT_SQL = """
   select 'candidate:'||candidate_id as geo_id, candidate_name as name, display_street_address as street,
-         city, 'CA' as state, display_zip as zip, null::float8 as current_lat, null::float8 as current_lon,
+         city, state, display_zip as zip, null::float8 as current_lat, null::float8 as current_lon,
          'new_congregation' as reason, profile_ready
     from analytics.mart_new_congregations where address_displayable
   union all
-  select 'church:'||d.church_id, d.display_name, d.display_street_address, d.city, coalesce(d.state,'CA'),
+  select 'church:'||d.church_id, d.display_name, d.display_street_address, d.city, d.state,
          d.display_zip, d.latitude, d.longitude,
          case when r.pin_check = 'off' then 'pin_off' else 'verify_pin' end, d.visit_ready
     from analytics.dim_church d join analytics.int_location_readiness r using (church_id)
@@ -133,10 +133,15 @@ def seed_ledger() -> list[dict]:
             for r in read_csv(OUTPUT) if r["geo_id"] in asked]
 
 
-def tiger_file(kind: str, county: str, fetch_allowed: bool) -> Path | None:
+def tiger_file(kind: str, state_fips: str, county_fips: str, fetch_allowed: bool) -> Path | None:
     """A county's TIGER/Line address-range ('addr') or feature-name ('featnames') table,
-    cached in geocode_review_evidence/ with its URL and sha256 (census_table verifies it)."""
-    path = EVIDENCE / f"tl_{TIGER_YEAR}_06{county}_{kind}.zip"
+    cached in geocode_review_evidence/ with its URL and sha256 (census_table verifies it).
+    The state comes from the Census match, so any county in any state is fetched on demand."""
+    raw_state, raw_county = str(state_fips or "").strip(), str(county_fips or "").strip()
+    if not (raw_state.isdigit() and raw_county.isdigit()):
+        return None
+    state_fips, county_fips = raw_state.zfill(2), raw_county.zfill(2)
+    path = EVIDENCE / f"tl_{TIGER_YEAR}_{state_fips}{county_fips}_{kind}.zip"
     if not path.exists():
         if not fetch_allowed:
             return None
@@ -152,10 +157,12 @@ def tiger_file(kind: str, county: str, fetch_allowed: bool) -> Path | None:
     return path
 
 
-def county_tables(county: str, fetch_allowed: bool, cache: dict) -> tuple[dict, list, dict] | None:
+def county_tables(state_fips: str, county_fips: str, fetch_allowed: bool, cache: dict) -> tuple[dict, list, dict] | None:
     """(TLID -> every name on it, every address range, {file: sha256}) for one county."""
-    if county not in cache:
-        addr, feat = tiger_file("addr", county, fetch_allowed), tiger_file("featnames", county, fetch_allowed)
+    cache_key = (str(state_fips), str(county_fips))
+    if cache_key not in cache:
+        addr = tiger_file("addr", state_fips, county_fips, fetch_allowed)
+        feat = tiger_file("featnames", state_fips, county_fips, fetch_allowed)
         if not (addr and feat):
             return None
         names: dict[str, list[str]] = {}
@@ -163,8 +170,8 @@ def county_tables(county: str, fetch_allowed: bool, cache: dict) -> tuple[dict, 
             names.setdefault(r["TLID"], []).append(r["FULLNAME"])
         files = {p.name: json.loads(p.with_suffix(".metadata.json").read_text(encoding="utf-8"))["sha256"]
                  for p in (addr, feat)}
-        cache[county] = (names, list(census_table(addr)), files)
-    return cache[county]
+        cache[cache_key] = (names, list(census_table(addr)), files)
+    return cache[cache_key]
 
 
 # Intercardinal directions as street_tokens leaves them ("SW", "Southwest", "N.E." -> "ne").
@@ -212,7 +219,7 @@ def prove_direction(entry: dict, raw: list[str], tables: tuple) -> tuple[bool, d
     said, census = stated_directions(entry["street"]), stated_directions(raw[4].split(",")[0])
     contradicts = bool(said and census and said != census)
     proven = census_zip == input_zip and numeric and tlids == [raw[6]] and not contradicts
-    return proven, {"county": f"06{raw[9]}", "census_zip": census_zip, "input_zip": input_zip,
+    return proven, {"county": f"{raw[8]}{raw[9]}", "census_zip": census_zip, "input_zip": input_zip,
                     "house_number": house, "house_number_supported": numeric,
                     "input_direction": sorted(said), "census_direction": sorted(census), "contradicts": contradicts,
                     "matched_tlid": raw[6], "segments_covering_house": tlids,
@@ -244,7 +251,7 @@ def review_directions(rows: list[dict], ledger: list[dict], fetch_allowed: bool)
             continue
         raw_path = HISTORY / entry["source"]
         raw = {r[0]: r for r in csv.reader(io.StringIO(raw_path.read_text(encoding="utf-8-sig")))}[row["geo_id"]]
-        tables = county_tables(raw[9], fetch_allowed, cache)
+        tables = county_tables(raw[8], raw[9], fetch_allowed, cache)
         if tables is None:
             continue  # no cached ranges and no --fetch: try again on a fetching run
         proven, evidence = prove_direction(entry, raw, tables)

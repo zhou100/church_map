@@ -57,6 +57,7 @@ PUBLIC_GATE_CODES = frozenset({
     'invalid_seed_hashes',
     'invalid_snapshot_row',
     'invalid_state_object',
+    'invalid_visit_ready_coverage',
     'not_accepted',
     'oversized_receipt',
     'private_store_required',

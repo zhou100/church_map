@@ -39,6 +39,12 @@ LANGS = [("Spanish", "directory", 40, 30, 20, 10),
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _default_coverage_switch(monkeypatch):
+    """Every test starts at the published default; the switch is tested explicitly."""
+    monkeypatch.delenv("VISIT_READY_COVERAGE", raising=False)
+
+
 def record(**receipt):
     return pn.build_record({**RECEIPT, **receipt}, FUNNEL, CITY, LANGS, load_metros(), now=NOW)
 
@@ -55,6 +61,19 @@ def test_record_is_counts_only_and_labelled_california_only():
     # No phone, URL, row identifiers or receipt internals reach the public record.
     assert not re.search(r"\d{3}[-. ]\d{3}[-. ]\d{4}", text)
     assert "http" not in text and "seed_sha256" not in text and "identity" not in text
+
+
+def test_national_switch_labels_the_record_national(monkeypatch):
+    monkeypatch.setenv("VISIT_READY_COVERAGE", "national")
+    r = record()
+    assert r["visit_ready_coverage"] == "national"
+    assert schema.validate(r) is r
+
+
+def test_invalid_coverage_switch_fails_closed(monkeypatch):
+    monkeypatch.setenv("VISIT_READY_COVERAGE", "global")
+    with pytest.raises(schema.InvalidPublicNumbers):
+        record()
 
 
 def test_metros_sum_their_cities_and_ignore_the_rest():
@@ -79,7 +98,7 @@ def test_free_text_languages_are_bucketed_never_relayed():
     lambda r: r["funnel"][0].update(phone="650-555-0100"),
     lambda r: r["funnel"][0].update(records=-1),
     lambda r: r["funnel"][0].update(records=True),
-    lambda r: r.update(visit_ready_coverage="national"),
+    lambda r: r.update(visit_ready_coverage="global"),
     lambda r: r.update(funnel=[x for x in r["funnel"] if x["geo_scope"] != "national"]),
     lambda r: r["languages"].append({"language": "x@y.com", "origin": "directory",
                                      "congregations": 1, "active": 1,

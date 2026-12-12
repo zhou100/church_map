@@ -1,5 +1,6 @@
 """A ledger result is reused only for the exact address it was made from."""
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,8 +10,13 @@ import unittest
 from unittest import mock
 
 import geocode_incremental as gi
+import geocode_census as gc
 from geocode_incremental import cell, key
+from state_boundaries import StateBoundaries
 
+BOUNDARIES = StateBoundaries.from_rings({
+    "CA": [[(-124.5, 32.4), (-114.1, 32.4), (-114.1, 42.1), (-124.5, 42.1), (-124.5, 32.4)]],
+})
 
 class LedgerTests(unittest.TestCase):
     def row(self, **overrides):
@@ -157,6 +163,57 @@ class DirectionProofTests(unittest.TestCase):
         self.assertTrue(proven)
         self.assertFalse(ev["contradicts"])
 
+    def test_evidence_names_the_matched_state_and_county(self):
+        raw = list(self.RAW)
+        raw[8], raw[9] = "32", "031"
+        _, evidence = gi.prove_direction(self.ENTRY, raw, self.tables())
+        self.assertEqual(evidence["county"], "32031")
+
+
+class TigerFetchTests(unittest.TestCase):
+    """Direction review fetches any county's TIGER files on demand, not just California's."""
+
+    class Response:
+        status = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def read(self):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        patcher = mock.patch.object(gi, "EVIDENCE", self.dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_county_outside_california_is_fetched_on_demand(self):
+        calls = []
+
+        def urlopen(request, timeout):
+            calls.append(request.full_url)
+            return self.Response(b"zipbytes")
+
+        with mock.patch.object(gi.urllib.request, "urlopen", urlopen):
+            path = gi.tiger_file("addr", "32", "003", True)
+        self.assertEqual(path.name, "tl_2026_32003_addr.zip")
+        self.assertEqual(calls, ["https://www2.census.gov/geo/tiger/TIGER2026/ADDR/tl_2026_32003_addr.zip"])
+        metadata = json.loads(path.with_suffix(".metadata.json").read_text())
+        self.assertEqual(metadata["sha256"], hashlib.sha256(b"zipbytes").hexdigest())
+
+    def test_without_fetching_a_missing_county_returns_none(self):
+        self.assertIsNone(gi.tiger_file("addr", "32", "003", False))
+
+    def test_a_non_numeric_county_is_not_fetched(self):
+        self.assertIsNone(gi.tiger_file("addr", "", "", True))
+
 
 class ReclassifyKeepsDirectionProofsTests(unittest.TestCase):
     """Review of 59b5cad: --reclassify reset a proven direction-only row to needs_review and
@@ -175,7 +232,10 @@ class ReclassifyKeepsDirectionProofsTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         tables = ({"111": ["Eaton Ave"]}, [{"TLID": "111", "FROMHN": "300", "TOHN": "398", "ZIP": "95376"}],
                   {"tl_2026_06077_addr.zip": "a" * 64, "tl_2026_06077_featnames.zip": "b" * 64})
-        patcher = mock.patch.object(gi, "county_tables", lambda county, fetch, cache: tables)
+        patcher = mock.patch.object(gi, "county_tables", lambda state, county, fetch, cache: tables)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(gc, "default_boundaries", lambda: BOUNDARIES)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.row = {"geo_id": "candidate:X-1", "name": "Grace", "street": "306 W Eaton Ave", "city": "Tracy",

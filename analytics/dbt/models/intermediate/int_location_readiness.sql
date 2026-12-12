@@ -52,11 +52,15 @@ joined as (
         (c.has_house_number or c.has_google_address)
             and c.city is not null and c.state is not null            as has_routable_directory_address,
         c.coords_ok,
-        -- visit_ready is California-only (owner decision 2026-12-10, #124): the Muse
-        -- research and Census pin acceptance behind it cover California, so a row
-        -- elsewhere is outside its coverage, not "not ready". Generalise with national
-        -- geocoding, then drop this flag and the label in the marts together.
+        -- Coverage switch (#145): until national Census pins are re-run and reviewed
+        -- (owner decision 2026-12-10, #124), a row outside California is outside the
+        -- coverage, not "not ready". ``visit_ready_coverage`` and this gate move
+        -- together with the dbt var so the label cannot contradict the count.
+{% if var('visit_ready_coverage') == 'national' %}
+        true                                                          as in_visit_ready_coverage,
+{% else %}
         coalesce(upper(c.state) = 'CA', false)                        as in_visit_ready_coverage,
+{% endif %}
         cl.church_id is not null                                      as in_repeated_cluster,
         m.muse_status,
         -- Active only on evidence that holds up: the dated activity quote re-verified on
@@ -113,7 +117,7 @@ rules as (
 )
 select
     *,
-    'california_only'::text                                           as visit_ready_coverage,
+    '{{ var("visit_ready_coverage") }}'::text                         as visit_ready_coverage,
     in_visit_ready_coverage
         and is_in_scope
         and verified_active

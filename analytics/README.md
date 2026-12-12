@@ -98,11 +98,11 @@ analytics/.venv/bin/python analytics/scripts/geocode_incremental.py --fetch   # 
 - `geocode_reconciliation.json` binds `geocode_output.csv` to its input; `build_seeds.py` uses no pin without that binding.
 - **Acceptance (`classify` in `geocode_census.py`):**
   - House number and street must match. A ZIP or city centroid fails.
-  - The pin must fall inside California.
-  - For San Francisco, Santa Clara, San Mateo and the listed Alameda cities, Census must return the expected county.
-  - Elsewhere, the matched ZIP must equal the input ZIP, or, without an input ZIP, the matched city must equal the input city.
+  - The matched ZIP must equal the input ZIP, or, without an input ZIP, the matched city must equal the input city.
+  - The pin must fall inside the state the address states. The Census cartographic state boundary file is cached and fetched on demand into `exports/geocode_state_boundaries/` and verified against its recorded sha256; an unrecognised or missing state fails closed.
+  - County checks run only where we hold an expected county: San Francisco, Santa Clara, San Mateo and the listed Alameda cities.
 - After a rule change, `--reclassify census_<time>_raw.csv` re-applies the rules to a saved batch without resubmitting it.
-- **Direction-only matches** (input "W Eaton Ave", Census "EATON AVE") are settled from the county's Census TIGER/Line address ranges and feature names, cached in `exports/geocode_review_evidence/` with their hashes:
+- **Direction-only matches** (input "W Eaton Ave", Census "EATON AVE") are settled from the matched county's Census TIGER/Line address ranges and feature names. Any county in any state is fetched on demand and cached in `exports/geocode_review_evidence/` with its URL and sha256:
   - A match is accepted when the ZIPs agree and Census's segment is the only one in that ZIP that covers the house number for that street name, in any direction.
   - Two stated directions that disagree ("W" against "E") stay `needs_review`.
   - Each decision and its evidence are in `geocode_direction_reviews.json`, once per exact address.
@@ -151,12 +151,15 @@ analytics/.venv/bin/python analytics/scripts/recheck_sources.py muse_handoff/ret
 | `mart_language_supply` | language × city × origin | Where a service in a given language exists, and how much of it can be shown |
 | `mart_quality_audit` | field (+ all) | Owner's blind audit vs Muse |
 
-`visit_ready` is **California-only** (owner decision 2026-12-10, #124): a church
-outside California is outside its coverage and never counts, and every mart and the
-public aggregate that surface it carry `visit_ready_coverage = 'california_only'`.
-Drop the flag and the label together once geocoding acceptance is national.
+`visit_ready` is **California-only by default** (owner decision 2026-12-10, #124).
+The `visit_ready_coverage` dbt var (default `california_only`) gates the count and
+labels every mart and the public aggregate; `cloud_dbt.py` passes it from the
+`VISIT_READY_COVERAGE` environment variable and the analytics workflow reads the
+repo variable of the same name. Set it to `national` only after the national pin
+re-run (#145) has been reviewed; the gate, the label and the public record then
+move together.
 
-`visit_ready` = California, in scope, active per Muse, **an address stated to be where they meet**
+`visit_ready` = inside the current coverage (California by default), in scope, active per Muse, **an address stated to be where they meet**
 (`address_is_worship_location = yes`; an office or unknown address stays contact-only), from the church's own site or
 its denomination **whose excerpt our re-check found on the cited page**, or (D-3) from
 its fresh Facebook Page; valid coordinates; pin not off; and a verified website,
