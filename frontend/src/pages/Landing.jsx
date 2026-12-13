@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from '../router'
 import AboutSection from '../components/AboutSection'
 import AccountButton from '../components/AccountButton'
-import DimensionBars from '../components/DimensionBars'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
@@ -28,14 +27,6 @@ import OsmDataNotice from '../components/OsmDataNotice'
 const PREVIEW_LIMIT = 100
 const NO_CHURCHES = []
 const TOP_PICKS = 3
-const DEMO_DIMENSIONS = {
-  worship_energy: 4.6,
-  community_warmth: 4.8,
-  sermon_depth: 4.2,
-  childrens_programs: 4.0,
-  theological_openness: 3.4,
-  facilities: 3.8,
-}
 
 function parseLocation(value) {
   const match = value.trim().match(/^(.+?),\s*([A-Za-z]{2})$/)
@@ -398,10 +389,6 @@ export default function Landing({ exampleChurch, initialStats = null }) {
               Most churches are still waiting for their first review. Your experience can make the next visit less uncertain.
             </p>
             <Link className="primary-link" to="/search">Find a church to review <Icon name="arrow" /></Link>
-          </div>
-          <div className="dimension-demo" aria-label="Example of the six community rating dimensions">
-            <p>Example ratings</p>
-            <DimensionBars dimensions={DEMO_DIMENSIONS} />
           </div>
         </section>
       </main>

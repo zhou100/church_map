@@ -114,6 +114,34 @@ test('homepage renders live visible coverage counts from /api/stats', async () =
   })
 })
 
+test('the homepage never fills empty ratings with example scores', async () => {
+  await withSsrServer(async server => {
+    const { default: Landing } = await server.ssrLoadModule('/src/pages/Landing.jsx')
+    const markup = renderLanding(Landing, SAMPLE_CHURCH)
+    // Placeholder ratings read as real data. The landing page must not render
+    // the old example set; a church's real dimensions are the only source.
+    assert.doesNotMatch(markup, /example ratings/i)
+    for (const placeholder of ['4.6', '4.8', '4.2', '4.0', '3.4', '3.8']) {
+      assert.ok(!markup.includes(placeholder), `placeholder rating ${placeholder} rendered`)
+    }
+
+    // The same component still renders real review data, and unknown
+    // dimensions stay visibly unknown rather than becoming a score.
+    const { default: DimensionBars } = await server.ssrLoadModule('/src/components/DimensionBars.jsx')
+    const real = renderToStaticMarkup(React.createElement(DimensionBars, {
+      dimensions: { worship_energy: 4.6, community_warmth: 4.8 },
+    }))
+    assert.match(real, /Worship energy/)
+    assert.match(real, />4\.6</)
+    assert.match(real, />4\.8</)
+    const unknown = renderToStaticMarkup(React.createElement(DimensionBars, {
+      dimensions: { worship_energy: null },
+    }))
+    assert.doesNotMatch(unknown, /4\.6/)
+    assert.match(unknown, /No ratings yet/)
+  })
+})
+
 test('CoverageBand shows degraded fallback copy when /api/stats fails', async () => {
   await withSsrServer(async server => {
     const { default: CoverageBand } = await server.ssrLoadModule('/src/components/CoverageBand.jsx')
