@@ -24,6 +24,12 @@ Static seeds (denomination_scope.csv, fact_holds.csv) are hand-maintained.
 
     python3 analytics/scripts/build_seeds.py [--returns DIR]
 
+Every seed is written to a temporary file and replaced only once all of them are
+built. When the private seeds are symlinks into the private store
+($CHURCHMAP_PRIVATE_DIR/seeds), the store's muse_manifest.csv is replaced in the
+same pass, so the store never holds results from one build and a manifest from
+another; a failed build changes no seed.
+
 Returns that have not arrived yet are skipped, so the build works at every
 stage. A returned file without a re-check is reported: its web facts stay
 hidden until recheck_sources.py has run on it.
@@ -250,12 +256,77 @@ def read(name: str) -> list[dict] | None:
         return list(csv.DictReader(f))
 
 
-def write(name: str, cols: list[str], rows: list[dict]) -> None:
-    with (SEEDS / name).open("w", newline="", encoding="utf-8") as f:
+# main() sets STAGED to a list: each seed is then written to a temporary file next to
+# its real target and replaced only by publish_staged(), after every seed has been
+# built. Left None (tests, one builder at a time), write() replaces the seed at once.
+STAGED: list[tuple[Path, Path]] | None = None
+MANIFEST = "muse_manifest.csv"
+
+
+def _target(path: Path) -> Path:
+    """The file a seed write lands in: a private seed may be a symlink into the store."""
+    return path.resolve() if path.is_symlink() else path
+
+
+def store_seeds_dir() -> Path | None:
+    """The private store's seeds folder, when this checkout's private seeds link into it.
+
+    The private seeds (muse_results.csv and the rest) are symlinks into
+    $CHURCHMAP_PRIVATE_DIR/seeds, so writing them writes the store. muse_manifest.csv
+    is tracked in git and cannot be a link; the store needs its own copy, or a
+    reader of the store (the Mac sidecar rebuild) pairs new results with an old
+    manifest and fails assert_one_muse_row_per_manifest_church.
+    """
+    link = SEEDS / "muse_results.csv"
+    if not link.is_symlink():
+        return None
+    store = link.resolve().parent
+    if store == SEEDS.resolve() or not store.is_dir():
+        return None
+    return store
+
+
+def _write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _stage(target: Path, cols: list[str], rows: list[dict]) -> None:
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    _write_csv(tmp, cols, rows)
+    STAGED.append((tmp, target))
+
+
+def write(name: str, cols: list[str], rows: list[dict]) -> None:
+    target = _target(SEEDS / name)
+    if STAGED is None:
+        _write_csv(target, cols, rows)
+    else:
+        _stage(target, cols, rows)
+        store = store_seeds_dir() if name == MANIFEST else None
+        if store is not None:
+            _stage(store / MANIFEST, cols, rows)
     print(f"{name}: {len(rows)} rows")
+
+
+def discard_staged() -> None:
+    for tmp, _ in STAGED or []:
+        tmp.unlink(missing_ok=True)
+
+
+def publish_staged() -> None:
+    """Replace every staged seed, and the store's manifest with them.
+
+    Runs only after the whole build succeeded, so a failed build changes no seed,
+    and the store's seeds and its manifest are replaced in the same pass. Each
+    replace is atomic; the pass is a handful of renames, not a rebuild.
+    """
+    for tmp, target in STAGED or []:
+        os.replace(tmp, target)
 
 
 def normalize_languages(value: str) -> str:
@@ -848,6 +919,26 @@ def main() -> None:
     ap.add_argument("--returns", type=Path, default=RET, help="directory holding the Muse returns")
     RET = ap.parse_args().returns.resolve()
     SEEDS.mkdir(parents=True, exist_ok=True)
+    build_and_publish()
+
+
+def build_and_publish() -> None:
+    """Build every seed, then publish them all; a failure publishes none."""
+    global STAGED
+    STAGED = []
+    try:
+        build_all()
+    except BaseException:
+        discard_staged()
+        STAGED = None
+        raise
+    publish_staged()
+    if store_seeds_dir() is not None:
+        print(f"published the store's {MANIFEST} with its seeds")
+    STAGED = None
+
+
+def build_all() -> None:
     batch_of = build_manifest()
     overlays, used = load_overlays(), {}
     church_files, church_fps = build_results(batch_of, overlays, used)
