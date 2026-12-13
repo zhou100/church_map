@@ -90,6 +90,7 @@ export default function Search() {
     restoreAllowed.current = false
     if (snapshot) {
       setResults({ ...EMPTY_RESULTS, key, rows: snapshot.rows, total: snapshot.total, nextOffset: snapshot.nextOffset, hasMore: snapshot.hasMore })
+      setScopeMeta(snapshot.scopeMeta ?? null)
       restoreScroll.current = snapshot.scrollTop || 0
       return () => ctrl.abort()
     }
@@ -150,7 +151,10 @@ export default function Search() {
   // a new query is loading, when the rows on screen belong to the old one.
   const persistRef = useRef(null)
   persistRef.current = results.rows && results.key === key && ['idle', 'more', 'moreError'].includes(results.status)
-    ? { key, rows: results.rows, total: results.total, nextOffset: results.nextOffset, hasMore: results.hasMore }
+    ? {
+      key, rows: results.rows, total: results.total, nextOffset: results.nextOffset,
+      hasMore: results.hasMore, scopeMeta,
+    }
     : null
   function persist() {
     if (persistRef.current) saveSnapshot({ ...persistRef.current, scrollTop: listScroll.current })
