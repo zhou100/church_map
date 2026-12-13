@@ -489,3 +489,64 @@ def test_stale_facts_are_blanked_only_while_they_cite_the_old_source(monkeypatch
     assert out["city"] == "Downey" and out["phone"] == "555-0100"  # city is input; phone not listed
     recited = bs.drop_stale_facts({**row, "address_source_url": "https://new.example/2026"}, "X-001")
     assert recited["street_address"] == "1 Main St"
+
+
+# --- The store gets the manifest with its seeds, or nothing ------------------------
+# The desktop's private seeds are symlinks into the store, so build_seeds writes
+# them there; muse_manifest.csv is tracked and stayed local. The Mac rebuild then
+# read new store results with an old store manifest and failed
+# assert_one_muse_row_per_manifest_church (2026-12-13).
+
+def _linked_checkout(tmp_path, monkeypatch):
+    seeds, store = tmp_path / "seeds", tmp_path / "store"
+    seeds.mkdir()
+    store.mkdir()
+    for name in ("muse_results.csv", "muse_manifest.csv"):
+        (store / name).write_text("church_id\nold\n", encoding="utf-8")
+    (seeds / "muse_results.csv").symlink_to(store / "muse_results.csv")
+    (seeds / "muse_manifest.csv").write_text("church_id\nold\n", encoding="utf-8")
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    return seeds, store
+
+
+def _build(rows, fail_after_manifest=False):
+    def build_all():
+        bs.write("muse_manifest.csv", ["church_id"], rows)
+        if fail_after_manifest:
+            raise RuntimeError("build failed")
+        bs.write("muse_results.csv", ["church_id"], rows)
+    return build_all
+
+
+def test_store_gets_the_manifest_with_its_seeds(tmp_path, monkeypatch):
+    seeds, store = _linked_checkout(tmp_path, monkeypatch)
+    monkeypatch.setattr(bs, "build_all", _build([{"church_id": "1"}, {"church_id": "2"}]))
+    bs.build_and_publish()
+    new = "church_id\n1\n2\n"
+    assert (seeds / "muse_results.csv").is_symlink()
+    assert (store / "muse_results.csv").read_text(encoding="utf-8").replace("\r", "") == new
+    assert (store / "muse_manifest.csv").read_text(encoding="utf-8").replace("\r", "") == new
+    assert (seeds / "muse_manifest.csv").read_text(encoding="utf-8").replace("\r", "") == new
+    assert not list(store.glob(".*.tmp")) and not list(seeds.glob(".*.tmp"))
+    assert bs.STAGED is None
+
+
+def test_a_failed_build_publishes_nothing(tmp_path, monkeypatch):
+    seeds, store = _linked_checkout(tmp_path, monkeypatch)
+    monkeypatch.setattr(bs, "build_all", _build([{"church_id": "1"}], fail_after_manifest=True))
+    with pytest.raises(RuntimeError):
+        bs.build_and_publish()
+    for path in (store / "muse_results.csv", store / "muse_manifest.csv", seeds / "muse_manifest.csv"):
+        assert path.read_text(encoding="utf-8") == "church_id\nold\n"
+    assert not list(store.glob(".*.tmp")) and not list(seeds.glob(".*.tmp"))
+    assert bs.STAGED is None
+
+
+def test_unlinked_checkout_writes_only_its_own_seeds(tmp_path, monkeypatch):
+    seeds = tmp_path / "seeds"
+    seeds.mkdir()
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    monkeypatch.setattr(bs, "build_all", _build([{"church_id": "1"}]))
+    assert bs.store_seeds_dir() is None
+    bs.build_and_publish()
+    assert sorted(p.name for p in seeds.iterdir()) == ["muse_manifest.csv", "muse_results.csv"]
