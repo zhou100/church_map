@@ -1,10 +1,11 @@
 import { hasPreferences, kidsNeed } from './preferences.js'
 import { SEARCH_PAGE, listChurches, prefetchSearch } from './api/client.js'
 
-// What Search is showing and how it pages. One query is a scope (a city, a
-// circle the visitor chose, or a name), a sort and, for "For you", the
-// preferences. Pages only ever append inside that query; widening to nearby
-// cities is a different query the visitor starts on purpose.
+// What Search is showing and how it pages. One query is a scope (the local
+// area around a city or visitor, a circle the visitor locked, or a name), a
+// sort and, for "For you", the preferences. A location scope already crosses
+// city lines; pages only ever append inside that query. The server chooses
+// the default 15/25-mile circle once per query, so every page stays in it.
 //
 // `sort` stays null until the visitor picks one. While it is null, a city or
 // circle ranks "For you" whenever preferences are saved and nearest-first
@@ -15,7 +16,12 @@ export const PAGE_SIZE = SEARCH_PAGE
 // URL and API names: `nearest` is the API's distance order.
 const SORT_PARAM = { forYou: 'for_you', distance: 'nearest', relevance: 'relevance' }
 const SORT_FROM_PARAM = { for_you: 'forYou', nearest: 'distance', relevance: 'relevance' }
-export const NEARBY_MILES = [5, 10, 25, 50]
+// The default local search is 15 miles around the chosen city; five full
+// matches keep it, fewer widen once to 25. A radius the visitor picks is
+// locked. 15 is a real choice too, not only the automatic start.
+export const DEFAULT_RADIUS_MILES = 15
+export const WIDEN_RADIUS_MILES = 25
+export const NEARBY_MILES = [5, 10, 15, 25, 50]
 const SNAPSHOT_KEY = 'churchmap_search_snapshot'
 const SNAPSHOT_TTL_MS = 30 * 60 * 1000
 
@@ -27,9 +33,9 @@ function coord(params, latKey, lonKey) {
 }
 
 // URL → query. `you` is the visitor's approximate (IP-based) location when
-// they asked for it, offered as a center for nearby cities. A city itself is
-// always measured from its approximate center, so every visitor's request for
-// a city is the same URL (the list cache and the landing prefetch rely on it).
+// they asked for it; a city typed by hand is measured from its approximate
+// center. A city scope is the automatic 15/25-mile local search, so one URL
+// per city stays cacheable; `near=1` is a radius the visitor locked.
 export function queryFromParams(params) {
   const sort = SORT_FROM_PARAM[params.get('sort')] ?? null
   const name = params.get('name')?.trim()
@@ -37,19 +43,26 @@ export function queryFromParams(params) {
   const city = params.get('city')?.trim(), state = params.get('state')?.trim()
   if (!city || !state) return null
   const you = coord(params, 'lat', 'lon')
-  const center = coord(params, 'clat', 'clon')
   const miles = Number(params.get('miles'))
-  if (params.get('near') === '1' && center) {
+  if (params.get('near') === '1') {
+    const centerSource = params.get('center') === 'you' ? 'you' : 'city'
+    const center = centerSource === 'you' ? you : coord(params, 'clat', 'clon')
+    if (centerSource === 'you' && !center) {
+      return { scope: { kind: 'city', city, state, centerSource: 'city' }, sort, you }
+    }
     return {
       scope: {
         kind: 'nearby', city, state, center,
-        centerSource: params.get('center') === 'you' ? 'you' : 'city',
-        miles: NEARBY_MILES.includes(miles) ? miles : 10,
+        centerSource,
+        miles: NEARBY_MILES.includes(miles) ? miles : DEFAULT_RADIUS_MILES,
       },
       sort: sort === 'relevance' ? null : sort, you,
     }
   }
-  return { scope: { kind: 'city', city, state }, sort: sort === 'relevance' ? null : sort, you }
+  return {
+    scope: { kind: 'city', city, state, centerSource: you ? 'you' : 'city' },
+    sort: sort === 'relevance' ? null : sort, you,
+  }
 }
 
 export function paramsFromQuery({ scope, sort, you }) {
@@ -65,8 +78,10 @@ export function paramsFromQuery({ scope, sort, you }) {
     }
     if (scope.kind === 'nearby') {
       params.set('near', '1')
-      params.set('clat', String(scope.center.lat))
-      params.set('clon', String(scope.center.lon))
+      if (scope.center) {
+        params.set('clat', String(scope.center.lat))
+        params.set('clon', String(scope.center.lon))
+      }
       params.set('center', scope.centerSource)
       params.set('miles', String(scope.miles))
     }
@@ -86,10 +101,14 @@ export function apiRequest(query, prefs) {
   const { scope } = query
   const sort = resolveSort(query, prefs)
   const apiSort = sort === 'forYou' ? 'for_you' : scope.kind === 'name' ? undefined : 'nearest'
+  const origin = scope.kind === 'nearby' ? scope.center
+    : scope.kind === 'city' && scope.centerSource === 'you' ? query.you : null
   const search = scope.kind === 'name' ? { type: 'name', name: scope.name }
-    : scope.kind === 'nearby'
-      ? { type: 'location', city: scope.city, state: scope.state, lat: scope.center.lat, lon: scope.center.lon, radiusMiles: scope.miles }
-      : { type: 'location', city: scope.city, state: scope.state }
+    : {
+      type: 'location', city: scope.city, state: scope.state,
+      ...(scope.kind === 'nearby' ? { radiusMiles: scope.miles } : { autoRadius: true }),
+      ...(origin ? { lat: origin.lat, lon: origin.lon } : {}),
+    }
   return {
     search,
     options: {
@@ -117,7 +136,7 @@ export function queryKey(query, prefs) {
 // Where distances are measured from, in words.
 export function originLabel(query) {
   if (!query || query.scope.kind === 'name') return null
-  const fromYou = query.scope.kind === 'nearby' && query.scope.centerSource === 'you'
+  const fromYou = query.scope.centerSource === 'you'
   return fromYou ? 'your approximate location' : `the approximate center of ${query.scope.city}`
 }
 

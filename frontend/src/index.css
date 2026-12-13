@@ -2028,6 +2028,8 @@ a.verified-badge:focus-visible { outline: 2px solid var(--sienna); outline-offse
 .scope-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 10px 0 2px; font-size: 13px; }
 .scope-current { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-2); }
 .scope-current strong { color: var(--text); }
+.scope-explain { flex-basis: 100%; margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.45; }
+.scope-explain .link-btn { padding: 0; font-size: 12px; }
 .scope-btn, .link-btn, .retry-btn { background: none; border: 0; padding: 4px 0; color: var(--sienna); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .scope-btn:disabled, .link-btn:disabled { color: var(--text-3); cursor: default; }
 .scope-options { display: flex; flex-wrap: wrap; gap: 8px 16px; width: 100%; }

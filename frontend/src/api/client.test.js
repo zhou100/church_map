@@ -15,7 +15,7 @@ function capture(t, page = []) {
   return urls
 }
 
-test('a city search asks for one page of the city, never every page', async t => {
+test('a city search asks for one automatic local page, never every page', async t => {
   const urls = capture(t, Array.from({ length: 20 }, (_, id) => ({ id })))
   const query = queryFromParams(new URLSearchParams('city=San Francisco&state=CA'))
   const { search, options } = apiRequest(query, { languages: [], worship: [], kids: false })
@@ -24,7 +24,8 @@ test('a city search asks for one page of the city, never every page', async t =>
   assert.equal(urls.length, 1)
   assert.equal(urls[0].get('city'), 'San Francisco')
   assert.equal(urls[0].get('sort'), 'nearest')
-  // The city is the scope; no circle that would pull in nearby cities.
+  // The automatic local area (15 mi, widened once to 25) is the scope.
+  assert.equal(urls[0].get('auto_radius'), '1')
   for (const key of ['radius_miles', 'lat', 'lon', 'prefer_language']) assert.equal(urls[0].has(key), false)
 })
 
@@ -62,9 +63,10 @@ test('For you sends preferences so the server ranks the whole city before page o
   assert.equal(urls[0].has('prefer_weekday_care'), false)
   assert.equal(urls[0].has('prefer_kids'), false)
   assert.equal(urls[0].get('offset'), '40')
-  // A known visitor location stays out of a city request: the city is the
-  // scope and its center the origin, so every visitor shares one cached URL.
-  assert.equal(urls[0].has('lat'), false)
+  // "Near me" starts the automatic radius from the visitor's coordinates.
+  assert.equal(urls[0].get('auto_radius'), '1')
+  assert.equal(urls[0].get('lat'), '37.7')
+  assert.equal(urls[0].get('lon'), '-122.4')
   assert.equal(urls[0].has('radius_miles'), false)
 })
 
@@ -93,6 +95,47 @@ test('a request can be abandoned when the visitor changes scope or sort', async 
   const ctrl = new AbortController()
   await listChurches({ type: 'location', city: 'A', state: 'ZZ' }, { signal: ctrl.signal })
   assert.equal(seen, ctrl.signal)
+})
+
+test('a scoped page carries the effective circle and origin from the API', async t => {
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => [{ id: 1 }],
+    headers: new Headers({
+      'x-search-scope': 'auto',
+      'x-search-radius-miles': '25.0',
+      'x-search-widened': '1',
+      'x-search-default-radius-miles': '15.0',
+      'x-search-full-matches': '3',
+      'x-search-min-full-matches': '5',
+      'x-search-origin-lat': '37.8',
+      'x-search-origin-lon': '-122.2',
+    }),
+  }))
+  const rows = await listChurches(
+    { type: 'location', city: 'Oakland', state: 'CA', autoRadius: true },
+    { limit: 20 },
+  )
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows.searchScope, {
+    auto: true,
+    radiusMiles: 25,
+    widened: true,
+    defaultRadiusMiles: 15,
+    fullMatchCount: 3,
+    minFullMatches: 5,
+    origin: { lat: 37.8, lon: -122.2 },
+  })
+})
+
+test('an explicit radius around a city center sends the city, not stale coordinates', async t => {
+  const urls = capture(t)
+  const query = queryFromParams(new URLSearchParams('city=Oakland&state=CA&near=1&center=city&miles=15'))
+  const { search, options } = apiRequest(query, prefs)
+  await listChurches(search, { ...options, limit: 20 })
+  assert.equal(urls[0].get('city'), 'Oakland')
+  assert.equal(urls[0].get('radius_miles'), '15')
+  for (const key of ['lat', 'lon', 'auto_radius']) assert.equal(urls[0].has(key), false)
 })
 
 test('no match on page one of a server-ranked list is not "more may match"', () => {

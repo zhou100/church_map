@@ -59,6 +59,20 @@ test('leaves out non-church houses of worship and churches with nothing to show'
   assert.deepEqual(picks.map(c => c.name), ['Grace Church'])
 })
 
+test('rankForYou follows the shared #156 priority fixtures', () => {
+  const { prefs: sharedPrefs, cases } = JSON.parse(
+    readFileSync(new URL('./fitRankingCases.json', import.meta.url)),
+  )
+  for (const fixture of cases) {
+    const rows = fixture.rows.map(row => church(row))
+    assert.deepEqual(
+      rankForYou(rows, fixture.prefs ?? sharedPrefs).map(row => row.name),
+      fixture.order,
+      fixture.name,
+    )
+  }
+})
+
 test('skips every out-of-scope label in the dbt denomination scope seed', () => {
   const seed = readFileSync(
     new URL('../../analytics/dbt/seeds/denomination_scope.csv', import.meta.url),

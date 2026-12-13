@@ -116,7 +116,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
       setPendingKey(step.key)
       const ranked = hasPreferences(requestPrefs)
       listChurches(
-        { type: 'location', city: place.city, state: place.state },
+        { type: 'location', city: place.city, state: place.state, autoRadius: true },
         { limit: PREVIEW_LIMIT, sort: ranked ? 'for_you' : 'starting_point', prefs: ranked ? requestPrefs : null, signal: ctrl.signal },
       )
         .then(data => {

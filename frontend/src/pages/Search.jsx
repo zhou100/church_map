@@ -6,11 +6,12 @@ import OsmDataNotice from '../components/OsmDataNotice'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
-import { detectLocation, getSearchCenter, listChurches, takeSearchPrefetch } from '../api/client'
+import { detectLocation, listChurches, takeSearchPrefetch } from '../api/client'
 import { cityLanguageChips, fitReason, kidsProgramUnknownNote, zeroMatchSentence } from '../churchProfile'
 import { EMPTY_PREFERENCES, hasPreferences, loadPreferences, savePreferences } from '../preferences'
 import {
   EMPTY_RESULTS,
+  DEFAULT_RADIUS_MILES,
   NEARBY_MILES,
   PAGE_SIZE,
   apiRequest,
@@ -43,7 +44,7 @@ export default function Search() {
   const [attempt, setAttempt] = useState(0)
   const [prefs, setPrefs] = useState(EMPTY_PREFERENCES)
   const [prefsReady, setPrefsReady] = useState(false)
-  const [scopeBusy, setScopeBusy] = useState(false)
+  const [scopeMeta, setScopeMeta] = useState(null)
   const [scopeError, setScopeError] = useState(null)
   const [locating, setLocating] = useState(false)
   const [mobileView, setMobileView] = useState('list')
@@ -95,6 +96,7 @@ export default function Search() {
     // The previous rows stay on screen (dimmed) until page one arrives, so a
     // chip or sort change doesn't tear down the list under the visitor.
     setResults(prev => ({ ...EMPTY_RESULTS, key, rows: prev.rows, status: 'loading' }))
+    setScopeMeta(null)
     fetchPage(query, prefs, key, 0, ctrl)
     return () => ctrl.abort()
   }, [key, prefsReady, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -108,6 +110,7 @@ export default function Search() {
         ? await firstPage(takeSearchPrefetch(forKey), search, pageOptions)
         : await listChurches(search, pageOptions)
       if (ctrl.signal.aborted || activeKey.current !== forKey) return
+      if (offset === 0) setScopeMeta(page.searchScope ?? null)
       setResults(prev => mergePage(prev, page, { offset }))
     } catch (err) {
       if (ctrl.signal.aborted || activeKey.current !== forKey) return
@@ -195,10 +198,10 @@ export default function Search() {
 
   function startQuery(next) {
     scopeOp.current++
-    setScopeBusy(false)
     setSelectedChurchId(null)
     setScopeError(null)
     setMobileView('list')
+    setScopeMeta(null)
     restoreScroll.current = 0
     setQuery(next)
     setAttempt(n => n + 1)
@@ -214,7 +217,7 @@ export default function Search() {
   function handleLocationSearch(e) {
     e.preventDefault()
     if (!city.trim() || !state.trim()) return
-    startQuery({ scope: { kind: 'city', city: city.trim(), state: state.trim() }, sort: null, you: null })
+    startQuery({ scope: { kind: 'city', city: city.trim(), state: state.trim(), centerSource: 'city' }, sort: null, you: null })
   }
 
   function handleNameSearch(e) {
@@ -227,7 +230,7 @@ export default function Search() {
     setCity('Brooklyn')
     setState('NY')
     setSearchMode('location')
-    startQuery({ scope: { kind: 'city', city: 'Brooklyn', state: 'NY' }, sort: null, you: null })
+    startQuery({ scope: { kind: 'city', city: 'Brooklyn', state: 'NY', centerSource: 'city' }, sort: null, you: null })
   }
 
   async function handleNearMe() {
@@ -241,7 +244,7 @@ export default function Search() {
       setState(location.state)
       setSearchMode('location')
       const you = Number.isFinite(location.lat) && Number.isFinite(location.lon) ? { lat: location.lat, lon: location.lon } : null
-      startQuery({ scope: { kind: 'city', city: location.city, state: location.state }, sort: null, you })
+      startQuery({ scope: { kind: 'city', city: location.city, state: location.state, centerSource: you ? 'you' : 'city' }, sort: null, you })
     } catch (err) {
       if (op === scopeOp.current) setScopeError(err.message)
     } finally {
@@ -249,37 +252,29 @@ export default function Search() {
     }
   }
 
-  // Widening is always the visitor's choice: a center and a distance.
-  async function includeNearby(centerSource = query.you ? 'you' : 'city', miles = 10) {
-    const { city: scopeCity, state: scopeState } = query.scope
-    const op = ++scopeOp.current
-    setScopeError(null)
-    if (centerSource === 'you' && query.you) {
-      startQuery({ ...query, scope: { kind: 'nearby', city: scopeCity, state: scopeState, center: query.you, centerSource, miles } })
-      return
-    }
-    setScopeBusy(true)
-    try {
-      if (centerSource === 'you') {
-        const location = await detectLocation()
-        if (op !== scopeOp.current) return
-        if (!Number.isFinite(location.lat) || !Number.isFinite(location.lon)) throw new Error('Your location has no coordinates')
-        const you = { lat: location.lat, lon: location.lon }
-        startQuery({ ...query, you, scope: { kind: 'nearby', city: scopeCity, state: scopeState, center: you, centerSource, miles } })
-      } else {
-        const center = await getSearchCenter(scopeCity, scopeState)
-        if (op !== scopeOp.current) return
-        startQuery({ ...query, scope: { kind: 'nearby', city: scopeCity, state: scopeState, center: { lat: center.lat, lon: center.lon }, centerSource, miles } })
-      }
-    } catch (err) {
-      if (op === scopeOp.current) setScopeError(`${err.message}. The list still shows ${scopeCity} only.`)
-    } finally {
-      if (op === scopeOp.current) setScopeBusy(false)
-    }
+  // Every located search starts at 15 miles (or 25 when too few full
+  // matches). Picking a distance locks it; Automatic returns to the
+  // server-chosen circle, and the city center is resolved there so the
+  // first request does not need a second lookup.
+  function chooseRadius(miles) {
+    const you = query.you
+    startQuery({
+      ...query,
+      scope: {
+        kind: 'nearby', city: query.scope.city, state: query.scope.state,
+        center: you, centerSource: you ? 'you' : 'city', miles,
+      },
+    })
   }
 
-  function onlyCity() {
-    startQuery({ ...query, scope: { kind: 'city', city: query.scope.city, state: query.scope.state } })
+  function chooseAuto() {
+    startQuery({
+      ...query,
+      scope: {
+        kind: 'city', city: query.scope.city, state: query.scope.state,
+        centerSource: query.you ? 'you' : 'city',
+      },
+    })
   }
 
   function chooseSort(next) {
@@ -308,16 +303,22 @@ export default function Search() {
   const selectedChurch = selectedChurchId ? (rows || []).find(c => c.id === selectedChurchId) ?? null : null
   const loading = results.status === 'loading' || (Boolean(query) && results.key !== key)
   const hasResults = Boolean(rows)
+  const autoRadius = scope?.kind === 'city'
+  const radiusMiles = scope?.kind === 'nearby'
+    ? (scopeMeta?.radiusMiles ?? scope.miles)
+    : autoRadius ? (scopeMeta ? scopeMeta.radiusMiles : DEFAULT_RADIUS_MILES) : null
+  const circleOrigin = scopeMeta?.origin ?? (scope?.kind === 'nearby' ? scope.center : null)
+  const circle = radiusMiles != null && circleOrigin ? { center: circleOrigin, miles: radiusMiles } : null
   const scopeName = scope?.kind === 'name' ? `names matching “${scope.name}”`
-    : scope?.kind === 'nearby' ? `within ${scope.miles} mi of ${originLabel(query)}`
+    : radiusMiles != null ? `within ${radiusMiles} mi of ${originLabel(query)}`
       : scope ? `churches listed in ${scope.city}, ${scope.state}` : ''
   const otherSort = scope?.kind === 'name' ? { key: 'relevance', label: 'Best match' } : { key: 'distance', label: 'Nearest' }
   // "For you": the server ranked the whole scope, so if the first rows hold
-  // no match, nothing later does either. Nearest in a city: until the last
-  // page, the sentence speaks only of the churches nearest the middle.
+  // no match, nothing later does either. Nearest first: until the last page,
+  // the sentence speaks only of the churches nearest the origin.
   const zeroMatch = settled && isLocation && (forYou || scope.kind === 'city')
     ? zeroMatchSentence(rows, prefs, {
-      city: scope.kind === 'nearby' ? `this ${scope.miles}-mile area` : scope.city,
+      city: radiusMiles != null ? `this ${radiusMiles}-mile area` : scope.city,
       limit: results.hasMore ? rows.length : rows.length + 1,
       ranked: forYou,
       nearestFirst: !forYou,
@@ -411,42 +412,39 @@ export default function Search() {
           <div className="scope-bar" role="group" aria-label="Search area">
             <p className="scope-current">
               <Icon name="pin" size={14} />
-              <span>Showing <strong>{scopeName}</strong>
-                {scope.kind === 'nearby' && <> · includes nearby cities</>}</span>
+              <span>Showing <strong>{scopeName}</strong></span>
             </p>
-            {scope.kind === 'city' ? (
-              <button type="button" className="scope-btn" onClick={() => includeNearby()} disabled={scopeBusy || loading}>
-                {scopeBusy ? 'Finding the center…' : 'Include nearby cities'}
-              </button>
-            ) : (
-              <>
-                <button type="button" className="scope-btn" onClick={onlyCity}>
-                  Back to {scope.city} only
+            {scopeMeta?.widened && radiusMiles != null && (
+              <p className="scope-explain" role="status">
+                Only {scopeMeta.fullMatchCount} full {scopeMeta.fullMatchCount === 1 ? 'match' : 'matches'} within{' '}
+                {scopeMeta.defaultRadiusMiles ?? DEFAULT_RADIUS_MILES} mi. Showing results within {radiusMiles} mi.{' '}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => chooseRadius(scopeMeta.defaultRadiusMiles ?? DEFAULT_RADIUS_MILES)}
+                >
+                  Back to {scopeMeta.defaultRadiusMiles ?? DEFAULT_RADIUS_MILES} mi
                 </button>
-                <div className="scope-options">
-                  <fieldset>
-                    <legend>Center</legend>
-                    <button type="button" aria-pressed={scope.centerSource === 'city'} disabled={scopeBusy}
-                      onClick={() => scope.centerSource !== 'city' && includeNearby('city', scope.miles)}>
-                      {scope.city} center (approx.)
-                    </button>
-                    <button type="button" aria-pressed={scope.centerSource === 'you'} disabled={scopeBusy}
-                      onClick={() => scope.centerSource !== 'you' && includeNearby('you', scope.miles)}>
-                      My approximate location
-                    </button>
-                  </fieldset>
-                  <fieldset>
-                    <legend>Distance</legend>
-                    {NEARBY_MILES.map(miles => (
-                      <button key={miles} type="button" aria-pressed={scope.miles === miles}
-                        onClick={() => scope.miles !== miles && startQuery({ ...query, scope: { ...scope, miles } })}>
-                        {miles} mi
-                      </button>
-                    ))}
-                  </fieldset>
-                </div>
-              </>
+              </p>
             )}
+            <div className="scope-options">
+              <fieldset>
+                <legend>Distance</legend>
+                <button type="button" aria-pressed={autoRadius} onClick={() => !autoRadius && chooseAuto()}>
+                  Automatic{autoRadius && radiusMiles != null ? ` · ${radiusMiles} mi` : ''}
+                </button>
+                {NEARBY_MILES.map(miles => (
+                  <button
+                    key={miles}
+                    type="button"
+                    aria-pressed={scope.kind === 'nearby' && scope.miles === miles}
+                    onClick={() => !(scope.kind === 'nearby' && scope.miles === miles) && chooseRadius(miles)}
+                  >
+                    {miles} mi
+                  </button>
+                ))}
+              </fieldset>
+            </div>
           </div>
         )}
         {scopeError && <p className="error-msg">{scopeError}</p>}
@@ -532,9 +530,9 @@ export default function Search() {
                   <div className="empty-state">
                     {scope.kind === 'name'
                       ? <><p>No churches found matching “{scope.name}”.</p><p>Try a shorter or different name.</p></>
-                      : scope.kind === 'city'
-                        ? <><p>No churches are listed in {scope.city}, {scope.state}.</p><p>Check the spelling, or include nearby cities.</p></>
-                        : <><p>No mapped churches within {scope.miles} miles.</p><p>Choose a larger distance. Churches without coordinates cannot appear in a distance search.</p></>}
+                      : radiusMiles != null
+                        ? <><p>No mapped churches within {radiusMiles} miles of {originLabel(query)}.</p><p>Choose a larger distance. Churches without coordinates cannot appear in a distance search.</p></>
+                        : <><p>No churches are listed in {scope.city}, {scope.state}.</p><p>Check the spelling, or search a nearby city.</p></>}
                   </div>
                 ) : (
                   <>
@@ -552,7 +550,7 @@ export default function Search() {
                           <ChurchCard
                             church={c}
                             showDistance={isLocation}
-                            showLocation={scope.kind !== 'city'}
+                            showLocation={isLocation}
                             fitReason={fitReason(c, prefs)}
                             kidsUnknown={kidsProgramUnknownNote(c, prefs)}
                             onSelect={handleSelectChurch}
@@ -578,10 +576,11 @@ export default function Search() {
                         </button>
                       </div>
                     )}
-                    {!results.hasMore && !loading && scope.kind === 'city' && (
+                    {!results.hasMore && !loading && isLocation && (
                       <p className="list-end">
-                        That’s every church listed in {scope.city}.{' '}
-                        <button type="button" className="link-btn" onClick={() => includeNearby()} disabled={scopeBusy}>Include nearby cities</button>
+                        {radiusMiles != null
+                          ? `That’s every listed church within ${radiusMiles} mi.`
+                          : `That’s every church listed in ${scope.city}.`}
                       </p>
                     )}
                   </>
@@ -607,7 +606,7 @@ export default function Search() {
                   hoverEnabled={CAN_HOVER}
                   mobileView={mobileView}
                   fitKey={settled ? key : null}
-                  circle={scope.kind === 'nearby' ? scope : null}
+                  circle={circle}
                 />
               </Suspense>
             </div>

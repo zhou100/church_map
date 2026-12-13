@@ -388,13 +388,50 @@ export function bandLabels(program) {
   return program.age_bands.map(band => band === 'young_adult' ? 'Young adults' : bandLabel(band))
 }
 
-// Best fit first; equal fits keep the order they came in, so with no
-// preferences the rows are returned untouched.
+// The same order as the server's `for_you` (#156): selected service language
+// first, then the selected kids program, then proximity. A checked service
+// time and address only break ties inside a one-mile band, and worship is a
+// later tie-break, so neither can lift a church over a language or kids
+// match. Equal keys keep the order they came in (the server already sorted
+// them), so with no preferences the rows are returned untouched.
+function rankKey(church, prefs) {
+  const signals = fitSignals(church, prefs)
+  const distance = Number.isFinite(church.distance_miles) ? church.distance_miles : Infinity
+  return {
+    language: signals.some(signal => signal.pref === 'language') ? 1 : 0,
+    kids: signals
+      .filter(signal => signal.pref === 'kids')
+      .reduce((best, signal) => Math.max(best, signal.weight), 0),
+    worship: signals.some(signal => signal.pref === 'worship') ? 1 : 0,
+    distance,
+    band: Number.isFinite(distance) ? Math.floor(distance) : Infinity,
+    visit: church.visit_details ? 1 : 0,
+  }
+}
+
+function compareRankKeys(a, b) {
+  if (a.language !== b.language) return b.language - a.language
+  if (a.kids !== b.kids) return b.kids - a.kids
+  if (a.band !== b.band) {
+    if (a.band === Infinity) return 1
+    if (b.band === Infinity) return -1
+    return a.band - b.band
+  }
+  if (a.visit !== b.visit) return b.visit - a.visit
+  if (a.worship !== b.worship) return b.worship - a.worship
+  if (a.distance !== b.distance) {
+    if (a.distance === Infinity) return 1
+    if (b.distance === Infinity) return -1
+    return a.distance - b.distance
+  }
+  return 0
+}
+
 export function rankForYou(churches, prefs) {
   if (!hasPreferences(prefs)) return churches
   return churches
-    .map((church, index) => ({ church, index, score: fitScore(church, prefs) }))
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((church, index) => ({ church, index, key: rankKey(church, prefs) }))
+    .sort((a, b) => compareRankKeys(a.key, b.key) || a.index - b.index)
     .map(entry => entry.church)
 }
 

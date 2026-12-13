@@ -43,19 +43,49 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, options = {}) {
+async function request(path, { errorMessage, scopeMeta = false, ...options } = {}) {
   const response = await fetch(`${API_BASE}${path}`, options)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new ApiError(body?.detail || options.errorMessage || 'Request failed', response.status)
+    throw new ApiError(body?.detail || errorMessage || 'Request failed', response.status)
   }
-  return response.json()
+  const data = await response.json()
+  if (scopeMeta && Array.isArray(data)) {
+    const meta = searchScopeFromHeaders(response.headers)
+    if (meta) Object.defineProperty(data, 'searchScope', { value: meta, enumerable: false })
+  }
+  return data
+}
+
+// The API answers a scoped list with its effective search circle in headers,
+// so the page can label the origin, draw the same circle and explain an
+// automatic widening, including when the page is empty.
+function searchScopeFromHeaders(headers) {
+  if (!headers || typeof headers.get !== 'function') return null
+  const radiusRaw = headers.get('x-search-radius-miles')
+  if (radiusRaw === null) return null
+  const number = name => {
+    const value = headers.get(name)
+    return value == null || value === '' ? null : Number(value)
+  }
+  const lat = number('x-search-origin-lat'), lon = number('x-search-origin-lon')
+  return {
+    auto: headers.get('x-search-scope') === 'auto',
+    radiusMiles: radiusRaw === 'none' ? null : Number(radiusRaw),
+    widened: headers.get('x-search-widened') === '1',
+    defaultRadiusMiles: number('x-search-default-radius-miles'),
+    fullMatchCount: number('x-search-full-matches'),
+    minFullMatches: number('x-search-min-full-matches'),
+    origin: lat != null && lon != null ? { lat, lon } : null,
+  }
 }
 
 // One page per call; callers ask for the next page only when the visitor
 // does. `sort: 'nearest' | 'for_you'` is ranked by the server over the whole
-// scope before paging, so page 2 continues page 1's order. `radiusMiles` on
-// the search makes the circle (around lat/lon) the scope instead of the city.
+// scope before paging, so page 2 continues page 1's order. `autoRadius` is
+// the default local search (15 mi, once widened to 25 when fewer than five
+// full matches) around lat/lon or the city center; `radiusMiles` locks a
+// circle the visitor picked.
 export function listChurches(search, { limit = 50, offset = 0, sort, prefs, signal } = {}) {
   if (limit <= 0) throw new RangeError('Search page size must be positive')
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
@@ -63,19 +93,31 @@ export function listChurches(search, { limit = 50, offset = 0, sort, prefs, sign
   if (search.type === 'name') {
     params.set('name', search.name)
   } else if (search.radiusMiles != null) {
-    params.set('lat', search.lat)
-    params.set('lon', search.lon)
+    if (search.lat != null && search.lon != null) {
+      params.set('lat', search.lat)
+      params.set('lon', search.lon)
+    } else {
+      params.set('city', search.city)
+      params.set('state', search.state)
+    }
     params.set('radius_miles', search.radiusMiles)
   } else {
     params.set('city', search.city)
     params.set('state', search.state)
+    if (search.autoRadius) params.set('auto_radius', '1')
+    if (search.lat != null && search.lon != null) {
+      params.set('lat', search.lat)
+      params.set('lon', search.lon)
+    }
   }
   if (sort === 'for_you' && prefs) {
     for (const language of prefs.languages) params.append('prefer_language', language)
     for (const style of prefs.worship) params.append('prefer_worship', style)
     for (const need of kidsNeed(prefs.kids)) params.append('prefer_kids_need', need)
   }
-  return request(`/api/churches?${params}`, { errorMessage: 'Failed to fetch churches', signal })
+  return request(`/api/churches?${params}`, {
+    errorMessage: 'Failed to fetch churches', signal, scopeMeta: true,
+  })
 }
 
 export function getChurch(churchId) {
