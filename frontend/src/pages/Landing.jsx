@@ -186,6 +186,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
   }
 
   async function handleUseLocation() {
+    if (locating) return
     setLocating(true)
     setLocationError('')
     try {
@@ -247,10 +248,11 @@ export default function Landing({ exampleChurch, initialStats = null }) {
           </div>
 
           <div className="map-hero-card" ref={heroCard}>
-            <h1 id="map-hero-title">New in town? Find a church that fits.</h1>
+            <h1 id="map-hero-title">Find churches near you.</h1>
             <p className="map-hero-copy">
-              Every church near you on one map, and what we&apos;ve learned about each
-              before you visit.
+              Search nearby cities in one go, then compare Sunday times, kids
+              programs and location where we have them, with sources and
+              unknowns marked.
             </p>
             <form className="landing-search" onSubmit={handleSubmit}>
               <label htmlFor="landing-location">Where are you looking?</label>
@@ -269,15 +271,18 @@ export default function Landing({ exampleChurch, initialStats = null }) {
                 />
                 <button type="submit">Show churches <Icon name="arrow" /></button>
               </div>
-              {locationError && <p className="landing-form-error">{locationError}</p>}
+              {locationError && <p className="landing-form-error" role="alert">{locationError}</p>}
             </form>
             <div className="map-hero-shortcuts">
-              <button type="button" onClick={handleUseLocation} disabled={locating}>
+              <button
+                type="button"
+                onClick={handleUseLocation}
+                aria-busy={locating}
+                aria-disabled={locating}
+              >
                 <Icon name="pin" size={14} /> {locating ? 'Finding your city…' : 'Use my location'}
               </button>
-              {previewStatus !== 'ready' && previewStatus !== 'loading' && (
-                <Link to="/search?city=Brooklyn&state=NY" onClick={() => prefetchSearch({ city: 'Brooklyn', state: 'NY' })}>or try Brooklyn, NY <Icon name="arrow" size={13} /></Link>
-              )}
+              <Link to="/search?city=Brooklyn&state=NY" onClick={() => prefetchSearch({ city: 'Brooklyn', state: 'NY' })}>or try Brooklyn, NY <Icon name="arrow" size={13} /></Link>
             </div>
 
             {/* Above the picks and independent of them: a re-rank below can't

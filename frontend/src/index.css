@@ -1113,6 +1113,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .map-hero-shortcuts a {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   gap: 0.3rem;
   padding: 0;
   color: var(--sienna);
@@ -1120,7 +1121,8 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   font-size: 0.8rem;
   font-weight: 700;
 }
-.map-hero-shortcuts a { color: var(--text-2); font-weight: 600; }
+.map-hero-shortcuts a { color: var(--text-2); font-weight: 500; }
+.map-hero-shortcuts button[aria-disabled="true"] { opacity: 0.65; cursor: progress; }
 .map-hero-status {
   margin: 1.25rem 0 0;
   color: var(--text-2);
@@ -1473,6 +1475,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .landing-search-row input {
   min-width: 0;
   flex: 1;
+  min-height: 44px;
   padding: 0.65rem 0;
   border: 0;
   outline: 0;
@@ -1490,6 +1493,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .landing-search-row button {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   gap: 0.35rem;
   font-weight: 700;
 }
@@ -1974,6 +1978,14 @@ a.verified-badge:focus-visible { outline: 2px solid var(--sienna); outline-offse
   .map-hero-all { align-self: flex-start; margin-top: 0; }
   .landing-search-row { flex-wrap: wrap; }
   .landing-search-row button { width: 100%; justify-content: center; }
+  /* Secondary actions stay visually quiet but keep a full touch target. */
+  .map-hero-shortcuts { gap: 0 1rem; }
+  .map-hero-shortcuts button,
+  .map-hero-shortcuts a {
+    margin-left: -0.5rem;
+    padding: 0 0.5rem;
+  }
+  .map-hero-shortcuts a { font-size: 0.78rem; }
   .profile-showcase { margin-top: 56px; }
   .profile-showcase {
     grid-template-columns: 1fr;
