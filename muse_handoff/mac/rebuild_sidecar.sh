@@ -59,7 +59,15 @@ usage() {
 
 while (($#)); do
     case "$1" in
-        --from) FROM="${2:-}"; shift 2 ;;
+        --from)
+            if (($# < 2)) || [[ -z $2 ]]; then
+                printf 'rebuild: --from is missing its directory path\n' >&2
+                usage >&2
+                exit 2
+            fi
+            FROM=$2
+            shift 2
+            ;;
         --dry-run) DRY_RUN=1; shift ;;
         --force) FORCE=1; shift ;;
         --rebuild-seeds) REBUILD_SEEDS=1; shift ;;
