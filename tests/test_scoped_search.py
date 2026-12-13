@@ -30,6 +30,7 @@ def test_bad_scope_requests_fail_before_database_access():
         ("city=A&state=ZZ&lat=1&lon=2", 400),
         ("radius_miles=5", 400),
         ("auto_radius=1", 400),
+        ("auto_radius_miles=25", 400),
         ("city=A&state=ZZ&auto_radius=1&radius_miles=15", 400),
         ("city=A&state=ZZ&auto_radius=1&sort=default", 400),
         ("city=A&state=ZZ&radius_miles=75", 422),

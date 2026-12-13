@@ -104,8 +104,8 @@ export default function Search() {
     return () => ctrl.abort()
   }, [key, prefsReady, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function fetchPage(forQuery, forPrefs, forKey, offset, ctrl) {
-    const { search, options } = apiRequest(forQuery, forPrefs)
+  async function fetchPage(forQuery, forPrefs, forKey, offset, ctrl, pinnedRadius = null) {
+    const { search, options } = apiRequest(forQuery, forPrefs, { pinnedRadius })
     const pageOptions = { ...options, limit: PAGE_SIZE, offset, signal: ctrl.signal }
     try {
       // Landing (or the entry script) may already have asked for page one.
@@ -130,7 +130,7 @@ export default function Search() {
     if (loadingMore.current || !results.hasMore || !['idle', 'moreError'].includes(results.status)) return
     loadingMore.current = true
     setResults(prev => ({ ...prev, status: 'more', error: null }))
-    fetchPage(query, prefs, key, results.nextOffset, controller.current)
+    fetchPage(query, prefs, key, results.nextOffset, controller.current, scopeMeta?.radiusMiles ?? null)
   }
 
   // Scrolling near the end loads one more page, but only once the visitor has
@@ -315,8 +315,11 @@ export default function Search() {
     : autoRadius ? (scopeMeta ? scopeMeta.radiusMiles : DEFAULT_RADIUS_MILES) : null
   const circleOrigin = scopeMeta?.origin ?? (scope?.kind === 'nearby' ? scope.center : null)
   const circle = radiusMiles != null && circleOrigin ? { center: circleOrigin, miles: radiusMiles } : null
+  const unmappedCount = scopeMeta?.unmappedCount ?? 0
   const scopeName = scope?.kind === 'name' ? `names matching “${scope.name}”`
-    : radiusMiles != null ? `within ${radiusMiles} mi of ${originLabel(query)}`
+    : radiusMiles != null
+      ? `within ${radiusMiles} mi of ${originLabel(query)}`
+        + (unmappedCount ? ` · ${unmappedCount} in ${scope.city} without a location` : '')
       : scope ? `churches listed in ${scope.city}, ${scope.state}` : ''
   const otherSort = scope?.kind === 'name' ? { key: 'relevance', label: 'Best match' } : { key: 'distance', label: 'Nearest' }
   // "For you": the server ranked the whole scope, so if the first rows hold
@@ -422,8 +425,10 @@ export default function Search() {
             </p>
             {scopeMeta?.widened && radiusMiles != null && (
               <p className="scope-explain" role="status">
-                Only {scopeMeta.fullMatchCount} full {scopeMeta.fullMatchCount === 1 ? 'match' : 'matches'} within{' '}
-                {scopeMeta.defaultRadiusMiles ?? DEFAULT_RADIUS_MILES} mi. Showing results within {radiusMiles} mi.{' '}
+                Only {scopeMeta.fullMatchCount} full {scopeMeta.fullMatchCount === 1 ? 'match' : 'matches'}{' '}
+                {unmappedCount
+                  ? 'in the default area'
+                  : `within ${scopeMeta.defaultRadiusMiles ?? DEFAULT_RADIUS_MILES} mi`}. Showing results within {radiusMiles} mi.{' '}
                 <button
                   type="button"
                   className="link-btn"
@@ -585,7 +590,9 @@ export default function Search() {
                     {!results.hasMore && !loading && isLocation && (
                       <p className="list-end">
                         {radiusMiles != null
-                          ? `That’s every listed church within ${radiusMiles} mi.`
+                          ? `That’s every listed church within ${radiusMiles} mi${
+                            unmappedCount ? `, plus ${unmappedCount} in ${scope.city} without a location` : ''
+                          }.`
                           : `That’s every church listed in ${scope.city}.`}
                       </p>
                     )}

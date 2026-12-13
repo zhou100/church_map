@@ -108,6 +108,7 @@ test('a scoped page carries the effective circle and origin from the API', async
       'x-search-default-radius-miles': '15.0',
       'x-search-full-matches': '3',
       'x-search-min-full-matches': '5',
+      'x-search-unmapped-count': '2',
       'x-search-origin-lat': '37.8',
       'x-search-origin-lon': '-122.2',
     }),
@@ -124,8 +125,18 @@ test('a scoped page carries the effective circle and origin from the API', async
     defaultRadiusMiles: 15,
     fullMatchCount: 3,
     minFullMatches: 5,
+    unmappedCount: 2,
     origin: { lat: 37.8, lon: -122.2 },
   })
+})
+
+test('later pages send the radius page one chose', async t => {
+  const urls = capture(t)
+  const query = queryFromParams(new URLSearchParams('city=Oakland&state=CA'))
+  const { search, options } = apiRequest(query, prefs, { pinnedRadius: 25 })
+  await listChurches(search, { ...options, limit: 20, offset: 20 })
+  assert.equal(urls[0].get('auto_radius'), '1')
+  assert.equal(urls[0].get('auto_radius_miles'), '25')
 })
 
 test('an explicit radius around a city center sends the city, not stale coordinates', async t => {

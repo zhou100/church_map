@@ -69,7 +69,10 @@ test('For you turns on by itself with saved preferences; a chosen sort sticks', 
   // The visitor picked Nearest: saved preferences no longer override it.
   const chosen = queryFromParams(new URLSearchParams('city=Oakland&state=CA&sort=nearest'))
   assert.equal(resolveSort(chosen, prefs), 'distance')
-  assert.equal(apiRequest(chosen, prefs).options.prefs, null)
+  // Nearest still orders by distance, but the automatic radius count uses
+  // the same selected preferences as For you so toggling sort can't move it.
+  assert.deepEqual(apiRequest(chosen, prefs).options.prefs, prefs)
+  assert.equal(apiRequest(chosen, { languages: [], worship: [], kids: false }).options.prefs, null)
   // A name search keeps best match unless For you is picked.
   assert.equal(resolveSort(queryFromParams(new URLSearchParams('name=Grace')), prefs), 'relevance')
   // Auto and an explicit pick of the same order are the same list.
@@ -111,12 +114,26 @@ test('scope, center, distance and sort survive the URL', () => {
   assert.equal(queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&clat=1&clon=2&miles=7')).scope.miles, 15)
 })
 
-test('preferences only change the list while For you ranks it', () => {
+test('preferences change a location list but not a name list', () => {
+  // Location: the automatic 15/25-mile choice counts full matches, so a
+  // preference edit is a different list even while Nearest orders it.
   const query = queryFromParams(new URLSearchParams('city=A&state=ZZ&sort=nearest'))
-  assert.equal(queryKey(query, prefs), queryKey(query, { ...prefs, kids: true }))
+  assert.notEqual(queryKey(query, prefs), queryKey(query, { ...prefs, kids: true }))
   const forYou = { ...query, sort: 'forYou' }
   assert.notEqual(queryKey(forYou, prefs), queryKey(forYou, { ...prefs, kids: true }))
   assert.equal(queryKey(forYou, prefs), queryKey(forYou, { ...prefs, languages: ['korean'] }))
+  // A name search has no radius, so preferences don't change its list.
+  const name = queryFromParams(new URLSearchParams('name=Grace&sort=nearest'))
+  assert.equal(queryKey(name, prefs), queryKey(name, { ...prefs, kids: true }))
+})
+
+test('later pages pin the radius page one chose', () => {
+  const query = queryFromParams(new URLSearchParams('city=A&state=ZZ'))
+  const first = apiRequest(query, prefs).search
+  assert.equal(first.autoRadiusMiles, undefined)
+  const later = apiRequest(query, prefs, { pinnedRadius: 25 }).search
+  assert.equal(later.autoRadius, true)
+  assert.equal(later.autoRadiusMiles, 25)
 })
 
 test('pages append in order without repeats and stop at the total', () => {

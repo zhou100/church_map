@@ -141,6 +141,8 @@ def _set_search_scope_headers(response: Response, meta: dict) -> None:
         response.headers["X-Search-Full-Matches"] = str(meta["full_match_count"])
     if meta.get("min_full_matches") is not None:
         response.headers["X-Search-Min-Full-Matches"] = str(meta["min_full_matches"])
+    if meta.get("unmapped_count") is not None:
+        response.headers["X-Search-Unmapped-Count"] = str(meta["unmapped_count"])
     if origin:
         response.headers["X-Search-Origin-Lat"] = str(origin["lat"])
         response.headers["X-Search-Origin-Lon"] = str(origin["lon"])
@@ -269,6 +271,10 @@ async def list_churches(
     # coordinates), widened once to 25 when fewer than five churches answer
     # every selected question. An explicit `radius_miles` is locked.
     auto_radius: bool = False,
+    # The radius page one already chose, sent with later pages so facts
+    # published between requests cannot move the circle. It does not lock
+    # Automatic mode in the UI.
+    auto_radius_miles: Annotated[float | None, Query(ge=1, le=50)] = None,
     prefer_language: Annotated[list[str], Query(max_length=10)] = [],
     prefer_worship: Annotated[list[str], Query(max_length=5)] = [],
     prefer_kids: bool = False,
@@ -303,13 +309,18 @@ async def list_churches(
     `auto_radius=1` is the default local search around the city center (or
     `lat`/`lon` when "Near me" supplied them): 15 miles, widened once to 25
     when fewer than five churches answer every selected question. Its
-    effective circle is returned in `X-Search-*` headers. Passing
+    effective circle is returned in `X-Search-*` headers. Churches in the
+    searched city without coordinates stay in the list and count, ranked
+    last inside their language/kids tier. Later pages send
+    `auto_radius_miles` to keep the circle page one chose. Passing
     `radius_miles` instead locks that radius. A city with no mapped center
     falls back to the city listing, never to a nationwide search.
     ZIP search keeps its default order.
     """
     if auto_radius and radius_miles is not None:
         raise HTTPException(status_code=400, detail="auto_radius and radius_miles are mutually exclusive")
+    if auto_radius_miles is not None and not auto_radius:
+        raise HTTPException(status_code=400, detail="auto_radius_miles needs auto_radius")
     if (lat is None) != (lon is None):
         raise HTTPException(status_code=400, detail="lat and lon are required together")
     if lat is not None and radius_miles is None and not auto_radius:
@@ -380,6 +391,7 @@ async def list_churches(
         if auto_radius:
             rows, scope_meta = await repo.list_auto_radius(
                 city=city, state=state, origin=(lat, lon) if lat is not None else None,
+                pinned_radius=auto_radius_miles,
                 sort=sort_key,
                 prefs=prefs, limit=limit, offset=offset, **filters,
             )
@@ -393,7 +405,9 @@ async def list_churches(
                     )
                 lat, lon = center["lat"], center["lon"]
             rows = await repo.list_scoped(
-                near=(lat, lon, radius_miles), sort="for_you" if sort_key == "for_you" else "nearest",
+                near=(lat, lon, radius_miles),
+                city=city or None, state=state or None,
+                sort="for_you" if sort_key == "for_you" else "nearest",
                 prefs=prefs, limit=limit, offset=offset, **filters)
             scope_meta = {
                 "origin": {"lat": lat, "lon": lon},
@@ -401,6 +415,7 @@ async def list_churches(
                 "auto": False,
                 "widened": False,
                 "full_match_count": None,
+                "unmapped_count": rows[0].get("unmapped_count") if rows else 0,
             }
         elif name_query and sort_key == "for_you":
             rows = await repo.list_scoped(name=name_query, sort="for_you", prefs=prefs,

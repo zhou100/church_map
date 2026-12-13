@@ -97,7 +97,9 @@ export function resolveSort(query, prefs) {
 }
 
 // Arguments for listChurches. The server ranks the whole scope before paging.
-export function apiRequest(query, prefs) {
+// `pinnedRadius` is the circle page one already chose; later pages send it so
+// publishing between requests cannot move the circle under the visitor.
+export function apiRequest(query, prefs, { pinnedRadius = null } = {}) {
   const { scope } = query
   const sort = resolveSort(query, prefs)
   const apiSort = sort === 'forYou' ? 'for_you' : scope.kind === 'name' ? undefined : 'nearest'
@@ -107,13 +109,18 @@ export function apiRequest(query, prefs) {
     : {
       type: 'location', city: scope.city, state: scope.state,
       ...(scope.kind === 'nearby' ? { radiusMiles: scope.miles } : { autoRadius: true }),
+      ...(scope.kind === 'city' && pinnedRadius != null ? { autoRadiusMiles: pinnedRadius } : {}),
       ...(origin ? { lat: origin.lat, lon: origin.lon } : {}),
     }
+  // Nearest still ignores preferences for its order, but the automatic radius
+  // count uses them on both sorts. Sending them only for For you would make
+  // toggling the sort move the circle.
+  const wantsPrefs = sort === 'forYou' || (scope.kind !== 'name' && hasPreferences(prefs))
   return {
     search,
     options: {
       sort: apiSort,
-      prefs: sort === 'forYou' ? prefs : null,
+      prefs: wantsPrefs ? prefs : null,
     },
   }
 }
@@ -130,7 +137,8 @@ function prefsKey(prefs) {
 // preferences while "For you" ranks.
 export function queryKey(query, prefs) {
   const sort = resolveSort(query, prefs)
-  return `${paramsFromQuery({ ...query, sort })}${sort === 'forYou' ? `|${prefsKey(prefs)}` : ''}`
+  const prefsAffectList = hasPreferences(prefs) && (sort === 'forYou' || query.scope.kind !== 'name')
+  return `${paramsFromQuery({ ...query, sort })}${prefsAffectList ? `|${prefsKey(prefs)}` : ''}`
 }
 
 // Where distances are measured from, in words.

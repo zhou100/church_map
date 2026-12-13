@@ -162,6 +162,65 @@ def test_four_full_matches_widen_but_five_keep_fifteen_miles():
 
 
 @pg
+def test_unmapped_city_church_is_included_counted_and_ranked_last_in_its_tier():
+    async def body(con, repo):
+        prefs = {"languages": ["English"], "worship": [], "kids": ["kids_ministry"]}
+        for miles in (1, 2, 3, 4):
+            await full_match(con, f"mapped full {miles}", miles)
+        # A full match still waiting for geocoding (#145). Before this fix it
+        # was invisible on every page and did not count toward the threshold.
+        unmapped = await insert(con, "unmapped city full", lat=None,
+                                service_languages="English")
+        await insert_program(con, unmapped)
+        elsewhere = await insert(con, "unmapped elsewhere", city="Elsewhere", lat=None,
+                                 service_languages="English")
+        await insert_program(con, elsewhere)
+
+        rows, meta = await repo.list_auto_radius(
+            city="Originville", state="ZZ", origin=(0.0, -140.0),
+            sort="for_you", prefs=prefs, limit=20, offset=0)
+        ids = {r["id"] for r in rows}
+        assert meta["full_match_count"] == 5
+        assert meta["widened"] is False
+        assert meta["radius_miles"] == 15
+        assert meta["unmapped_count"] == 1
+        assert unmapped in ids and elsewhere not in ids
+        assert rows[-1]["name"] == "unmapped city full"
+        assert rows[-1]["distance_miles"] is None
+        assert {r["total_count"] for r in rows} == {5}
+    run(body)
+
+
+@pg
+def test_pinned_radius_keeps_later_pages_on_the_circle_page_one_chose():
+    async def body(con, repo):
+        prefs = {"languages": ["English"], "worship": [], "kids": ["kids_ministry"]}
+        for miles in (1, 2, 3, 4):
+            await full_match(con, f"pin full {miles}", miles)
+        far = await full_match(con, "pin full at 20", 20, city="Nextdoor")
+
+        _, page_one = await repo.list_auto_radius(
+            city="Originville", state="ZZ", origin=(0.0, -140.0),
+            sort="for_you", prefs=prefs, limit=2, offset=0)
+        assert page_one["radius_miles"] == 25
+
+        # Facts published between pages now make five full matches inside 15.
+        # Page two must stay on the circle page one chose.
+        await full_match(con, "pin full within 15 now", 5)
+        unpinned, _ = await repo.list_auto_radius(
+            city="Originville", state="ZZ", origin=(0.0, -140.0),
+            sort="for_you", prefs=prefs, limit=50, offset=0)
+        assert far not in {r["id"] for r in unpinned}
+        pinned, meta = await repo.list_auto_radius(
+            city="Originville", state="ZZ", origin=(0.0, -140.0),
+            sort="for_you", prefs=prefs, limit=50, offset=0,
+            pinned_radius=page_one["radius_miles"])
+        assert meta["radius_miles"] == 25
+        assert far in {r["id"] for r in pinned}
+    run(body)
+
+
+@pg
 def test_explicit_radius_is_locked_and_includes_its_boundary():
     async def body(con, repo):
         inside = await insert(con, "inside 5", lat=miles_lat(4.9))
@@ -239,6 +298,9 @@ def test_route_reports_the_effective_radius_and_keeps_an_explicit_one():
                                   service_languages="English")
             await insert_program(con, inside)
             await full_match(con, "route neighbor", 6, city="Nextdoor")
+            unmapped = await insert(con, "route unmapped", city=city, lat=None,
+                                    service_languages="English")
+            await insert_program(con, unmapped)
             await con.commit()
         finally:
             await con.close()
@@ -262,13 +324,22 @@ def test_route_reports_the_effective_radius_and_keeps_an_explicit_one():
             }
             response = client.get("/api/churches", params=params)
             assert response.status_code == 200
-            # One full match in 15 mi: the server widened once and says so.
+            # Three full matches in 15 mi: the server widened once and says so;
+            # one is a city church still waiting for coordinates.
             assert response.headers["x-search-scope"] == "auto"
             assert response.headers["x-search-radius-miles"] == "25.0"
             assert response.headers["x-search-widened"] == "1"
-            assert response.headers["x-search-full-matches"] == "2"
+            assert response.headers["x-search-full-matches"] == "3"
+            assert response.headers["x-search-unmapped-count"] == "1"
             assert [row["name"] for row in response.json()] == [
-                "route inside", "route neighbor"]
+                "route inside", "route neighbor", "route unmapped"]
+
+            page_two = client.get("/api/churches", params={
+                **params, "offset": 3, "auto_radius_miles": 25,
+            })
+            assert page_two.status_code == 200
+            assert page_two.headers["x-search-radius-miles"] == "25.0"
+            assert page_two.json() == []
 
             locked = client.get("/api/churches", params={
                 "city": city, "state": "ZZ", "radius_miles": 15,
@@ -278,7 +349,21 @@ def test_route_reports_the_effective_radius_and_keeps_an_explicit_one():
             assert locked.headers["x-search-scope"] == "radius"
             assert locked.headers["x-search-radius-miles"] == "15.0"
             assert locked.headers["x-search-widened"] == "0"
+            assert locked.headers["x-search-unmapped-count"] == "1"
             assert [row["name"] for row in locked.json()] == [
-                "route inside", "route neighbor"]
+                "route inside", "route neighbor", "route unmapped"]
+
+            # A frontend that predates auto_radius keeps the old city scope,
+            # so the backend can deploy first.
+            legacy = client.get("/api/churches", params={
+                "city": city, "state": "ZZ", "sort": "for_you",
+                "prefer_language": "English", "prefer_kids_need": "kids_ministry",
+                "limit": 20,
+            })
+            assert legacy.status_code == 200
+            assert "x-search-scope" not in legacy.headers
+            legacy_names = [row["name"] for row in legacy.json()]
+            assert "route neighbor" not in legacy_names
+            assert set(legacy_names) == {"route inside", "route unmapped"}
     finally:
         asyncio.run(cleanup())

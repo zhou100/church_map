@@ -2037,6 +2037,10 @@ a.verified-badge:focus-visible { outline: 2px solid var(--sienna); outline-offse
 .scope-options legend { float: left; margin-right: 4px; color: var(--text-3); font-size: 12px; font-weight: 600; }
 .scope-options button { border: 1.5px solid var(--border); border-radius: 9999px; background: var(--surface); color: var(--sienna); padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .scope-options button[aria-pressed="true"] { background: var(--sienna); border-color: var(--sienna); color: white; }
+@media (max-width: 839px), (pointer: coarse) {
+  .scope-options button { min-height: 44px; padding: 0 14px; }
+  .scope-explain .link-btn { min-height: 44px; padding: 0 4px; }
+}
 .results-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 0; font-size: 12px; color: #6B6560; }
 .sort-switch { display: flex; flex-shrink: 0; gap: 4px; }
 .results-summary .sort-pill { white-space: nowrap; }

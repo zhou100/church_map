@@ -76,6 +76,7 @@ function searchScopeFromHeaders(headers) {
     defaultRadiusMiles: number('x-search-default-radius-miles'),
     fullMatchCount: number('x-search-full-matches'),
     minFullMatches: number('x-search-min-full-matches'),
+    unmappedCount: number('x-search-unmapped-count'),
     origin: lat != null && lon != null ? { lat, lon } : null,
   }
 }
@@ -105,6 +106,7 @@ export function listChurches(search, { limit = 50, offset = 0, sort, prefs, sign
     params.set('city', search.city)
     params.set('state', search.state)
     if (search.autoRadius) params.set('auto_radius', '1')
+    if (search.autoRadiusMiles != null) params.set('auto_radius_miles', search.autoRadiusMiles)
     if (search.lat != null && search.lon != null) {
       params.set('lat', search.lat)
       params.set('lon', search.lon)

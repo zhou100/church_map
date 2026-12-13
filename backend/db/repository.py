@@ -12,6 +12,7 @@ to lowercase, so passing `Churches` would silently return zero rows.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Mapping
 
 from psycopg import AsyncConnection
@@ -409,7 +410,32 @@ class ChurchRepository:
         parts, fparams_fit, selected = fit_parts_sql(prefs or {})
         where, fparams = extracted_filters(**filters)
         if near is not None:
-            scope, sparams = "c.latitude BETWEEN -90 AND 90 AND c.longitude BETWEEN -180 AND 180", []
+            # A cheap bounding box lets the (latitude, longitude) index cut
+            # the corpus before the haversine runs. The circle filter still
+            # decides membership, so corners of the box are excluded.
+            lat_delta = near[2] / 69.0
+            cos_lat = max(abs(math.cos(math.radians(origin[0]))), 1e-6)
+            lon_delta = near[2] / (69.0 * cos_lat)
+            bbox = (
+                "c.latitude BETWEEN %s AND %s AND c.longitude BETWEEN %s AND %s"
+            )
+            sparams = [
+                max(-90.0, origin[0] - lat_delta), min(90.0, origin[0] + lat_delta),
+                max(-180.0, origin[1] - lon_delta), min(180.0, origin[1] + lon_delta),
+            ]
+            scope = f"({bbox}"
+            if city is not None:
+                # The visitor searched this city. A church in it that is
+                # still waiting for coordinates (#145) is part of the answer:
+                # include it with a NULL distance, counted and ranked inside
+                # its language/kids tier. It never appears in a radius that
+                # did not name a city.
+                scope += (
+                    " OR ((c.latitude IS NULL OR c.longitude IS NULL)"
+                    " AND LOWER(c.city) = LOWER(%s) AND LOWER(c.state) = LOWER(%s))"
+                )
+                sparams += [city, state]
+            scope += ")"
         elif name is not None:
             scope, sparams = "STRPOS(LOWER(c.name), LOWER(%s)) > 0", [name]
         else:
@@ -473,8 +499,10 @@ class ChurchRepository:
         }[sort]
         sql = f"""SELECT s.*,
         (s.language_fit + s.kids_fit + s.worship_fit)::float8 AS fit_score,
-        COUNT(*) OVER () AS total_count FROM ({inner}) s
-        {"WHERE s.distance_miles <= %s + 1e-6" if near is not None else ""}
+        COUNT(*) OVER () AS total_count,
+        COUNT(*) FILTER (WHERE s.distance_miles IS NULL) OVER () AS unmapped_count
+        FROM ({inner}) s
+        {"WHERE (s.distance_miles <= %s + 1e-6 OR s.distance_miles IS NULL)" if near is not None else ""}
         ORDER BY {order} LIMIT %s OFFSET %s
         """
         params = [*params, *([near[2]] if near is not None else []), limit, offset]
@@ -486,6 +514,7 @@ class ChurchRepository:
         self, *, city: str, state: str, limit: int, offset: int,
         sort: str = "for_you", prefs: dict | None = None,
         origin: tuple[float, float] | None = None,
+        pinned_radius: float | None = None,
         default_radius_miles: float = 15.0, widen_radius_miles: float = 25.0,
         min_full_matches: int = 5, **filters,
     ) -> tuple[list[dict], dict]:
@@ -494,11 +523,16 @@ class ChurchRepository:
         Starts at `default_radius_miles`; widens once to
         `widen_radius_miles` only when fewer than `min_full_matches`
         churches answer every selected question (with no preferences, every
-        eligible church is a full match). The count is over the whole circle,
-        before pagination. Returns the rows and the scope actually used, so
-        the UI can show the radius, explain a widening, and draw the same
-        circle on the map. A city without a mapped center falls back to the
-        old city listing (`radius_miles` is None), never to a nationwide one.
+        eligible church is a full match). The count is over the whole circle
+        plus the searched city's unmapped churches, before pagination. Returns
+        the rows and the scope actually used, so the UI can show the radius,
+        explain a widening, and draw the same circle on the map. A city
+        without a mapped center falls back to the old city listing
+        (`radius_miles` is None), never to a nationwide one.
+
+        `pinned_radius` is the radius page one already chose. Later pages
+        pass it so publishing between requests cannot move the circle under
+        the visitor. It does not lock the UI's Automatic mode.
         """
         if origin is None:
             center = await self.city_center(city, state)
@@ -510,10 +544,28 @@ class ChurchRepository:
                 return rows, {
                     "origin": None, "radius_miles": None, "auto": True,
                     "widened": False, "full_match_count": None,
+                    "unmapped_count": None,
                     "default_radius_miles": default_radius_miles,
                     "min_full_matches": min_full_matches,
                 }
             origin = (center["lat"], center["lon"])
+
+        if pinned_radius is not None:
+            rows = await self.list_scoped(
+                near=(origin[0], origin[1], pinned_radius), city=city, state=state,
+                sort=sort, prefs=prefs, limit=limit, offset=offset, **filters,
+            )
+            return rows, {
+                "origin": {"lat": origin[0], "lon": origin[1]},
+                "radius_miles": pinned_radius,
+                "auto": True,
+                "widened": pinned_radius > default_radius_miles,
+                "full_match_count": None,
+                "unmapped_count": rows[0].get("unmapped_count") if rows else 0,
+                "default_radius_miles": default_radius_miles,
+                "min_full_matches": min_full_matches,
+                "pinned": True,
+            }
 
         inner, params, selected = self._scoped_select(
             city=city, state=state, name=None,
@@ -522,7 +574,8 @@ class ChurchRepository:
         )
         count_sql = (
             f"SELECT COUNT(*) FROM ({inner}) s"
-            f" WHERE s.distance_miles <= %s + 1e-6 AND {self._full_fit(selected)}"
+            " WHERE (s.distance_miles <= %s + 1e-6 OR s.distance_miles IS NULL)"
+            f" AND {self._full_fit(selected)}"
         )
         async with self.con.cursor() as cur:
             await cur.execute(count_sql, [*params, default_radius_miles])
@@ -531,8 +584,8 @@ class ChurchRepository:
         widened = full_match_count < min_full_matches
         radius_miles = widen_radius_miles if widened else default_radius_miles
         rows = await self.list_scoped(
-            near=(origin[0], origin[1], radius_miles), sort=sort, prefs=prefs,
-            limit=limit, offset=offset, **filters,
+            near=(origin[0], origin[1], radius_miles), city=city, state=state,
+            sort=sort, prefs=prefs, limit=limit, offset=offset, **filters,
         )
         return rows, {
             "origin": {"lat": origin[0], "lon": origin[1]},
@@ -540,6 +593,7 @@ class ChurchRepository:
             "auto": True,
             "widened": widened,
             "full_match_count": full_match_count,
+            "unmapped_count": rows[0].get("unmapped_count") if rows else 0,
             "default_radius_miles": default_radius_miles,
             "min_full_matches": min_full_matches,
         }

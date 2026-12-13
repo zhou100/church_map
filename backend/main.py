@@ -68,6 +68,7 @@ app.add_middleware(
         "X-Search-Scope", "X-Search-Radius-Miles", "X-Search-Widened",
         "X-Search-Default-Radius-Miles", "X-Search-Full-Matches",
         "X-Search-Min-Full-Matches", "X-Search-Origin-Lat", "X-Search-Origin-Lon",
+        "X-Search-Unmapped-Count",
     ],
 )
 
