@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -257,6 +258,27 @@ def test_missing_store_names_the_setting(tmp_path):
     assert proc.returncode == 1
     assert "private store not found" in proc.stderr
     assert "CHURCHMAP_PRIVATE_DIR" in proc.stderr
+
+
+def test_missing_from_value_exits_promptly(tmp_path):
+    repo = _repo(tmp_path)
+    started = time.monotonic()
+    proc = subprocess.run(
+        ["bash", str(repo / "muse_handoff" / "mac" / "rebuild_sidecar.sh"), "--from"],
+        cwd=str(repo), env=_env(tmp_path), capture_output=True, text=True, timeout=5,
+    )
+    elapsed = time.monotonic() - started
+    assert proc.returncode != 0
+    assert elapsed < 3, "a trailing --from must not stall argument parsing"
+    assert "--from" in proc.stderr
+    assert "path" in proc.stderr
+    assert not (repo / "holyhub.db").exists()
+    assert not list((repo / "analytics" / "dbt" / "seeds").iterdir())
+
+    # The value-bearing form still works.
+    store = _store(tmp_path)
+    control = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert control.returncode == 0, control.stdout + control.stderr
 
 
 def test_missing_private_seed_stops_before_writing(tmp_path):
