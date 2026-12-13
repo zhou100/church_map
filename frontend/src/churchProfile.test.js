@@ -8,6 +8,7 @@ import {
   fitReason,
   fitScore,
   fitSignals,
+  hasPriorityPreferences,
   isChurch,
   kidsFitSummary,
   kidsProgramUnknownNote,
@@ -71,6 +72,13 @@ test('rankForYou follows the shared #156 priority fixtures', () => {
       fixture.name,
     )
   }
+})
+
+test('only language and kids decide the primary For you order', () => {
+  assert.equal(hasPriorityPreferences({ languages: [], worship: [], kids: [] }), false)
+  assert.equal(hasPriorityPreferences({ languages: [], worship: ['liturgical'], kids: [] }), false)
+  assert.equal(hasPriorityPreferences({ languages: ['English'], worship: [], kids: [] }), true)
+  assert.equal(hasPriorityPreferences({ languages: [], worship: [], kids: ['kids_ministry'] }), true)
 })
 
 test('skips every out-of-scope label in the dbt denomination scope seed', () => {

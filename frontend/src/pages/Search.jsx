@@ -7,7 +7,9 @@ import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
 import { detectLocation, listChurches, takeSearchPrefetch } from '../api/client'
-import { cityLanguageChips, fitReason, kidsProgramUnknownNote, zeroMatchSentence } from '../churchProfile'
+import {
+  cityLanguageChips, fitReason, hasPriorityPreferences, kidsProgramUnknownNote, zeroMatchSentence,
+} from '../churchProfile'
 import { EMPTY_PREFERENCES, hasPreferences, loadPreferences, savePreferences } from '../preferences'
 import {
   EMPTY_RESULTS,
@@ -324,7 +326,7 @@ export default function Search() {
     ? zeroMatchSentence(rows, prefs, {
       city: radiusMiles != null ? `this ${radiusMiles}-mile area` : scope.city,
       limit: results.hasMore ? rows.length : rows.length + 1,
-      ranked: forYou,
+      ranked: forYou && hasPriorityPreferences(prefs),
       nearestFirst: !forYou,
     })
     : null
@@ -501,7 +503,7 @@ export default function Search() {
                       ? `Showing ${rows.length} of ${results.total}`
                       : `Showing ${rows.length}${results.hasMore ? ', more available' : ''}`}
                     {' · '}
-                    {forYou ? (hasPreferences(prefs) ? 'Most evidence for your preferences first' : 'Best-documented first')
+                    {forYou ? (hasPreferences(prefs) ? 'Best matches for your preferences first' : 'Best-documented first')
                       : isLocation ? `Nearest to ${originLabel(query)} first` : 'Best name match first'}
                   </span>
                   {/* "For you" turns itself on when preferences are saved; this

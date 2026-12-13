@@ -10,6 +10,7 @@ import { detectLocation, getStats, listChurches } from '../api/client'
 import {
   cityLanguageChips,
   fitReason,
+  hasPriorityPreferences,
   hasWebsiteProfile,
   isStartingPoint,
   kidsProgramUnknownNote,
@@ -219,7 +220,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
     city: preview.city,
     limit: PREVIEW_LIMIT,
     eligible: isStartingPoint,
-    ranked: hasPreferences(prefs) && loadedKey === wantKey,
+    ranked: hasPriorityPreferences(prefs) && loadedKey === wantKey,
   })
   const forYou = hasPreferences(prefs) && !zeroMatch
 

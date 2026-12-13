@@ -156,6 +156,13 @@ export function pickStartingPoints(churches, count) {
 
 const norm = value => value.trim().toLowerCase()
 
+// The preferences that decide the primary For you order (#156). Worship is a
+// later tie-break, so a worship-only list can still have a match on a later
+// page: absence statements may only speak for the loaded rows.
+export function hasPriorityPreferences(prefs) {
+  return Boolean(prefs && (prefs.languages.length > 0 || kidsNeed(prefs.kids).length > 0))
+}
+
 // Languages a church holds services in, from each source the list API returns,
 // first source wins: verified facts (migration 0006), the website extraction,
 // excluding name-derived directory guesses. Every language question (fit, the
