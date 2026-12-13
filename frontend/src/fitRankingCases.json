@@ -1,0 +1,49 @@
+{
+  "_about": "Shared by searchScope.test.js (rankForYou) and tests/test_cross_city_search.py (server for_you order). Owner decision #156: selected service language first, then selected kids program, then distance; checked service time plus address only breaks ties inside a one-mile band; worship is a later tie-break. A case's own prefs replaces the default.",
+  "prefs": { "languages": ["English"], "worship": [], "kids": ["kids_ministry"] },
+  "cases": [
+    {
+      "name": "language, then kids, then distance",
+      "rows": [
+        { "name": "neighbor both", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 6 },
+        { "name": "origin language only", "service_languages": ["English"], "distance_miles": 2 },
+        { "name": "origin kids only", "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 1 }
+      ],
+      "order": ["neighbor both", "origin language only", "origin kids only"]
+    },
+    {
+      "name": "without a selected language, a confirmed program beats a closer unknown",
+      "prefs": { "languages": [], "worship": [], "kids": ["kids_ministry"] },
+      "rows": [
+        { "name": "closer unknown", "distance_miles": 1 },
+        { "name": "confirmed kids", "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 8 }
+      ],
+      "order": ["confirmed kids", "closer unknown"]
+    },
+    {
+      "name": "checked service time and address win inside a one-mile band",
+      "rows": [
+        { "name": "closer unverified", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.0 },
+        { "name": "checked details", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.2, "visit_details": true }
+      ],
+      "order": ["checked details", "closer unverified"]
+    },
+    {
+      "name": "outside the band, distance wins",
+      "rows": [
+        { "name": "closer unverified", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 1.0 },
+        { "name": "checked farther", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.2, "visit_details": true }
+      ],
+      "order": ["closer unverified", "checked farther"]
+    },
+    {
+      "name": "worship cannot overturn a language match",
+      "prefs": { "languages": ["English"], "worship": ["liturgical"], "kids": [] },
+      "rows": [
+        { "name": "closer worship only", "extracted_tags": { "worship_style": "liturgical" }, "distance_miles": 1 },
+        { "name": "language farther", "service_languages": ["English"], "distance_miles": 5 }
+      ],
+      "order": ["language farther", "closer worship only"]
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import {
   fitReason,
   fitScore,
   fitSignals,
+  hasPriorityPreferences,
   isChurch,
   kidsFitSummary,
   kidsProgramUnknownNote,
@@ -57,6 +58,27 @@ test('leaves out non-church houses of worship and churches with nothing to show'
     church({ name: 'Grace Church', denomination: 'Presbyterian', ...READ }),
   ], 3)
   assert.deepEqual(picks.map(c => c.name), ['Grace Church'])
+})
+
+test('rankForYou follows the shared #156 priority fixtures', () => {
+  const { prefs: sharedPrefs, cases } = JSON.parse(
+    readFileSync(new URL('./fitRankingCases.json', import.meta.url)),
+  )
+  for (const fixture of cases) {
+    const rows = fixture.rows.map(row => church(row))
+    assert.deepEqual(
+      rankForYou(rows, fixture.prefs ?? sharedPrefs).map(row => row.name),
+      fixture.order,
+      fixture.name,
+    )
+  }
+})
+
+test('only language and kids decide the primary For you order', () => {
+  assert.equal(hasPriorityPreferences({ languages: [], worship: [], kids: [] }), false)
+  assert.equal(hasPriorityPreferences({ languages: [], worship: ['liturgical'], kids: [] }), false)
+  assert.equal(hasPriorityPreferences({ languages: ['English'], worship: [], kids: [] }), true)
+  assert.equal(hasPriorityPreferences({ languages: [], worship: [], kids: ['kids_ministry'] }), true)
 })
 
 test('skips every out-of-scope label in the dbt denomination scope seed', () => {

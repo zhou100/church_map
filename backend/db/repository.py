@@ -12,6 +12,7 @@ to lowercase, so passing `Churches` would silently return zero rows.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Mapping
 
 from psycopg import AsyncConnection
@@ -282,6 +283,60 @@ def kids_preference(kids: Any) -> list[str]:
     return []
 
 
+def fit_parts_sql(prefs: dict) -> tuple[dict[str, str], list, list[str]]:
+    """Separate the questions `fit_sql` adds up, for ranking before paging.
+
+    Owner decision (2026-12-12, #156): language first, then kids, then
+    distance. A summed score cannot express that -- a worship match or a
+    nearby partial match must not outrank a language match -- so
+    `list_scoped(for_you)` orders these parts lexicographically. `fit_sql`
+    still sums them for the cards and the score parity fixtures.
+
+    Returns (parts, params, selected). `selected` names the questions the
+    visitor actually asked; unselected parts are the literal `0`. A full
+    match answers every selected question fully (kids' 0.5 fallback is
+    partial, not full).
+    """
+    parts = {"language_fit": "0", "worship_fit": "0", "kids_fit": "0"}
+    params: list = []
+    selected: list[str] = []
+    languages = [l.strip().lower() for l in prefs.get("languages") or [] if l.strip()]
+    if languages:
+        selected.append("language_fit")
+        parts["language_fit"] = (
+            "CASE WHEN EXISTS (SELECT 1 FROM ("
+            " SELECT unnest(string_to_array(c.service_languages, ';')) AS lang"
+            " UNION ALL SELECT jsonb_array_elements_text("
+            " CASE WHEN jsonb_typeof(c.extracted_tags->'service_languages') = 'array'"
+            " THEN c.extracted_tags->'service_languages' ELSE '[]'::jsonb END)"
+            ") fit_languages WHERE LOWER(BTRIM(lang)) = ANY(%s)) THEN 1 ELSE 0 END"
+        )
+        params.append(languages)
+    if prefs.get("worship"):
+        selected.append("worship_fit")
+        parts["worship_fit"] = (
+            "CASE WHEN c.extracted_tags->>'worship_style' = ANY(%s) THEN 1 ELSE 0 END"
+        )
+        params.append(list(prefs["worship"]))
+    kids_options = kids_preference(prefs.get("kids"))
+    if kids_options:
+        selected.append("kids_fit")
+        match_clause = " OR ".join(_KIDS_OPTION_SQL[opt] for opt in kids_options)
+        parts["kids_fit"] = (
+            f"CASE WHEN EXISTS (SELECT 1 FROM church_programs p"
+            f"  WHERE p.church_id = c.church_id AND ({match_clause})) THEN 1"
+            f" WHEN NOT EXISTS (SELECT 1 FROM church_programs p WHERE p.church_id = c.church_id)"
+            f"  AND (BTRIM(COALESCE(c.kids_program, '')) <> ''"
+            f"   OR (jsonb_typeof(c.extracted_tags->'programs') = 'array' AND EXISTS ("
+            f"    SELECT 1 FROM jsonb_array_elements(c.extracted_tags->'programs') program"
+            f"     WHERE jsonb_typeof(program) = 'string' AND program #>> '{{}}' ~* %s))"
+            f"   OR (COUNT(r.review_id) >= 3 AND AVG(r.childrens_programs) > 4.0))"
+            f" THEN 0.5 ELSE 0 END"
+        )
+        params.append(_KIDS_PROGRAM)
+    return parts, params, selected
+
+
 def fit_sql(prefs: dict) -> tuple[str, list]:
     """How much preference evidence a church has, the same number as `fitScore`
     in churchProfile.js: one point each for a language from verified facts or
@@ -294,37 +349,23 @@ def fit_sql(prefs: dict) -> tuple[str, list]:
     kids evidence (backend/utils.py compute_tags) gets half a point; a church
     with no program data gets 0 (never negative).
     Needs the `_DIM_SELECT` review join and GROUP BY."""
-    parts, params = [], []
-    languages = [l.strip().lower() for l in prefs.get("languages") or [] if l.strip()]
-    if languages:
-        parts.append(
-            "CASE WHEN EXISTS (SELECT 1 FROM ("
-            " SELECT unnest(string_to_array(c.service_languages, ';')) AS lang"
-            " UNION ALL SELECT jsonb_array_elements_text("
-            " CASE WHEN jsonb_typeof(c.extracted_tags->'service_languages') = 'array'"
-            " THEN c.extracted_tags->'service_languages' ELSE '[]'::jsonb END)"
-            ") fit_languages WHERE LOWER(BTRIM(lang)) = ANY(%s)) THEN 1 ELSE 0 END"
-        )
-        params.append(languages)
-    if prefs.get("worship"):
-        parts.append("CASE WHEN c.extracted_tags->>'worship_style' = ANY(%s) THEN 1 ELSE 0 END")
-        params.append(list(prefs["worship"]))
-    kids_options = kids_preference(prefs.get("kids"))
-    if kids_options:
-        match_clause = " OR ".join(_KIDS_OPTION_SQL[opt] for opt in kids_options)
-        parts.append(
-            f"CASE WHEN EXISTS (SELECT 1 FROM church_programs p"
-            f"  WHERE p.church_id = c.church_id AND ({match_clause})) THEN 1"
-            f" WHEN NOT EXISTS (SELECT 1 FROM church_programs p WHERE p.church_id = c.church_id)"
-            f"  AND (BTRIM(COALESCE(c.kids_program, '')) <> ''"
-            f"   OR (jsonb_typeof(c.extracted_tags->'programs') = 'array' AND EXISTS ("
-            f"    SELECT 1 FROM jsonb_array_elements(c.extracted_tags->'programs') program"
-            f"     WHERE jsonb_typeof(program) = 'string' AND program #>> '{{}}' ~* %s))"
-            f"   OR (COUNT(r.review_id) >= 3 AND AVG(r.childrens_programs) > 4.0))"
-            f" THEN 0.5 ELSE 0 END"
-        )
-        params.append(_KIDS_PROGRAM)
-    return ("(" + " + ".join(parts) + ")::float8" if parts else "0::float8"), params
+    parts, params, _ = fit_parts_sql(prefs)
+    return ("(" + " + ".join(parts.values()) + ")::float8"), params
+
+
+# A church can be compared on visit details only when both facts passed the
+# publish gate (church_fact_sources, migration 0006). This is a tie-break
+# inside a mile-wide distance band, never a reason to outrank a closer
+# church outside it (#155).
+_VISIT_DETAILS_SQL = """(CASE WHEN EXISTS (
+        SELECT 1 FROM church_fact_sources f
+         WHERE f.church_id = c.church_id AND f.field = 'service_times'
+           AND f.checked_at IS NOT NULL)
+    AND EXISTS (
+        SELECT 1 FROM church_fact_sources f
+         WHERE f.church_id = c.church_id AND f.field = 'address'
+           AND f.checked_at IS NOT NULL)
+    THEN 1 ELSE 0 END)"""
 
 
 class ChurchRepository:
@@ -339,12 +380,85 @@ class ChurchRepository:
                 (city, state, city, state),
             )
             row = await cur.fetchone()
-            return row if row and row["lat"] is not None else None
+            return row if row and row["lat"] is not None and row["lon"] is not None else None
 
     async def list_nearby(self, lat: float, lon: float, radius_miles: float,
                           limit: int, offset: int, **filters) -> list[dict]:
         return await self.list_scoped(near=(lat, lon, radius_miles), limit=limit,
                                       offset=offset, **filters)
+
+    def _scoped_select(
+        self, *, city: str | None, state: str | None, name: str | None,
+        near: tuple[float, float, float] | None,
+        origin: tuple[float, float] | None,
+        prefs: dict | None, filters: dict,
+    ) -> tuple[str, list, list[str]]:
+        """One SELECT over a city, name or circle scope, before LIMIT.
+
+        Ranking columns (fit parts, visited-details tie-break) are selected
+        here; the caller wraps them so ORDER BY can use the aliases.
+        """
+        if near is not None:
+            origin = near[:2]
+        if origin is not None:
+            distance, dparams = _distance_miles("%s", "%s"), [origin[0], origin[0], origin[1]]
+        elif city is not None:
+            distance = _distance_miles(_city_center("latitude"), _city_center("longitude"))
+            dparams = [city, state] * 3
+        else:
+            distance, dparams = "NULL::float8", []
+        parts, fparams_fit, selected = fit_parts_sql(prefs or {})
+        where, fparams = extracted_filters(**filters)
+        if near is not None:
+            # A cheap bounding box lets the (latitude, longitude) index cut
+            # the corpus before the haversine runs. The circle filter still
+            # decides membership, so corners of the box are excluded.
+            lat_delta = near[2] / 69.0
+            cos_lat = max(abs(math.cos(math.radians(origin[0]))), 1e-6)
+            lon_delta = near[2] / (69.0 * cos_lat)
+            bbox = (
+                "c.latitude BETWEEN %s AND %s AND c.longitude BETWEEN %s AND %s"
+            )
+            sparams = [
+                max(-90.0, origin[0] - lat_delta), min(90.0, origin[0] + lat_delta),
+                max(-180.0, origin[1] - lon_delta), min(180.0, origin[1] + lon_delta),
+            ]
+            scope = f"({bbox}"
+            if city is not None:
+                # The visitor searched this city. A church in it that is
+                # still waiting for coordinates (#145) is part of the answer:
+                # include it with a NULL distance, counted and ranked inside
+                # its language/kids tier. It never appears in a radius that
+                # did not name a city.
+                scope += (
+                    " OR ((c.latitude IS NULL OR c.longitude IS NULL)"
+                    " AND LOWER(c.city) = LOWER(%s) AND LOWER(c.state) = LOWER(%s))"
+                )
+                sparams += [city, state]
+            scope += ")"
+        elif name is not None:
+            scope, sparams = "STRPOS(LOWER(c.name), LOWER(%s)) > 0", [name]
+        else:
+            scope, sparams = "LOWER(c.city) = LOWER(%s) AND LOWER(c.state) = LOWER(%s)", [city, state]
+        inner = _DIM_SELECT.replace(
+            "c.name,",
+            f"c.name, {distance} AS distance_miles, "
+            f"{parts['language_fit']} AS language_fit, "
+            f"{parts['worship_fit']} AS worship_fit, "
+            f"{parts['kids_fit']} AS kids_fit, "
+            f"{_VISIT_DETAILS_SQL} AS visit_details, "
+            f"{STARTING_POINT_SCORE} AS profile_score,",
+            1,
+        ) + f"""
+            WHERE {scope} AND {VISIBLE}{where}
+            GROUP BY c.church_id
+        """
+        return inner, [*dparams, *fparams_fit, *sparams, *fparams], selected
+
+    @staticmethod
+    def _full_fit(selected: list[str]) -> str:
+        """A church answered every question the visitor asked, fully."""
+        return " AND ".join(f"{part} = 1" for part in selected) or "TRUE"
 
     async def list_scoped(
         self, *, limit: int, offset: int,
@@ -358,45 +472,131 @@ class ChurchRepository:
         `nearest`: nearest to `origin`, which is the circle center for `near`
         and, for a city, its approximate center (`_city_center`) unless given;
         rows without coordinates carry a NULL distance and come last. `for_you`:
-        preference evidence (fit_sql, which mirrors churchProfile.js fitScore),
-        then profile completeness, then distance. Unknown attributes score 0,
-        never excluded. Every row carries `total_count` for the whole scope.
+        selected service language first, then the selected kids program, then
+        proximity (owner decision 2026-12-12, #156); a verified service time
+        and address win only inside a one-mile distance band, and the worship
+        style is a later tie-break, so neither can overturn the priorities.
+        Unselected questions are skipped. Unknown attributes score 0, never
+        excluded. Every row carries `total_count` for the whole scope.
         """
-        if near is not None:
-            origin = near[:2]
-        if origin is not None:
-            distance, dparams = _distance_miles("%s", "%s"), [origin[0], origin[0], origin[1]]
-        elif city is not None:
-            distance = _distance_miles(_city_center("latitude"), _city_center("longitude"))
-            dparams = [city, state] * 3
-        else:
-            distance, dparams = "NULL::float8", []
-        fit, fparams_fit = fit_sql(prefs or {})
-        where, fparams = extracted_filters(**filters)
-        if near is not None:
-            scope, sparams = "c.latitude BETWEEN -90 AND 90 AND c.longitude BETWEEN -180 AND 180", []
-        elif name is not None:
-            scope, sparams = "STRPOS(LOWER(c.name), LOWER(%s)) > 0", [name]
-        else:
-            scope, sparams = "LOWER(c.city) = LOWER(%s) AND LOWER(c.state) = LOWER(%s)", [city, state]
+        inner, params, _ = self._scoped_select(
+            city=city, state=state, name=name, near=near, origin=origin,
+            prefs=prefs, filters=filters,
+        )
         order = {
-            "nearest": "distance_miles ASC NULLS LAST, profile_score DESC, name ASC, id ASC",
-            "for_you": "fit_score DESC, profile_score DESC, distance_miles ASC NULLS LAST, name ASC, id ASC",
+            "nearest": "s.distance_miles ASC NULLS LAST, s.profile_score DESC, s.name ASC, s.id ASC",
+            "starting_point": (
+                "s.profile_score DESC, FLOOR(s.distance_miles) ASC NULLS LAST,"
+                " s.distance_miles ASC NULLS LAST, s.name ASC, s.id ASC"
+            ),
+            "for_you": (
+                "s.language_fit DESC, s.kids_fit DESC,"
+                " FLOOR(s.distance_miles) ASC NULLS LAST,"
+                " s.visit_details DESC, s.worship_fit DESC,"
+                " s.distance_miles ASC NULLS LAST,"
+                " s.profile_score DESC, s.name ASC, s.id ASC"
+            ),
         }[sort]
-        sql = "SELECT s.*, COUNT(*) OVER () AS total_count FROM (" + _DIM_SELECT.replace(
-            "c.name,", f"c.name, {distance} AS distance_miles, {fit} AS fit_score, "
-            f"{STARTING_POINT_SCORE} AS profile_score,", 1
-        ) + f"""
-            WHERE {scope} AND {VISIBLE}{where}
-            GROUP BY c.church_id
-        ) s {"WHERE distance_miles <= %s" if near is not None else ""}
+        sql = f"""SELECT s.*,
+        (s.language_fit + s.kids_fit + s.worship_fit)::float8 AS fit_score,
+        COUNT(*) OVER () AS total_count,
+        COUNT(*) FILTER (WHERE s.distance_miles IS NULL) OVER () AS unmapped_count
+        FROM ({inner}) s
+        {"WHERE (s.distance_miles <= %s + 1e-6 OR s.distance_miles IS NULL)" if near is not None else ""}
         ORDER BY {order} LIMIT %s OFFSET %s
         """
-        params = [*dparams, *fparams_fit, *sparams, *fparams,
-                  *([near[2]] if near is not None else []), limit, offset]
+        params = [*params, *([near[2]] if near is not None else []), limit, offset]
         async with self.con.cursor(row_factory=dict_row) as cur:
             await cur.execute(sql, params)
             return await cur.fetchall()
+
+    async def list_auto_radius(
+        self, *, city: str, state: str, limit: int, offset: int,
+        sort: str = "for_you", prefs: dict | None = None,
+        origin: tuple[float, float] | None = None,
+        pinned_radius: float | None = None,
+        default_radius_miles: float = 15.0, widen_radius_miles: float = 25.0,
+        min_full_matches: int = 5, **filters,
+    ) -> tuple[list[dict], dict]:
+        """One page of the default local search area around a city or visitor.
+
+        Starts at `default_radius_miles`; widens once to
+        `widen_radius_miles` only when fewer than `min_full_matches`
+        churches answer every selected question (with no preferences, every
+        eligible church is a full match). The count is over the whole circle
+        plus the searched city's unmapped churches, before pagination. Returns
+        the rows and the scope actually used, so the UI can show the radius,
+        explain a widening, and draw the same circle on the map. A city
+        without a mapped center falls back to the old city listing
+        (`radius_miles` is None), never to a nationwide one.
+
+        `pinned_radius` is the radius page one already chose. Later pages
+        pass it so publishing between requests cannot move the circle under
+        the visitor. It does not lock the UI's Automatic mode.
+        """
+        if origin is None:
+            center = await self.city_center(city, state)
+            if center is None:
+                rows = await self.list_scoped(
+                    city=city, state=state, sort=sort, prefs=prefs,
+                    limit=limit, offset=offset, **filters,
+                )
+                return rows, {
+                    "origin": None, "radius_miles": None, "auto": True,
+                    "widened": False, "full_match_count": None,
+                    "unmapped_count": None,
+                    "default_radius_miles": default_radius_miles,
+                    "min_full_matches": min_full_matches,
+                }
+            origin = (center["lat"], center["lon"])
+
+        if pinned_radius is not None:
+            rows = await self.list_scoped(
+                near=(origin[0], origin[1], pinned_radius), city=city, state=state,
+                sort=sort, prefs=prefs, limit=limit, offset=offset, **filters,
+            )
+            return rows, {
+                "origin": {"lat": origin[0], "lon": origin[1]},
+                "radius_miles": pinned_radius,
+                "auto": True,
+                "widened": pinned_radius > default_radius_miles,
+                "full_match_count": None,
+                "unmapped_count": rows[0].get("unmapped_count") if rows else 0,
+                "default_radius_miles": default_radius_miles,
+                "min_full_matches": min_full_matches,
+                "pinned": True,
+            }
+
+        inner, params, selected = self._scoped_select(
+            city=city, state=state, name=None,
+            near=(origin[0], origin[1], widen_radius_miles), origin=origin,
+            prefs=prefs, filters=filters,
+        )
+        count_sql = (
+            f"SELECT COUNT(*) FROM ({inner}) s"
+            " WHERE (s.distance_miles <= %s + 1e-6 OR s.distance_miles IS NULL)"
+            f" AND {self._full_fit(selected)}"
+        )
+        async with self.con.cursor() as cur:
+            await cur.execute(count_sql, [*params, default_radius_miles])
+            full_match_count = (await cur.fetchone())[0]
+
+        widened = full_match_count < min_full_matches
+        radius_miles = widen_radius_miles if widened else default_radius_miles
+        rows = await self.list_scoped(
+            near=(origin[0], origin[1], radius_miles), city=city, state=state,
+            sort=sort, prefs=prefs, limit=limit, offset=offset, **filters,
+        )
+        return rows, {
+            "origin": {"lat": origin[0], "lon": origin[1]},
+            "radius_miles": radius_miles,
+            "auto": True,
+            "widened": widened,
+            "full_match_count": full_match_count,
+            "unmapped_count": rows[0].get("unmapped_count") if rows else 0,
+            "default_radius_miles": default_radius_miles,
+            "min_full_matches": min_full_matches,
+        }
 
     async def list_by_zip(
         self, zip_code: str, limit: int, offset: int, **filters

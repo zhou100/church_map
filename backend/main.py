@@ -62,6 +62,14 @@ app.add_middleware(
     allow_origin_regex=ALLOWED_ORIGIN_REGEX,
     allow_methods=["*"],
     allow_headers=["*"],
+    # The list's effective search circle travels in these headers (#156);
+    # expose them when the frontend is configured to call another origin.
+    expose_headers=[
+        "X-Search-Scope", "X-Search-Radius-Miles", "X-Search-Widened",
+        "X-Search-Default-Radius-Miles", "X-Search-Full-Matches",
+        "X-Search-Min-Full-Matches", "X-Search-Origin-Lat", "X-Search-Origin-Lon",
+        "X-Search-Unmapped-Count",
+    ],
 )
 
 

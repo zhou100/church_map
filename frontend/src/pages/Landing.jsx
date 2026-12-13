@@ -9,6 +9,7 @@ import { detectLocation, getStats, listChurches } from '../api/client'
 import {
   cityLanguageChips,
   fitReason,
+  hasPriorityPreferences,
   hasWebsiteProfile,
   isStartingPoint,
   kidsProgramUnknownNote,
@@ -107,7 +108,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
       setPendingKey(step.key)
       const ranked = hasPreferences(requestPrefs)
       listChurches(
-        { type: 'location', city: place.city, state: place.state },
+        { type: 'location', city: place.city, state: place.state, autoRadius: true },
         { limit: PREVIEW_LIMIT, sort: ranked ? 'for_you' : 'starting_point', prefs: ranked ? requestPrefs : null, signal: ctrl.signal },
       )
         .then(data => {
@@ -210,7 +211,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
     city: preview.city,
     limit: PREVIEW_LIMIT,
     eligible: isStartingPoint,
-    ranked: hasPreferences(prefs) && loadedKey === wantKey,
+    ranked: hasPriorityPreferences(prefs) && loadedKey === wantKey,
   })
   const forYou = hasPreferences(prefs) && !zeroMatch
 

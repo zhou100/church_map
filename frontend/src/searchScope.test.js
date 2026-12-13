@@ -4,26 +4,60 @@ import { test } from 'node:test'
 import { fitScore } from './churchProfile.js'
 import { takeSearchPrefetch } from './api/client.js'
 import {
-  EMPTY_RESULTS, apiRequest, failPage, loadSnapshot, mergePage, originLabel, paramsFromQuery,
+  DEFAULT_RADIUS_MILES, EMPTY_RESULTS, NEARBY_MILES, apiRequest, failPage, loadSnapshot, mergePage, originLabel, paramsFromQuery,
   prefetchFirstPage, queryFromParams, queryKey, resolveSort, saveSnapshot,
 } from './searchScope.js'
 
 const prefs = { languages: ['Korean'], worship: [], kids: false }
 const page = (from, n, total) => Array.from({ length: n }, (_, i) => ({ id: from + i, total_count: total }))
 
-test('a city opens as the city, measured from its approximate center', () => {
+test('a city opens as the automatic local search around its approximate center', () => {
   const query = queryFromParams(new URLSearchParams('city=Oakland&state=CA'))
   assert.equal(query.scope.kind, 'city')
   assert.equal(resolveSort(query, { languages: [], worship: [], kids: false }), 'distance')
   assert.equal(originLabel(query), 'the approximate center of Oakland')
-  // A known visitor location doesn't change how a city is measured (one
-  // cacheable URL per city); it is offered as a center for nearby cities.
+  const search = apiRequest(query, { languages: [], worship: [], kids: false }).search
+  assert.equal(search.autoRadius, true)
+  assert.equal(search.radiusMiles, undefined)
+  assert.equal(search.lat, undefined)
+  // "Near me" carries the visitor's coordinates, so the same automatic
+  // radius starts from their location instead of the city center.
   const withYou = queryFromParams(new URLSearchParams('city=Oakland&state=CA&lat=37.8&lon=-122.2'))
   assert.equal(withYou.scope.kind, 'city')
-  assert.equal(originLabel(withYou), 'the approximate center of Oakland')
-  assert.equal(apiRequest(withYou, prefs).options.origin, undefined)
-  const circle = queryFromParams(new URLSearchParams('city=Oakland&state=CA&near=1&clat=37.8&clon=-122.2&center=you&miles=10'))
+  assert.equal(originLabel(withYou), 'your approximate location')
+  assert.deepEqual(
+    (({ lat, lon, autoRadius }) => ({ lat, lon, autoRadius }))(apiRequest(withYou, prefs).search),
+    { lat: 37.8, lon: -122.2, autoRadius: true },
+  )
+  const circle = queryFromParams(new URLSearchParams('city=Oakland&state=CA&lat=37.8&lon=-122.2&near=1&center=you&miles=15'))
   assert.equal(originLabel(circle), 'your approximate location')
+})
+
+test('the radius starts at 15 and only an explicit choice locks another one', () => {
+  assert.equal(DEFAULT_RADIUS_MILES, 15)
+  assert.deepEqual(NEARBY_MILES, [5, 10, 15, 25, 50])
+  // A malformed or missing explicit distance falls back to 15, never 10.
+  for (const qs of [
+    'city=A&state=ZZ&near=1',
+    'city=A&state=ZZ&near=1&miles=7',
+    'city=A&state=ZZ&near=1&miles=15',
+  ]) {
+    const query = queryFromParams(new URLSearchParams(qs))
+    assert.equal(query.scope.kind, 'nearby')
+    assert.equal(query.scope.miles, 15, qs)
+    assert.equal(apiRequest(query, prefs).search.radiusMiles, 15)
+  }
+  const auto = queryFromParams(new URLSearchParams('city=A&state=ZZ'))
+  const locked = queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&miles=15'))
+  assert.notEqual(queryKey(auto, prefs), queryKey(locked, prefs))
+  // The server resolves a city center itself, so an explicit radius needs no
+  // second lookup and no coordinates in the URL.
+  const cityCenter = queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&center=city&miles=25'))
+  assert.equal(cityCenter.scope.center, null)
+  const request = apiRequest(cityCenter, prefs).search
+  assert.equal(request.radiusMiles, 25)
+  assert.equal(request.lat, undefined)
+  assert.equal(request.city, 'A')
 })
 
 test('For you turns on by itself with saved preferences; a chosen sort sticks', () => {
@@ -35,7 +69,10 @@ test('For you turns on by itself with saved preferences; a chosen sort sticks', 
   // The visitor picked Nearest: saved preferences no longer override it.
   const chosen = queryFromParams(new URLSearchParams('city=Oakland&state=CA&sort=nearest'))
   assert.equal(resolveSort(chosen, prefs), 'distance')
-  assert.equal(apiRequest(chosen, prefs).options.prefs, null)
+  // Nearest still orders by distance, but the automatic radius count uses
+  // the same selected preferences as For you so toggling sort can't move it.
+  assert.deepEqual(apiRequest(chosen, prefs).options.prefs, prefs)
+  assert.equal(apiRequest(chosen, { languages: [], worship: [], kids: false }).options.prefs, null)
   // A name search keeps best match unless For you is picked.
   assert.equal(resolveSort(queryFromParams(new URLSearchParams('name=Grace')), prefs), 'relevance')
   // Auto and an explicit pick of the same order are the same list.
@@ -64,21 +101,39 @@ test('scope, center, distance and sort survive the URL', () => {
     'city=Oakland&state=CA&sort=nearest',
     'city=Oakland&state=CA&lat=37.8&lon=-122.2&sort=for_you',
     'city=Oakland&state=CA&near=1&clat=37.8&clon=-122.27&center=city&miles=25',
+    'city=Oakland&state=CA&near=1&center=city&miles=15',
     'name=Grace&sort=for_you',
   ]) {
     assert.equal(paramsFromQuery(queryFromParams(new URLSearchParams(qs))).toString(), new URLSearchParams(qs).toString())
   }
-  // A malformed circle falls back to the city, never to a default radius.
-  assert.equal(queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&clat=nan')).scope.kind, 'city')
-  assert.equal(queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&clat=1&clon=2&miles=7')).scope.miles, 10)
+  // A malformed city-center circle has no coordinates; the server falls back
+  // to the city's approximate center. A "you" circle without coordinates
+  // falls back to the automatic local search.
+  assert.equal(queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&clat=nan')).scope.center, null)
+  assert.equal(queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&center=you')).scope.kind, 'city')
+  assert.equal(queryFromParams(new URLSearchParams('city=A&state=ZZ&near=1&clat=1&clon=2&miles=7')).scope.miles, 15)
 })
 
-test('preferences only change the list while For you ranks it', () => {
+test('preferences change a location list but not a name list', () => {
+  // Location: the automatic 15/25-mile choice counts full matches, so a
+  // preference edit is a different list even while Nearest orders it.
   const query = queryFromParams(new URLSearchParams('city=A&state=ZZ&sort=nearest'))
-  assert.equal(queryKey(query, prefs), queryKey(query, { ...prefs, kids: true }))
+  assert.notEqual(queryKey(query, prefs), queryKey(query, { ...prefs, kids: true }))
   const forYou = { ...query, sort: 'forYou' }
   assert.notEqual(queryKey(forYou, prefs), queryKey(forYou, { ...prefs, kids: true }))
   assert.equal(queryKey(forYou, prefs), queryKey(forYou, { ...prefs, languages: ['korean'] }))
+  // A name search has no radius, so preferences don't change its list.
+  const name = queryFromParams(new URLSearchParams('name=Grace&sort=nearest'))
+  assert.equal(queryKey(name, prefs), queryKey(name, { ...prefs, kids: true }))
+})
+
+test('later pages pin the radius page one chose', () => {
+  const query = queryFromParams(new URLSearchParams('city=A&state=ZZ'))
+  const first = apiRequest(query, prefs).search
+  assert.equal(first.autoRadiusMiles, undefined)
+  const later = apiRequest(query, prefs, { pinnedRadius: 25 }).search
+  assert.equal(later.autoRadius, true)
+  assert.equal(later.autoRadiusMiles, 25)
 })
 
 test('pages append in order without repeats and stop at the total', () => {

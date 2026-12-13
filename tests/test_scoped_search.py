@@ -28,7 +28,12 @@ def test_bad_scope_requests_fail_before_database_access():
     for query, status in [
         ("city=A&state=ZZ&lat=1", 400),
         ("city=A&state=ZZ&lat=1&lon=2", 400),
-        ("city=A&state=ZZ&radius_miles=5", 400),
+        ("radius_miles=5", 400),
+        ("auto_radius=1", 400),
+        ("auto_radius_miles=25", 400),
+        ("city=A&state=ZZ&auto_radius=1&radius_miles=15", 400),
+        ("city=A&state=ZZ&auto_radius=1&sort=default", 400),
+        ("city=A&state=ZZ&radius_miles=75", 422),
         ("city=A&state=ZZ&sort=closest", 400),
         ("city=A&state=ZZ&sort=for_you&prefer_worship=loud", 400),
         ("city=A&state=ZZ&sort=for_you&prefer_language=" + "x" * 41, 400),
@@ -152,9 +157,12 @@ def test_for_you_ranks_the_whole_scope_before_paging():
         kwargs = dict(city="Scopeville", state="ZZ", origin=(0.0, -140.0), sort="for_you",
                       prefs={"languages": ["vietnamese"], "worship": ["liturgical"], "kids": False})
         first = await repo.list_scoped(limit=20, offset=0, **kwargs)
-        # Two answers beat one; evidence beats distance; completeness breaks ties.
-        assert [r["name"] for r in first[:3]] == ["fy unmapped match", "fy verified match", "fy summary only"]
-        assert first[1]["id"] == match
+        # #156: the selected language outranks everything else. Both language
+        # matches come first; the verified one has a distance and the
+        # unmapped one does not. Worship and a closer non-match wait below.
+        assert [r["name"] for r in first[:3]] == [
+            "fy verified match", "fy unmapped match", "fy name guess"]
+        assert first[0]["id"] == match
         # Unknown is not "no": nothing is filtered, and the name guess scores 0.
         assert first[0]["total_count"] == 28
         whole = await all_pages(repo, 20, **kwargs)
