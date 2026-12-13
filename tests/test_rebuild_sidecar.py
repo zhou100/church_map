@@ -4,7 +4,9 @@ These tests stage a throwaway checkout and a throwaway private store; they never
 touch the real Drive store, the real sidecar or the real checkout state. They
 exercise the staging half of rebuild_sidecar.sh (seed links in place, snapshot
 install, optional state copy, dry run, seed-rebuild branch) and the delegation
-and empty-sidecar messages.
+and empty-sidecar messages. The state-tree copy tests also cover the retry and
+final-failure paths used for a Google Drive File Provider that intermittently
+returns EINTR while it hydrates a placeholder.
 """
 from __future__ import annotations
 
@@ -143,6 +145,52 @@ def _run(repo: Path, *args: str, env=None, script: Path | None = None):
     )
 
 
+def _failing_cp(tmp_path: Path, *, fail_first: int = 0, fail_all: bool = False) -> Path:
+    """A `cp` stub that fails copies into a restored tree, like a Drive EINTR.
+
+    rebuild_sidecar.sh must retry a transient File Provider error instead of
+    aborting the whole restore. The stub fails only copies whose destination is
+    inside returns/outbox/exports; seed and manifest staging still uses the real
+    cp, so a failure here is attributable to the tree copy.
+    """
+    real_cp = shutil.which("cp")
+    assert real_cp, "the test host has no cp"
+    bindir = tmp_path / "stub-bin"
+    bindir.mkdir()
+    counter = tmp_path / "cp-calls"
+    limit = "always" if fail_all else str(fail_first)
+    _write_exec(
+        bindir / "cp",
+        f"""#!/bin/sh
+last=""
+for arg in "$@"; do last="$arg"; done
+case "$last" in
+  */returns/*|*/outbox/*|*/exports/*) ;;
+  *) exec {shlex.quote(real_cp)} "$@" ;;
+esac
+n=0
+[ -f {shlex.quote(str(counter))} ] && n=$(cat {shlex.quote(str(counter))})
+n=$((n + 1))
+printf '%s\\n' "$n" > {shlex.quote(str(counter))}
+if [ "{limit}" = always ] || [ "$n" -le "{limit}" ]; then
+  echo "cp: Interrupted system call" >&2
+  exit 1
+fi
+exec {shlex.quote(real_cp)} "$@"
+""",
+    )
+    return bindir
+
+
+def _copy_env(tmp_path: Path, bindir: Path, attempts: str = "4"):
+    return _env(
+        tmp_path,
+        PATH=f"{bindir}:/usr/bin:/bin:/usr/sbin:/sbin",
+        CHURCHMAP_COPY_ATTEMPTS=attempts,
+        CHURCHMAP_COPY_RETRY_DELAY="0",
+    )
+
+
 def test_stages_store_in_place_and_installs_snapshot(tmp_path):
     repo, store = _repo(tmp_path), _store(tmp_path)
     proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
@@ -238,6 +286,71 @@ def test_optional_state_trees_are_copied(tmp_path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert (repo / "muse_handoff" / "returns" / "received.csv").is_file()
     assert (repo / "muse_handoff" / "returns" / "recheck" / "history.csv").is_file()
+
+
+def test_transient_tree_copy_error_is_retried_and_logged(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    returns = store / "124-analytics" / "returns"
+    returns.mkdir()
+    (returns / "results_A.csv").write_text("church_id\n1\n", encoding="utf-8")
+    bindir = _failing_cp(tmp_path, fail_first=2)
+
+    proc = _run(repo, "--from", str(store), "--no-build",
+                env=_copy_env(tmp_path, bindir))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    restored = repo / "muse_handoff" / "returns" / "results_A.csv"
+    assert restored.read_text(encoding="utf-8") == "church_id\n1\n"
+    assert "retrying in 0s" in proc.stderr
+    assert not list(restored.parent.glob(".churchmap-copy*"))
+
+    log = (store / "rebuild_sidecar.log").read_text(encoding="utf-8")
+    assert "=== rebuild started: target=" in log
+    assert "copy muse_handoff/returns: 1 files from " in log
+    assert "copying muse_handoff/returns/results_A.csv failed (attempt 1/4)" in log
+    assert "copied muse_handoff/returns: 1 copied, 0 kept, 1 listed" in log
+    assert "result: ok (state staged; --no-build)" in log
+
+
+def test_tree_copy_failure_names_the_tree_and_is_logged(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    returns = store / "124-analytics" / "returns"
+    returns.mkdir()
+    (returns / "results_A.csv").write_text("church_id\n1\n", encoding="utf-8")
+    bindir = _failing_cp(tmp_path, fail_all=True)
+
+    proc = _run(repo, "--from", str(store), "--no-build",
+                env=_copy_env(tmp_path, bindir, attempts="2"))
+    assert proc.returncode == 1
+    assert proc.stderr.count("could not copy the muse_handoff/returns tree") == 1
+    assert "results_A.csv" in proc.stderr
+    assert "rebuild_sidecar.log" in proc.stderr
+    # No partial tree file, no half-installed snapshot.
+    assert not (repo / "muse_handoff" / "returns" / "results_A.csv").exists()
+    assert not list((repo / "muse_handoff" / "returns").glob(".churchmap-copy*"))
+    assert not (repo / "holyhub.db").exists()
+
+    log = (store / "rebuild_sidecar.log").read_text(encoding="utf-8")
+    assert "Interrupted system call" in log
+    assert "result: failed: could not copy the muse_handoff/returns tree" in log
+
+
+def test_truncated_existing_tree_file_is_replaced(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    returns = store / "124-analytics" / "returns"
+    returns.mkdir()
+    (returns / "results_A.csv").write_text("church_id\n1\n2\n", encoding="utf-8")
+    dst = repo / "muse_handoff" / "returns" / "results_A.csv"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text("church_id\n", encoding="utf-8")  # cut short by an earlier kill
+
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert dst.read_text(encoding="utf-8") == "church_id\n1\n2\n"
+    assert "does not match the store copy" in proc.stderr
+
+    again = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "copied muse_handoff/returns (0 of 1 files; 1 already present)" in again.stdout
 
 
 def test_build_seeds_runs_when_returns_exist(tmp_path):

@@ -28,6 +28,14 @@
 #   6. loads raw.churches and runs dbt build --full-refresh over the cluster's
 #      Unix socket (CHURCHMAP_PG_SOCKET, port 5433, never TCP).
 #
+# Steps 2-4 read from the Google Drive File Provider when
+# CHURCHMAP_PRIVATE_DIR is under ~/Library/CloudStorage/. That mount returns
+# EINTR ("Interrupted system call") on an occasional stat/readdir/read while it
+# hydrates a placeholder, so every copy is retried per file (see copy_one) and
+# each step and the final result are appended to $PRIVATE/rebuild_sidecar.log.
+# CHURCHMAP_COPY_ATTEMPTS (default 6) and CHURCHMAP_COPY_RETRY_DELAY (default 2
+# seconds) tune the retries.
+#
 # It is idempotent: a second run keeps the same seed links and snapshot and
 # rebuilds the same sidecar. It never copies a Postgres dump and never prints a
 # secret value. The store's built seeds are used as they are; --rebuild-seeds
@@ -37,6 +45,7 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ARGS=("$@")
 FROM=""
 DRY_RUN=0
 FORCE=0
@@ -61,9 +70,18 @@ while (($#)); do
     esac
 done
 
-say() { printf '%s\n' "$*"; }
-warn() { printf 'rebuild: %s\n' "$*" >&2; }
-die() { printf 'rebuild: %s\n' "$*" >&2; exit 1; }
+# LOG is set below once the private store is known. Until then log_line is a
+# no-op; every say/warn/die after that is mirrored into rebuild_sidecar.log so
+# the owner can see the steps, not just the last stderr line.
+LOG=""
+log_line() {
+    [[ -n $LOG ]] || return 0
+    printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >>"$LOG" 2>/dev/null || true
+}
+log_result() { log_line "result: $*"; }
+say() { printf '%s\n' "$*"; log_line "$*"; }
+warn() { printf 'rebuild: %s\n' "$*" >&2; log_line "warn: $*"; }
+die() { printf 'rebuild: %s\n' "$*" >&2; log_line "result: failed: $*"; exit 1; }
 
 # --- configuration, in the same order as intake_cycle.sh -------------------
 # No value is printed. env.local and publish.env may be absent.
@@ -90,6 +108,11 @@ if [[ -z $PRIVATE || ! -d $PRIVATE ]]; then
     die "private store not found: ${PRIVATE:-<unset>} (set CHURCHMAP_PRIVATE_DIR in ~/.config/churchmap/intake.env or pass --from DIR)"
 fi
 
+LOG="$PRIVATE/rebuild_sidecar.log"
+mkdir -p "$PRIVATE" 2>/dev/null || true
+log_line "=== rebuild started: target=$REPO store=$PRIVATE argv=${ARGS[*]:-} ==="
+say "rebuild: detailed step output goes to $LOG"
+
 # dbt reads analytics/dbt/seeds (a project path, not an env var), and build_seeds
 # writes the tracked muse_manifest.csv / dedup_candidates.csv there. The five
 # private seeds are gitignored, so they are linked from the store into that dir
@@ -103,10 +126,6 @@ REGISTRY="$CHURCHMAP_REGISTRY_DIR"
 say "rebuild: private store is $PRIVATE"
 say "rebuild: private seeds are used in place from $STORE_SEEDS (linked into $DEFAULT_SEEDS)"
 say "rebuild: registries are in place at $REGISTRY"
-
-LOG="$PRIVATE/rebuild_sidecar.log"
-mkdir -p "$PRIVATE" 2>/dev/null || true
-say "rebuild: detailed step output goes to $LOG"
 
 PY="$REPO/analytics/.venv/bin/python"
 DBT="$REPO/analytics/.venv/bin/dbt"
@@ -131,6 +150,102 @@ PY
     else
         sha256sum "$1" | awk '{print $1}'
     fi
+}
+
+# --- robust copies out of a Google Drive File Provider ----------------------
+# A folder under ~/Library/CloudStorage/GoogleDrive-*/ is a File Provider mount,
+# not a local disk. While it hydrates a placeholder an occasional stat, readdir
+# or read fails with EINTR, and a file can stay unread for a few seconds. The
+# stock /usr/bin/rsync (openrsync) aborts the whole transfer on the first such
+# error, and its -a finish (temp file plus utimensat) then prints a second,
+# misleading error. So the state trees are copied one file at a time:
+#   * the source is only ever read, never written;
+#   * a local destination is staged as .churchmap-copy.* and renamed, so an
+#     interrupted copy cannot leave a truncated file in the tree;
+#   * a destination inside a Drive path is written in place, with no temp file
+#     and no mtime from the source (utimensat there can fail on its own);
+#   * every attempt is logged, and an existing file is kept only when its size
+#     already matches, so a resumed run repairs a partial copy.
+COPY_ATTEMPTS="${CHURCHMAP_COPY_ATTEMPTS:-6}"
+COPY_RETRY_DELAY="${CHURCHMAP_COPY_RETRY_DELAY:-2}"
+[[ $COPY_ATTEMPTS =~ ^[1-9][0-9]*$ ]] || COPY_ATTEMPTS=6
+[[ $COPY_RETRY_DELAY =~ ^[0-9]+$ ]] || COPY_RETRY_DELAY=2
+
+retry_sleep() {
+    local secs=$1
+    if ((secs > 0)); then
+        sleep "$secs"
+    fi
+}
+
+is_drive_path() {
+    case "$1" in
+        */Library/CloudStorage/GoogleDrive-*) return 0 ;;
+        */Volumes/GoogleDrive*) return 0 ;;
+        */My\ Drive/*) return 0 ;;
+    esac
+    return 1
+}
+
+file_size() {
+    if [[ ${OSTYPE:-} == darwin* ]]; then
+        stat -f %z "$1" 2>/dev/null
+    else
+        stat -c %s "$1" 2>/dev/null
+    fi
+}
+
+# copy_one SRC DST LABEL [MODE]: copy one regular file, retrying transient File
+# Provider errors, then optionally chmod it. Returns non-zero after
+# COPY_ATTEMPTS failed attempts.
+copy_one() {
+    local src=$1 dst=$2 label=$3 mode=${4:-} attempt tmp dir delay
+    dir="$(dirname "$dst")"
+    mkdir -p "$dir" 2>>"$LOG" || { warn "could not create $dir for $label"; return 1; }
+    for ((attempt = 1; attempt <= COPY_ATTEMPTS; attempt++)); do
+        if is_drive_path "$dst"; then
+            if cp -f "$src" "$dst" 2>>"$LOG"; then
+                [[ -z $mode ]] || chmod "$mode" "$dst" 2>/dev/null || true
+                return 0
+            fi
+        else
+            tmp="$dir/.churchmap-copy.$$.$RANDOM"
+            if cp -f "$src" "$tmp" 2>>"$LOG" && mv -f "$tmp" "$dst" 2>>"$LOG"; then
+                [[ -z $mode ]] || chmod "$mode" "$dst" 2>/dev/null || true
+                return 0
+            fi
+            rm -f "$tmp" 2>/dev/null || true
+        fi
+        if ((attempt < COPY_ATTEMPTS)); then
+            delay=$((COPY_RETRY_DELAY * attempt))
+            warn "copying $label failed (attempt $attempt/$COPY_ATTEMPTS); retrying in ${delay}s"
+            retry_sleep "$delay"
+        fi
+    done
+    return 1
+}
+
+count_nul() {
+    tr -dc '\000' <"$1" | wc -c | tr -d ' '
+}
+
+# list_tree_files SRC LIST LABEL: write the tree's regular files (NUL
+# separated, no dumps) to LIST, retrying a walk interrupted by the File
+# Provider.
+list_tree_files() {
+    local src=$1 list=$2 label=$3 attempt delay
+    for ((attempt = 1; attempt <= COPY_ATTEMPTS; attempt++)); do
+        if find "$src" -type f ! -name '*.dump' ! -name '*.sql' -print0 \
+                >"$list" 2>>"$LOG"; then
+            return 0
+        fi
+        if ((attempt < COPY_ATTEMPTS)); then
+            delay=$((COPY_RETRY_DELAY * attempt))
+            warn "listing the $label tree failed (attempt $attempt/$COPY_ATTEMPTS); retrying in ${delay}s"
+            retry_sleep "$delay"
+        fi
+    done
+    return 1
 }
 
 # --- required private seeds -------------------------------------------------
@@ -178,6 +293,7 @@ with open(sys.argv[1], encoding="utf-8") as fh:
             if ((DRY_RUN)); then
                 say "rebuild: would restore the SQLite snapshot from R2 ($r2_sha)"
                 say "rebuild: dry run complete; nothing was written"
+                log_result "ok (dry run)"
                 exit 0
             fi
             say "rebuild: restoring the SQLite snapshot from R2"
@@ -202,9 +318,9 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     want_bytes="$("$PY_ANY" -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     print(json.load(fh).get("bytes", ""))' "$receipt" 2>/dev/null || true)"
-    got_bytes="$(wc -c <"$db" | tr -d ' ')"
+    got_bytes="$(file_size "$db")"
     if [[ -n $want_bytes && $want_bytes != "$got_bytes" ]]; then
-        warn "snapshot size $got_bytes does not match the receipt ($want_bytes): $db"
+        warn "snapshot size ${got_bytes:-unknown} does not match the receipt ($want_bytes): $db"
         return 1
     fi
     got_sha="$(file_sha "$db")"
@@ -214,6 +330,22 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     fi
     say "rebuild: snapshot receipt verified ($got_sha, $got_bytes bytes)"
     return 0
+}
+
+# Re-check the file just installed from the store: a File Provider EINTR during
+# the copy must never become a truncated raw.churches source.
+verify_installed_snapshot() {
+    local receipt="${SNAPSHOT%.db}.json" want got
+    [[ -f $receipt && -n $PY_ANY ]] || return 0
+    want="$("$PY_ANY" -c 'import json,sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    print(json.load(fh).get("sha256", ""))' "$receipt" 2>/dev/null || true)"
+    [[ -n $want ]] || return 0
+    got="$(file_sha "$REPO/holyhub.db")"
+    if [[ $want != "$got" ]]; then
+        die "the installed holyhub.db does not match the store receipt (sha256 $got != $want); the Drive copy was incomplete; see $LOG"
+    fi
+    say "rebuild: installed holyhub.db matches the store receipt"
 }
 
 # --- install the private seeds for dbt --------------------------------------
@@ -241,7 +373,8 @@ link_private_seeds() {
             fi
         elif [[ -e $dst ]]; then
             if ((FORCE)); then
-                cp -p "$src" "$dst"
+                copy_one "$src" "$dst" "analytics/dbt/seeds/$name" 600 \
+                    || die "could not replace $dst from the store after $COPY_ATTEMPTS attempts; see $LOG"
                 say "rebuild: replaced analytics/dbt/seeds/$name"
             else
                 say "rebuild: kept the existing analytics/dbt/seeds/$name (use --force to replace)"
@@ -272,37 +405,75 @@ adopt_manifest() {
         say "rebuild: would adopt the store's muse_manifest.csv ($src_rows lines)"
         return 0
     fi
-    cp "$src" "$dst" || die "could not install $src as $dst"
+    copy_one "$src" "$dst" "muse_manifest.csv" \
+        || die "could not install $src as $dst after $COPY_ATTEMPTS attempts; see $LOG"
     say "rebuild: adopted the store's muse_manifest.csv ($src_rows lines)"
 }
 
 # --- optional local-only state trees ---------------------------------------
 copy_state_tree() {
-    local rel=$1 src="" base dst files
+    local rel=$1 src="" base dst list count=0 copied=0 skipped=0 file target relpath want got
+    local -a failed=()
     for base in "$PRIVATE/124-analytics/$rel" "$PRIVATE/124-analytics/${rel##*/}" "$PRIVATE/$rel"; do
         if [[ -d $base ]]; then
             src="$base"
             break
         fi
     done
-    [[ -n $src ]] || return 0
-    dst="$REPO/$rel"
-    files="$(find "$src" -type f ! -name '*.dump' ! -name '*.sql' | wc -l | tr -d ' ')"
-    if ((DRY_RUN)); then
-        say "rebuild: would copy $rel ($files files) from $src"
+    if [[ -z $src ]]; then
+        say "rebuild: no $rel tree in the store; nothing to restore"
         return 0
     fi
-    mkdir -p "$dst"
-    local args=(-a --exclude '*.dump' --exclude '*.sql')
-    if ((FORCE == 0)); then
-        args+=(--ignore-existing)
+    dst="$REPO/$rel"
+    list="$(mktemp "${TMPDIR:-/tmp}/churchmap-copy.XXXXXX")" \
+        || die "could not create a file list for the $rel tree (set TMPDIR to a writable directory)"
+    if ! list_tree_files "$src" "$list" "$rel"; then
+        rm -f "$list"
+        die "could not read the $rel tree from $src after $COPY_ATTEMPTS attempts; Google Drive may still be downloading it (open the folder in Finder, then rerun); see $LOG"
     fi
-    if command -v rsync >/dev/null 2>&1; then
-        rsync "${args[@]}" "$src/" "$dst/" >>"$LOG" 2>&1 || die "rsync failed for $rel; see $LOG"
-    else
-        cp -R "$src/." "$dst/" 2>>"$LOG" || die "copy failed for $rel; see $LOG"
+    count="$(count_nul "$list")"
+    if ((DRY_RUN)); then
+        say "rebuild: would copy $rel ($count files) from $src"
+        rm -f "$list"
+        return 0
     fi
-    say "rebuild: copied $rel ($files files) from the store"
+    log_line "copy $rel: $count files from $src to $dst"
+    if ((count > 0)); then
+        say "rebuild: copying $rel ($count files) from the store"
+    fi
+    if ! mkdir -p "$dst" 2>>"$LOG"; then
+        rm -f "$list"
+        die "could not create $dst for the $rel tree; see $LOG"
+    fi
+    if [[ $src != "$dst" ]]; then
+        while IFS= read -r -d '' file; do
+            relpath="${file#"$src"/}"
+            target="$dst/$relpath"
+            if [[ -e $target || -L $target ]] && ((FORCE == 0)); then
+                want="$(file_size "$file")"
+                got="$(file_size "$target")"
+                if [[ -n $want && $want == "$got" ]]; then
+                    skipped=$((skipped + 1))
+                    continue
+                fi
+                warn "existing $rel/$relpath does not match the store copy (size ${got:-unknown} vs ${want:-unknown}); replacing it"
+            fi
+            if copy_one "$file" "$target" "$rel/$relpath" 600; then
+                copied=$((copied + 1))
+                if ((copied % 100 == 0)); then
+                    log_line "copy $rel: $copied/$count files"
+                fi
+            else
+                failed+=("$relpath")
+            fi
+        done <"$list"
+    fi
+    rm -f "$list"
+    if ((${#failed[@]})); then
+        die "could not copy the $rel tree from $src: ${#failed[@]} of $count file(s) failed after $COPY_ATTEMPTS attempts (first: ${failed[0]}); the tree is incomplete; see $LOG"
+    fi
+    say "rebuild: copied $rel ($copied of $count files; $skipped already present) from the store"
+    log_line "copied $rel: $copied copied, $skipped kept, $count listed"
 }
 
 if ! verify_snapshot "$SNAPSHOT"; then
@@ -323,24 +494,23 @@ elif [[ -f $REPO/holyhub.db ]] && cmp -s "$SNAPSHOT" "$REPO/holyhub.db"; then
 elif [[ -f $REPO/holyhub.db ]] && ((FORCE == 0)); then
     say "rebuild: kept the existing holyhub.db (pass --force to adopt the store snapshot)"
 else
-    if cp "$SNAPSHOT" "$REPO/holyhub.db.tmp.$$" \
-            && mv -f "$REPO/holyhub.db.tmp.$$" "$REPO/holyhub.db"; then
-        say "rebuild: installed $SNAPSHOT as $REPO/holyhub.db"
-    else
-        rm -f "$REPO/holyhub.db.tmp.$$"
-        die "could not install $SNAPSHOT as $REPO/holyhub.db"
-    fi
+    copy_one "$SNAPSHOT" "$REPO/holyhub.db" "holyhub.db" 600 \
+        || die "could not copy the Churches snapshot $SNAPSHOT to $REPO/holyhub.db after $COPY_ATTEMPTS attempts; see $LOG"
+    verify_installed_snapshot
+    say "rebuild: installed $SNAPSHOT as $REPO/holyhub.db"
 fi
 
 if ((BUILD == 0)); then
     say "rebuild: --no-build; Postgres and dbt were not run"
     if ((DRY_RUN)); then say "rebuild: dry run complete; nothing was written"; fi
+    log_result "ok (state staged; --no-build)"
     exit 0
 fi
 
 if ((DRY_RUN)); then
     say "rebuild: would load raw.churches and run dbt build --full-refresh"
     say "rebuild: dry run complete; nothing was written"
+    log_result "ok (dry run)"
     exit 0
 fi
 
@@ -387,6 +557,7 @@ fi
 
 if ((NO_DB)); then
     say "rebuild: --no-db; Postgres and dbt were not run"
+    log_result "ok (seeds rebuilt; --no-db)"
     exit 0
 fi
 
@@ -464,3 +635,4 @@ dbt_build() {
 }
 dbt_build >>"$LOG" 2>&1 || die "dbt build failed; see $LOG"
 say "rebuild: sidecar ready; next run $REPO/muse_handoff/intake_cycle.sh"
+log_result "ok (sidecar rebuilt; next run $REPO/muse_handoff/intake_cycle.sh)"
