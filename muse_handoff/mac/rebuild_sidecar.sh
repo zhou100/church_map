@@ -308,23 +308,53 @@ if [[ -z $SNAPSHOT ]]; then
     die "no Churches snapshot found (looked for 124-analytics/churches-snapshot.db in $PRIVATE and $REPO/holyhub.db); ask the desktop to put one in the private store, or restore it from R2"
 fi
 
+# Print the snapshot receipt's byte count and SHA-256, or fail when the receipt
+# cannot be parsed or does not carry both fields in a usable form. Callers must
+# treat a failure as "not verified", never as "nothing to check".
+snapshot_receipt_fields() {
+    local receipt=$1
+    [[ -n $PY_ANY ]] || return 1
+    "$PY_ANY" - "$receipt" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception:
+    raise SystemExit(1)
+
+if not isinstance(data, dict):
+    raise SystemExit(1)
+sha = data.get("sha256")
+size = data.get("bytes")
+if not isinstance(sha, str) or len(sha) != 64 \
+        or any(c not in "0123456789abcdefABCDEF" for c in sha):
+    raise SystemExit(1)
+if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+    raise SystemExit(1)
+print(size)
+print(sha.lower())
+PY
+}
+
 verify_snapshot() {
-    local db=$1 receipt="${1%.db}.json" want_sha want_bytes got_sha got_bytes
+    local db=$1 receipt="${1%.db}.json" want_sha want_bytes got_sha got_bytes fields
     [[ -f $receipt ]] || { warn "no receipt next to $db; using it as-is"; return 0; }
     [[ -n $PY_ANY ]] || { warn "no Python to verify $receipt; using $db as-is"; return 0; }
-    want_sha="$("$PY_ANY" -c 'import json,sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    print(json.load(fh).get("sha256", ""))' "$receipt" 2>/dev/null || true)"
-    want_bytes="$("$PY_ANY" -c 'import json,sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    print(json.load(fh).get("bytes", ""))' "$receipt" 2>/dev/null || true)"
+    if ! fields="$(snapshot_receipt_fields "$receipt")"; then
+        warn "snapshot receipt is malformed (need numeric bytes and a 64-character sha256): $receipt"
+        return 1
+    fi
+    want_bytes="${fields%%$'\n'*}"
+    want_sha="${fields#*$'\n'}"
     got_bytes="$(file_size "$db")"
-    if [[ -n $want_bytes && $want_bytes != "$got_bytes" ]]; then
+    if [[ $want_bytes != "$got_bytes" ]]; then
         warn "snapshot size ${got_bytes:-unknown} does not match the receipt ($want_bytes): $db"
         return 1
     fi
     got_sha="$(file_sha "$db")"
-    if [[ -n $want_sha && $want_sha != "$got_sha" ]]; then
+    if [[ $want_sha != "$got_sha" ]]; then
         warn "snapshot sha256 does not match the receipt: $db"
         return 1
     fi
@@ -335,15 +365,19 @@ with open(sys.argv[1], encoding="utf-8") as fh:
 # Re-check the file just installed from the store: a File Provider EINTR during
 # the copy must never become a truncated raw.churches source.
 verify_installed_snapshot() {
-    local receipt="${SNAPSHOT%.db}.json" want got
-    [[ -f $receipt && -n $PY_ANY ]] || return 0
-    want="$("$PY_ANY" -c 'import json,sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    print(json.load(fh).get("sha256", ""))' "$receipt" 2>/dev/null || true)"
-    [[ -n $want ]] || return 0
-    got="$(file_sha "$REPO/holyhub.db")"
-    if [[ $want != "$got" ]]; then
-        die "the installed holyhub.db does not match the store receipt (sha256 $got != $want); the Drive copy was incomplete; see $LOG"
+    local receipt="${SNAPSHOT%.db}.json" want_sha want_bytes got_sha got_bytes fields
+    local installed="$REPO/holyhub.db"
+    [[ -f $receipt ]] || return 0
+    [[ -n $PY_ANY ]] || die "cannot verify the installed holyhub.db without Python; see $LOG"
+    if ! fields="$(snapshot_receipt_fields "$receipt")"; then
+        die "the store receipt became malformed after the copy: $receipt; see $LOG"
+    fi
+    want_bytes="${fields%%$'\n'*}"
+    want_sha="${fields#*$'\n'}"
+    got_bytes="$(file_size "$installed")"
+    got_sha="$(file_sha "$installed")"
+    if [[ $want_sha != "$got_sha" || $want_bytes != "$got_bytes" ]]; then
+        die "the installed holyhub.db does not match the store receipt (sha256 ${got_sha:-unknown} vs $want_sha, bytes ${got_bytes:-unknown} vs $want_bytes); the Drive copy was incomplete; see $LOG"
     fi
     say "rebuild: installed holyhub.db matches the store receipt"
 }
