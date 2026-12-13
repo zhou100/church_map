@@ -247,7 +247,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
           </div>
 
           <div className="map-hero-card" ref={heroCard}>
-            <h1 id="map-hero-title">New in town? Find a church that fits.</h1>
+            <h1 id="map-hero-title">Find churches near you.</h1>
             <p className="map-hero-copy">
               Search nearby cities in one go, then compare what each church&apos;s own
               site says about Sunday times, kids and location — with unknowns marked.
@@ -269,7 +269,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
                 />
                 <button type="submit">Show churches <Icon name="arrow" /></button>
               </div>
-              {locationError && <p className="landing-form-error">{locationError}</p>}
+              {locationError && <p className="landing-form-error" role="alert">{locationError}</p>}
             </form>
             <div className="map-hero-shortcuts">
               <button type="button" onClick={handleUseLocation} disabled={locating}>
