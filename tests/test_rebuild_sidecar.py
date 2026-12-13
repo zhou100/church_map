@@ -19,6 +19,7 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -470,3 +471,119 @@ def test_intake_cycle_names_the_one_line_rebuild_command(tmp_path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     log = (private / "intake.log").read_text(encoding="utf-8")
     assert f"run: {repo}/muse_handoff/mac/rebuild_sidecar.sh" in log
+
+
+def _db_harness(tmp_path: Path, repo: Path) -> Path:
+    """Record what the probe, the snapshot loader and dbt connect to."""
+    log = tmp_path / "db-calls.log"
+    _write_exec(repo / "muse_handoff" / "mac" / "pg_start.sh", "#!/bin/sh\nexit 0\n")
+    pgbin = tmp_path / "pgbin"
+    pgbin.mkdir(exist_ok=True)
+    _write_exec(
+        pgbin / "pg_isready",
+        f"""#!/bin/sh
+host= port= database=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h) host=$2; shift 2 ;;
+    -p) port=$2; shift 2 ;;
+    -d) database=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf 'probe\\t%s\\t%s\\t%s\\n' "$host" "$port" "$database" >> {shlex.quote(str(log))}
+""",
+    )
+    _write_exec(
+        repo / "analytics" / ".venv" / "bin" / "dbt",
+        f"""#!/bin/sh
+printf 'dbt\\t%s\\t%s\\t%s\\t%s\\n' "${{ANALYTICS_PGHOST:-}}" "${{ANALYTICS_PGPORT:-}}" \
+    "${{ANALYTICS_PGUSER:-}}" "${{ANALYTICS_PGDATABASE:-}}" >> {shlex.quote(str(log))}
+""",
+    )
+    scripts = repo / "analytics" / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    (scripts / "load_snapshot.py").write_text(
+        "import os, pathlib\n"
+        "with pathlib.Path(os.environ['DB_CALL_LOG']).open('a', encoding='utf-8') as fh:\n"
+        "    fh.write('loader\\t' + os.environ['ANALYTICS_DATABASE_URL'] + '\\n')\n",
+        encoding="utf-8",
+    )
+    return log
+
+
+def _db_env(tmp_path: Path, log: Path, **overrides):
+    env = _env(
+        tmp_path,
+        DB_CALL_LOG=str(log),
+        CHURCHMAP_PG_SOCKET="",
+        ANALYTICS_PGHOST="127.0.0.1",
+        ANALYTICS_PGPORT="55499",
+        ANALYTICS_PGUSER="analytics",
+        ANALYTICS_PGDATABASE="sidecar_db",
+    )
+    env.pop("ANALYTICS_DATABASE_URL", None)
+    env.update(overrides)
+    return env
+
+
+def _db_calls(log: Path) -> dict[str, list[str]]:
+    calls: dict[str, list[str]] = {"probe": [], "loader": [], "dbt": []}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        fields = line.split("\t")
+        calls[fields[0]] = fields[1:]
+    return calls
+
+
+def test_db_target_is_consistent_over_tcp(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    log = _db_harness(tmp_path, repo)
+    proc = _run(repo, "--from", str(store), env=_db_env(tmp_path, log))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    calls = _db_calls(log)
+    assert calls["probe"] == ["127.0.0.1", "55499", "sidecar_db"]
+    url = urlsplit(calls["loader"][0])
+    assert (url.hostname, url.port, url.path) == ("127.0.0.1", 55499, "/sidecar_db")
+    assert calls["dbt"] == ["127.0.0.1", "55499", "analytics", "sidecar_db"]
+
+
+def test_db_target_is_consistent_over_the_unix_socket(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    log = _db_harness(tmp_path, repo)
+    sock = str(tmp_path / "pg-sock")
+    proc = _run(
+        repo, "--from", str(store),
+        env=_db_env(
+            tmp_path, log,
+            CHURCHMAP_PG_SOCKET=sock,
+            # The socket path keeps winning over a stale TCP URL, as before.
+            ANALYTICS_DATABASE_URL="postgresql://analytics@other-host:5555/other_db",
+        ),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    calls = _db_calls(log)
+    assert calls["probe"] == [sock, "55499", "sidecar_db"]
+    url = urlsplit(calls["loader"][0])
+    query = parse_qs(url.query)
+    assert query["host"] == [sock]
+    assert query["port"] == ["55499"]
+    assert url.path == "/sidecar_db"
+    assert calls["dbt"] == [sock, "55499", "analytics", "sidecar_db"]
+
+
+def test_conflicting_database_url_stops_before_the_load(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    log = _db_harness(tmp_path, repo)
+    env = _db_env(
+        tmp_path, log,
+        ANALYTICS_DATABASE_URL="postgresql://analytics@other-host:5555/other_db",
+    )
+    proc = _run(repo, "--from", str(store), env=env)
+    assert proc.returncode == 1
+    assert "refusing to write to an inconsistent target" in proc.stderr
+    assert "other-host:5555/other_db" in proc.stderr
+    calls = _db_calls(log)
+    assert calls["loader"] == []
+    assert calls["dbt"] == []

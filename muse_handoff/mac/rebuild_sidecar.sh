@@ -564,7 +564,9 @@ fi
 # --- Postgres over the Unix socket, load raw.churches, dbt build -----------
 PGDATA="${CHURCHMAP_PG_DIR:-$HOME/churchmap-pg}"
 PGPORT="${ANALYTICS_PGPORT:-5433}"
-PGHOST="${ANALYTICS_PGHOST:-127.0.0.1}"
+PG_TCP_HOST="${ANALYTICS_PGHOST:-127.0.0.1}"
+PG_USER="${ANALYTICS_PGUSER:-analytics}"
+PG_DATABASE="${ANALYTICS_PGDATABASE:-churchmap_analytics}"
 PG_BIN="${CHURCHMAP_PG_BIN:-}"
 if [[ -z $PG_BIN ]]; then
     prefix="$(brew --prefix postgresql@16 2>/dev/null || true)"
@@ -590,9 +592,10 @@ resolve_pg_socket() {
     return 1
 }
 pg_ready() {
-    local host=${PG_SOCKET:-$PGHOST}
+    local host=${PG_SOCKET:-$PG_TCP_HOST}
     [[ -n $PG_BIN && -x $PG_BIN/pg_isready ]] || return 1
-    churchmap_run_timeout 3 "$PG_BIN/pg_isready" -h "$host" -p "$PGPORT" -t 3 -q 2>/dev/null
+    churchmap_run_timeout 3 "$PG_BIN/pg_isready" -h "$host" -p "$PGPORT" \
+        -d "$PG_DATABASE" -t 3 -q 2>/dev/null
 }
 
 resolve_pg_socket
@@ -603,17 +606,47 @@ while ((SECONDS < deadline)); do
     sleep 1
 done
 if ! pg_ready; then
-    die "Postgres is not ready on ${PG_SOCKET:-$PGHOST}:$PGPORT (run muse_handoff/mac/setup_mac_intake.sh)"
+    die "Postgres is not ready on ${PG_SOCKET:-$PG_TCP_HOST}:$PGPORT/$PG_DATABASE (run muse_handoff/mac/setup_mac_intake.sh)"
 fi
+
+# One resolved target for the probe, the snapshot loader and dbt.
+PG_HOST="${PG_SOCKET:-$PG_TCP_HOST}"
 if [[ -n $PG_SOCKET ]]; then
-    say "rebuild: using the Unix socket $PG_SOCKET on port $PGPORT"
-    ANALYTICS_DATABASE_URL="$(churchmap_pg_url "$PG_SOCKET" \
-        "${ANALYTICS_PGUSER:-analytics}" "${ANALYTICS_PGDATABASE:-churchmap_analytics}" "$PGPORT")"
+    say "rebuild: using the Unix socket $PG_SOCKET on port $PGPORT (database $PG_DATABASE)"
+    ANALYTICS_DATABASE_URL="$(churchmap_pg_url "$PG_SOCKET" "$PG_USER" "$PG_DATABASE" "$PGPORT")"
 else
-    say "rebuild: no Unix socket; using TCP $PGHOST:$PGPORT"
-    ANALYTICS_DATABASE_URL="${ANALYTICS_DATABASE_URL:-postgresql://${ANALYTICS_PGUSER:-analytics}@$PGHOST:$PGPORT/${ANALYTICS_PGDATABASE:-churchmap_analytics}}"
+    say "rebuild: no Unix socket; using TCP $PG_HOST:$PGPORT (database $PG_DATABASE)"
+    # On the TCP path a connection URL already in the environment may only be
+    # kept when it names the same host/port/database; otherwise the probe, the
+    # loader and dbt would use different targets.
+    if [[ -n ${ANALYTICS_DATABASE_URL:-} ]]; then
+        [[ -n $PY_ANY ]] \
+            || die "cannot check ANALYTICS_DATABASE_URL without Python; unset it or install python3"
+        url_target=""
+        url_target="$("$PY_ANY" - "$ANALYTICS_DATABASE_URL" <<'PY'
+import sys
+from urllib.parse import parse_qs, unquote, urlsplit
+
+u = urlsplit(sys.argv[1])
+qs = parse_qs(u.query)
+host = qs.get("host", [u.hostname or ""])[0]
+port = qs.get("port", [str(u.port) if u.port else ""])[0]
+print(f"{host}\t{port}\t{unquote(u.path.lstrip('/'))}")
+PY
+)"
+        url_host="" url_port="" url_db=""
+        IFS=$'\t' read -r url_host url_port url_db <<<"$url_target"
+        [[ -n $url_host && -n $url_port && -n $url_db ]] \
+            || die "could not parse ANALYTICS_DATABASE_URL; refusing to write to an unknown target"
+        if [[ $url_host != "$PG_HOST" || $url_port != "$PGPORT" || $url_db != "$PG_DATABASE" ]]; then
+            die "ANALYTICS_DATABASE_URL targets $url_host:$url_port/$url_db, but the resolved target is $PG_HOST:$PGPORT/$PG_DATABASE; refusing to write to an inconsistent target"
+        fi
+    else
+        ANALYTICS_DATABASE_URL="postgresql://$PG_USER@$PG_HOST:$PGPORT/$PG_DATABASE"
+    fi
 fi
-export ANALYTICS_DATABASE_URL
+export ANALYTICS_DATABASE_URL ANALYTICS_PGHOST="$PG_HOST" ANALYTICS_PGPORT="$PGPORT"
+export ANALYTICS_PGUSER="$PG_USER" ANALYTICS_PGDATABASE="$PG_DATABASE"
 
 say "rebuild: loading raw.churches from $(basename "$REPO/holyhub.db")"
 churchmap_run_timeout 600 "$PY" "$REPO/analytics/scripts/load_snapshot.py" \
@@ -623,15 +656,9 @@ churchmap_run_timeout 600 "$PY" "$REPO/analytics/scripts/load_snapshot.py" \
 today="$(TZ=America/Los_Angeles date +%F)"
 say "rebuild: dbt build --full-refresh (as_of_date=$today)"
 dbt_build() {
-    if [[ -n $PG_SOCKET ]]; then
-        ANALYTICS_PGHOST="$PG_SOCKET" DBT_PROFILES_DIR="$REPO/analytics/dbt" \
-            "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
-            --vars "{as_of_date: '$today'}"
-    else
-        DBT_PROFILES_DIR="$REPO/analytics/dbt" \
-            "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
-            --vars "{as_of_date: '$today'}"
-    fi
+    DBT_PROFILES_DIR="$REPO/analytics/dbt" \
+        "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
+        --vars "{as_of_date: '$today'}"
 }
 dbt_build >>"$LOG" 2>&1 || die "dbt build failed; see $LOG"
 say "rebuild: sidecar ready; next run $REPO/muse_handoff/intake_cycle.sh"
