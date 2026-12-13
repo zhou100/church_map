@@ -173,7 +173,14 @@ export function getCoverage() {
 }
 
 export async function detectLocation() {
-  const response = await fetch('https://ipapi.co/json/')
+  let response
+  try {
+    response = await fetch('https://ipapi.co/json/')
+  } catch {
+    // A denied or blocked location lookup is not a broken page: the visitor
+    // can still type a city, and the landing error says so.
+    throw new ApiError('Could not detect your location', 0)
+  }
   if (!response.ok) throw new ApiError('Could not detect your location', response.status)
   const data = await response.json()
   if (!data.city || !data.region_code || data.country_code !== 'US') {

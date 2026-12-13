@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { listChurches } from './client.js'
+import { detectLocation, listChurches } from './client.js'
 import { zeroMatchSentence } from '../churchProfile.js'
 import { apiRequest, queryFromParams } from '../searchScope.js'
 
@@ -147,6 +147,11 @@ test('an explicit radius around a city center sends the city, not stale coordina
   assert.equal(urls[0].get('city'), 'Oakland')
   assert.equal(urls[0].get('radius_miles'), '15')
   for (const key of ['lat', 'lon', 'auto_radius']) assert.equal(urls[0].has(key), false)
+})
+
+test('a denied location lookup says so instead of exposing a raw fetch error', async t => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(detectLocation, /Could not detect your location/)
 })
 
 test('no match on page one of a server-ranked list is not "more may match"', () => {
