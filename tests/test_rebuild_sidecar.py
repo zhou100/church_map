@@ -278,6 +278,49 @@ def test_snapshot_receipt_mismatch_is_refused(tmp_path):
     assert not (repo / "holyhub.db").exists()
 
 
+def test_valid_snapshot_receipt_is_verified(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "snapshot receipt verified" in proc.stdout
+    assert (repo / "holyhub.db").is_file()
+
+
+@pytest.mark.parametrize(
+    "damage", ["malformed", "missing-bytes", "missing-sha", "bytes", "sha"]
+)
+def test_snapshot_receipt_must_match_bytes_and_sha_before_install(tmp_path, damage):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    existing = repo / "holyhub.db"
+    existing.write_bytes(b"existing sidecar state")
+    db = store / "124-analytics" / "churches-snapshot.db"
+    receipt = db.parent / "churches-snapshot.json"
+    if damage == "malformed":
+        receipt.write_text("{not json", encoding="utf-8")
+    else:
+        payload = json.loads(receipt.read_text(encoding="utf-8"))
+        if damage == "missing-bytes":
+            payload.pop("bytes")
+        elif damage == "missing-sha":
+            payload.pop("sha256")
+        elif damage == "bytes":
+            payload["bytes"] += 1
+        elif damage == "sha":
+            payload["sha256"] = "0" * 64
+        receipt.write_text(json.dumps(payload), encoding="utf-8")
+
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 1
+    assert "snapshot receipt verified" not in proc.stdout
+    assert existing.read_bytes() == b"existing sidecar state"
+    if damage in ("malformed", "missing-bytes", "missing-sha"):
+        assert "snapshot receipt is malformed" in proc.stderr
+    elif damage == "bytes":
+        assert "snapshot size" in proc.stderr
+    else:
+        assert "snapshot sha256 does not match" in proc.stderr
+
+
 def test_optional_state_trees_are_copied(tmp_path):
     repo, store = _repo(tmp_path), _store(tmp_path)
     (store / "124-analytics" / "returns" / "recheck").mkdir(parents=True)
