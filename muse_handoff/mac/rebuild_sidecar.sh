@@ -107,6 +107,11 @@ say "rebuild: target is $REPO"
 if [[ -z $PRIVATE || ! -d $PRIVATE ]]; then
     die "private store not found: ${PRIVATE:-<unset>} (set CHURCHMAP_PRIVATE_DIR in ~/.config/churchmap/intake.env or pass --from DIR)"
 fi
+# Make a relative --from path absolute: seed links are installed in
+# analytics/dbt/seeds, so a relative target would resolve from there and break.
+store_path="$PRIVATE"
+PRIVATE="$(cd "$PRIVATE" && pwd)" || die "could not resolve the private store path: $store_path"
+export CHURCHMAP_PRIVATE_DIR="$PRIVATE"
 
 LOG="$PRIVATE/rebuild_sidecar.log"
 mkdir -p "$PRIVATE" 2>/dev/null || true
@@ -418,6 +423,12 @@ link_private_seeds() {
             say "rebuild: linked analytics/dbt/seeds/$name -> $src"
         fi
     done
+    if ((DRY_RUN == 0)); then
+        for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv; do
+            [[ -f $DEFAULT_SEEDS/$name ]] \
+                || die "required seed link does not resolve: $DEFAULT_SEEDS/$name -> $(readlink "$DEFAULT_SEEDS/$name" 2>/dev/null || true)"
+        done
+    fi
 }
 
 # muse_manifest.csv is tracked in git (public OSM data), so it cannot be a
