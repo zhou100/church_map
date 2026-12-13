@@ -269,6 +269,35 @@ def test_missing_private_seed_stops_before_writing(tmp_path):
     assert not (repo / "holyhub.db").exists()
 
 
+def test_relative_from_path_installs_readable_seed_links(tmp_path):
+    repo = _repo(tmp_path)
+    store = _store(tmp_path)
+    fixture = repo / "fixture-store"
+    shutil.move(str(store), str(fixture))
+
+    proc = _run(repo, "--from", "./fixture-store", "--no-db", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"rebuild: private store is {fixture}" in proc.stdout
+    for name in PRIVATE_SEEDS:
+        link = repo / "analytics" / "dbt" / "seeds" / name
+        assert link.is_symlink(), name
+        assert link.exists(), name
+        assert link.resolve() == (fixture / "seeds" / name).resolve()
+        assert link.read_text(encoding="utf-8") == "church_id\n1\n"
+
+
+def test_unresolvable_seed_link_is_an_error(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    seeds = repo / "analytics" / "dbt" / "seeds"
+    seeds.mkdir(parents=True, exist_ok=True)
+    (seeds / "muse_results.csv").symlink_to("missing.csv")
+
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 1
+    assert "required seed link does not resolve" in proc.stderr
+    assert "muse_results.csv" in proc.stderr
+
+
 def test_snapshot_receipt_mismatch_is_refused(tmp_path):
     repo, store = _repo(tmp_path), _store(tmp_path)
     _write_snapshot_receipt(store / "124-analytics" / "churches-snapshot.db", sha="0" * 64)
