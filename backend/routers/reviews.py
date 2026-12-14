@@ -42,22 +42,56 @@ class ReviewCreate(BaseModel):
 
 
 def summarize(reviews: list[dict]) -> dict:
-    """Per dimension: how many visitors rated it, and an average only from
-    three of them. Below three, the page shows each rating instead."""
-    counts, dims = {}, {}
-    for key in DIM_KEYS:
-        vals = [r[key] for r in reviews if r.get(key) is not None]
-        counts[key] = len(vals)
-        dims[key] = round(sum(vals) / len(vals), 2) if len(vals) >= MIN_VISITORS_FOR_AVERAGE else None
-    return {"dimensions": dims, "dimension_counts": counts}
+    """Per dimension: how many distinct visitors rated it, and an average only
+    from three of them. Below three, each visitor's newest non-null answer is
+    returned for the page to show instead; missing dimensions stay missing.
+    A review with no user_id is a legacy row and counts as its own visitor."""
+    visitors: dict[tuple, dict] = {}
+    order: list[tuple] = []
+    for index, review in enumerate(reviews):
+        user_id = review.get("user_id")
+        if user_id is not None:
+            key = ("user", user_id)
+        else:
+            rid = review.get("review_id", review.get("id"))
+            key = ("legacy", rid if rid is not None else index)
+        values = visitors.get(key)
+        if values is None:
+            values = {dim: None for dim in DIM_KEYS}
+            visitors[key] = values
+            order.append(key)
+        for dim in DIM_KEYS:
+            if values[dim] is None and review.get(dim) is not None:
+                values[dim] = review[dim]
+
+    counts, dims, dimension_values = {}, {}, {}
+    for dim in DIM_KEYS:
+        vals = [visitors[key][dim] for key in order if visitors[key][dim] is not None]
+        counts[dim] = len(vals)
+        dims[dim] = (
+            round(sum(vals) / len(vals), 2)
+            if len(vals) >= MIN_VISITORS_FOR_AVERAGE else None
+        )
+        dimension_values[dim] = vals
+    return {
+        "dimensions": dims,
+        "dimension_counts": counts,
+        "dimension_values": dimension_values,
+        "visitor_count": len(order),
+    }
 
 
 @router.get("/reviews/{church_id}")
 async def get_reviews(church_id: int):
     async with pool.acquire() as con:
         reviews = await ReviewRepository(con).list_by_church(church_id)
-    return {**summarize(reviews), "visitor_count": len(reviews),
-            "min_visitors_for_average": MIN_VISITORS_FOR_AVERAGE, "reviews": reviews}
+    public_reviews = [
+        {key: value for key, value in review.items() if key != "user_id"}
+        for review in reviews
+    ]
+    return {**summarize(reviews),
+            "min_visitors_for_average": MIN_VISITORS_FOR_AVERAGE,
+            "reviews": public_reviews}
 
 
 @router.post("/reviews", status_code=201)

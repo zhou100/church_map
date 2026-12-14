@@ -17,12 +17,12 @@ const DIMS = [
   { key: 'facilities',           label: 'Facilities' },
 ]
 
-export default function DimensionBars({ dimensions, counts, reviews, animKey }) {
+export default function DimensionBars({ dimensions, counts, dimensionValues, reviews, animKey }) {
   if (!dimensions) return null
   return (
     <div className="dimension-bars" key={animKey}>
       {DIMS.map(({ key, label, sublabel }) => {
-        const summary = dimensionSummary(key, { dimensions, counts, reviews })
+        const summary = dimensionSummary(key, { dimensions, counts, dimensionValues, reviews })
         const average = summary?.kind === 'average'
         const pct = average ? `${(summary.value / 5) * 100}%` : '100%'
         return (

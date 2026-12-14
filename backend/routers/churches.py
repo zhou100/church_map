@@ -46,6 +46,7 @@ def _visitor_rating(row: dict) -> dict:
 
 
 def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
+    review_count = row.get("review_count") or 0
     dims = {
         "worship_energy": row.get("avg_worship_energy"),
         "community_warmth": row.get("avg_community_warmth"),
@@ -53,6 +54,14 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         "childrens_programs": row.get("avg_childrens_programs"),
         "theological_openness": row.get("avg_theological_openness"),
         "facilities": row.get("avg_facilities"),
+    }
+    # A dimension needs three visitors who rated that dimension, not three
+    # visitors overall: missing answers stay missing (#160).
+    dims = {
+        key: (round(value, 2) if value is not None
+              and row.get(f"{key}_count", review_count) >= MIN_VISITORS_FOR_AVERAGE
+              else None)
+        for key, value in dims.items()
     }
     church = {
         "id": row["id"],
@@ -73,12 +82,12 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         # Signed-in visitor ratings (#160): an average only from three visitors;
         # below that each rating is shown instead (few_ratings, newest first).
         **_visitor_rating(row),
-        "review_count": row.get("review_count") or 0,
+        "review_count": review_count,
         "website": row.get("website") or None,
         "phone": row.get("phone") or None,
         "language": row.get("language") or None,
         "cultural_background": row.get("cultural_background") or None,
-        "tags": compute_tags(dims, row.get("review_count") or 0),
+        "tags": compute_tags(dims, review_count),
         "website_summary": row.get("website_summary") or None,
         "extracted_tags": _normalize_extracted_tags(row.get("extracted_tags")),
         # Verified facts (scripts/publish_verified.py): stated by the church's own
@@ -100,10 +109,7 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         "kids_programs": row.get("kids_programs") or [],
     }
     if include_dims:
-        few = (row.get("review_count") or 0) < MIN_VISITORS_FOR_AVERAGE
-        church["dimensions"] = {
-            k: (round(v, 2) if v is not None and not few else None) for k, v in dims.items()
-        }
+        church["dimensions"] = dims
     return church
 
 
