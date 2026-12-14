@@ -214,3 +214,14 @@ export function submitCheckin(churchId, answers) {
     errorMessage: 'Check-in failed',
   })
 }
+
+// Wrong-info report (#160): anonymous, into the owner's review queue. Not
+// shown publicly and never edits the listing.
+export function submitReport(churchId, report) {
+  return request(`/api/churches/${churchId}/reports`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(report),
+    errorMessage: 'Report failed',
+  })
+}

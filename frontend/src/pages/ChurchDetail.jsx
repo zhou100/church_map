@@ -9,6 +9,7 @@ import ChurchCard from '../components/ChurchCard'
 import AboutSection from '../components/AboutSection'
 import ProgramsSection from '../components/ProgramsSection'
 import VisitCheckin from '../components/VisitCheckin'
+import ReportWrongInfo from '../components/ReportWrongInfo'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
 import { churchMarkerIcon } from '../components/mapMarker'
@@ -230,6 +231,8 @@ export default function ChurchDetail() {
               <DenominationDefaults church={church} />
 
               <OsmDataNotice className="detail-osm-notice" />
+
+              <ReportWrongInfo churchId={Number(id)} />
             </div>
 
             <ProgramsSection church={church} prefs={prefs} />

@@ -1975,3 +1975,62 @@ class VisitCheckinRepository:
                 "last_answered_at": last.isoformat() if last else None,
             }
         return out
+
+
+# ----- Wrong-info reports (migration 0013) ----------------------------------
+
+REPORT_FIELDS = ("service_time", "address", "phone", "website", "kids_program",
+                 "language", "denomination", "listing", "other")
+REPORT_REASONS = ("wrong", "out_of_date", "closed_or_moved", "not_a_church", "duplicate", "other")
+REPORT_STATUSES = ("open", "resolved", "dismissed")
+
+
+class ChurchReportRepository:
+    def __init__(self, con: AsyncConnection):
+        self.con = con
+
+    async def church_visible(self, church_id: int) -> bool:
+        sql = f"SELECT EXISTS (SELECT 1 FROM churches c WHERE c.church_id = %s AND {VISIBLE})"
+        async with self.con.cursor() as cur:
+            await cur.execute(sql, (church_id,))
+            return (await cur.fetchone())[0]
+
+    async def count_since(self, church_id: int, seconds: int) -> int:
+        sql = """
+            SELECT COUNT(*) FROM church_reports
+             WHERE church_id = %s AND created_at > now() - make_interval(secs => %s)
+        """
+        async with self.con.cursor() as cur:
+            await cur.execute(sql, (church_id, seconds))
+            return (await cur.fetchone())[0]
+
+    async def insert(self, church_id: int, field: str, reason: str, note: str | None) -> int:
+        sql = """
+            INSERT INTO church_reports (church_id, field, reason, note)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id
+        """
+        async with self.con.cursor() as cur:
+            await cur.execute(sql, (church_id, field, reason, note))
+            return (await cur.fetchone())[0]
+
+    async def list_by_status(self, status: str, limit: int, offset: int) -> list[dict]:
+        """The review queue, oldest first, with the church name and place so a
+        reviewer can find the profile without another lookup."""
+        sql = """
+            SELECT r.id, r.church_id, c.name AS church_name, c.city, c.state,
+                   r.field, r.reason, r.note, r.status, r.created_at
+              FROM church_reports r
+              JOIN churches c ON c.church_id = r.church_id
+             WHERE r.status = %s
+             ORDER BY r.created_at, r.id
+             LIMIT %s OFFSET %s
+        """
+        async with self.con.cursor(row_factory=dict_row) as cur:
+            await cur.execute(sql, (status, limit, offset))
+            return await cur.fetchall()
+
+    async def count(self, status: str) -> int:
+        async with self.con.cursor() as cur:
+            await cur.execute("SELECT COUNT(*) FROM church_reports WHERE status = %s", (status,))
+            return (await cur.fetchone())[0]

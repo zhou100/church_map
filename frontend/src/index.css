@@ -2155,3 +2155,40 @@ a.verified-badge:focus-visible { outline: 2px solid var(--sienna); outline-offse
 .checkin-note { margin: 0.75rem 0 0.5rem; font-size: 0.8rem; color: var(--text-3); }
 .checkin-loading { font-size: 0.85rem; color: var(--text-3); }
 .checkin-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+/* ── Wrong-info report (#160) ────────────── */
+.report-wrong { margin: 1rem 0 0; }
+.report-wrong summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--sienna);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.report-wrong summary:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
+.report-form {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+}
+.report-intro { margin: 0 0 0.75rem; font-size: 0.82rem; color: var(--text-2); }
+.report-row { margin-bottom: 0.75rem; }
+.report-row label { display: block; font-size: 0.82rem; font-weight: 600; color: var(--text-2); margin-bottom: 0.3rem; }
+.report-row .optional { font-weight: 400; color: var(--text-3); }
+.report-row select,
+.report-row textarea {
+  width: 100%;
+  min-height: 44px;
+  border: 1.5px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+  font-family: inherit;
+  font-size: 0.9rem;
+  background: var(--surface);
+  color: var(--text);
+}
+.report-row select:focus-visible,
+.report-row textarea:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
+.report-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
