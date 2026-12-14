@@ -36,6 +36,17 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
+# launchd lets the Apple-signed git open this checkout under /Volumes/data;
+# Homebrew's ad-hoc git blocks there, so prefer /usr/bin/git for the cycle.
+GIT_BIN="${CHURCHMAP_GIT:-}"
+if [[ -z $GIT_BIN ]]; then
+    if [[ -x /usr/bin/git ]]; then
+        GIT_BIN=/usr/bin/git
+    else
+        GIT_BIN="$(command -v git 2>/dev/null || printf git)"
+    fi
+fi
+
 # launchd starts this job with dataless-file materialization disabled, so a
 # Google Drive File Provider placeholder read fails with EDEADLK. Re-exec
 # through the policy helper before any Drive read; the process policy is
@@ -321,7 +332,8 @@ get_count() {
     printf '%s\n' "$1" | sed -n "s/^$2=//p"
 }
 
-before="$("$PY" "$COUNTS" status "$REPO/muse_handoff/outbox/status.csv" 2>>"$LOG" || true)"
+STATUS_CSV="${CHURCHMAP_REGISTRY_DIR:-$REPO/muse_handoff/outbox}/status.csv"
+before="$("$PY" "$COUNTS" status "$STATUS_CSV" 2>>"$LOG" || true)"
 before_packages=$(get_count "$before" packages)
 before_ingested=$(get_count "$before" ingested)
 
@@ -357,7 +369,7 @@ if ((pull_rc != 0)); then
     exit 1
 fi
 
-after="$("$PY" "$COUNTS" status "$REPO/muse_handoff/outbox/status.csv" 2>>"$LOG" || true)"
+after="$("$PY" "$COUNTS" status "$STATUS_CSV" 2>>"$LOG" || true)"
 after_packages=$(get_count "$after" packages)
 after_ingested=$(get_count "$after" ingested)
 open_work=$(get_count "$after" open)
@@ -397,7 +409,7 @@ mkdir -p "$PRIVATE/dbt" 2>/dev/null || true
 chmod 700 "$PRIVATE/dbt" 2>/dev/null || true
 receipt="${CHURCHMAP_RECEIPT:-$PRIVATE/dbt/intake_receipt.json}"
 if [[ -z ${CHURCHMAP_RECEIPT:-} ]]; then
-    revision="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
+    revision="$("$GIT_BIN" -C "$REPO" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
     printf '{"as_of_date":"%s","kind":"local-intake-build","revision":"%s","created_at":"%s"}\n' \
         "$today" "$revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$receipt"
     chmod 600 "$receipt" 2>/dev/null || true
@@ -511,32 +523,32 @@ fi
 commit_and_push() {
     [[ "${CHURCHMAP_GIT_PUSH:-1}" == "0" ]] && { log "git: disabled by CHURCHMAP_GIT_PUSH=0"; return 0; }
     local branch names
-    branch="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    branch="$("$GIT_BIN" -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
     if [[ -z $branch || $branch == "HEAD" ]]; then
         log "git: detached HEAD; not committing"
         return 0
     fi
     # -u stages only tracked paths: private state lives in gitignored folders
     # and untracked files are never swept in.
-    git -C "$REPO" add -u -- . >/dev/null 2>&1 || true
-    if git -C "$REPO" diff --cached --quiet >/dev/null 2>&1; then
+    "$GIT_BIN" -C "$REPO" add -u -- . >/dev/null 2>&1 || true
+    if "$GIT_BIN" -C "$REPO" diff --cached --quiet >/dev/null 2>&1; then
         log "git: no tracked changes"
         return 0
     fi
-    names="$(git -C "$REPO" diff --cached --name-only)"
+    names="$("$GIT_BIN" -C "$REPO" diff --cached --name-only)"
     if printf '%s\n' "$names" | grep -Eq '(^|/)(env\.local|\.env|publish\.env|outbox|returns|exports)/|(^|/)(env\.local|\.env)$'; then
-        git -C "$REPO" reset -q
+        "$GIT_BIN" -C "$REPO" reset -q
         log "git: refusing to commit private or secret paths"
         return 0
     fi
-    git -C "$REPO" -c user.name="${CHURCHMAP_GIT_NAME:-ChurchMap intake}" \
+    "$GIT_BIN" -C "$REPO" -c user.name="${CHURCHMAP_GIT_NAME:-ChurchMap intake}" \
         -c user.email="${CHURCHMAP_GIT_EMAIL:-intake@localhost}" \
         commit -q -m "Muse intake: counts update $(date -u +%FT%TZ)" >/dev/null 2>&1 || {
         log "git: commit failed"
         return 0
     }
-    if git -C "$REPO" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
-        git -C "$REPO" push -q origin "$branch" >>"$LOG" 2>&1 || log "git: push failed"
+    if "$GIT_BIN" -C "$REPO" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+        "$GIT_BIN" -C "$REPO" push -q origin "$branch" >>"$LOG" 2>&1 || log "git: push failed"
         log "git: committed and pushed non-private tracked changes on $branch"
     else
         log "git: committed on $branch (no upstream; not pushed)"
