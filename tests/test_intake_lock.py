@@ -1,0 +1,348 @@
+"""Regression tests for the shared intake lock (issue #188).
+
+Two writers that both see the lock free (or stale) must not both acquire it, a
+stale owner must not release the lock after another writer reclaimed it, and a
+rebuild reader must hold the same lock across staging and dbt so it consumes one
+generation of the private store. Everything runs on isolated fixtures/tmp dirs;
+no real Drive folder, database or production data is touched.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[1]
+INTAKE_LOCK = _ROOT / "muse_handoff" / "intake_lock.sh"
+REBUILD = _ROOT / "muse_handoff" / "mac" / "rebuild_sidecar.sh"
+PRIVATE_SEEDS = (
+    "muse_results.csv",
+    "muse_candidates.csv",
+    "source_checks.csv",
+    "quality_reviews.csv",
+    "geocodes.csv",
+)
+
+_ACQUIRE_SCRIPT = 'set -uo pipefail\n. "$1"\nintake_lock_acquire "$2"\n'
+
+
+def _write_exec(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _copy_lf(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(src.read_bytes().replace(b"\r\n", b"\n"))
+    dst.chmod(0o755)
+
+
+def _lock_env(tmp_path: Path, **overrides) -> dict[str, str]:
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith("CHURCHMAP_"):
+            env.pop(key, None)
+    env["HOME"] = str(home)
+    env.update(overrides)
+    return env
+
+
+def _run_acquire(lock: Path, env: dict[str, str], timeout: int = 20):
+    return subprocess.run(
+        ["bash", "-c", _ACQUIRE_SCRIPT, "intake-lock", str(INTAKE_LOCK), str(lock)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+@pytest.mark.parametrize("initial", ["absent", "stale"])
+def test_two_simultaneous_writers_only_one_acquires(tmp_path, initial):
+    lock = tmp_path / "drive" / ".churchmap-intake.lock"
+    lock.parent.mkdir(parents=True)
+    if initial == "stale":
+        lock.write_text(
+            "version=1\nstate=held\nhost=old-host\nstarted_at=2026-01-01T00:00:00Z\n"
+            f"epoch={int(time.time()) - 4 * 3600}\npid=1\n",
+            encoding="utf-8",
+        )
+    race_dir = tmp_path / "race"
+    race_dir.mkdir()
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    real_mv = shutil.which("mv")
+    assert real_mv
+    # Rendezvous two mv callers briefly: on the old read-then-rename code both
+    # writers reach mv and both succeed; with atomic acquisition only the winner
+    # ever reaches mv, so the timeout lets it through.
+    _write_exec(
+        stub_bin / "mv",
+        f"""#!{sys.executable}
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+race = Path({str(race_dir)!r})
+arrivals = race / "arrivals"
+with arrivals.open("a", encoding="utf-8") as fh:
+    fh.write("x\\n")
+deadline = time.monotonic() + 1.5
+while time.monotonic() < deadline:
+    if len(arrivals.read_text(encoding="utf-8").splitlines()) >= 2:
+        break
+    time.sleep(0.02)
+raise SystemExit(subprocess.run([{real_mv!r}, *sys.argv[1:]]).returncode)
+""",
+    )
+    env = _lock_env(tmp_path)
+    env["PATH"] = f"{stub_bin}:{env['PATH']}"
+    procs = [
+        subprocess.Popen(
+            ["bash", "-c", _ACQUIRE_SCRIPT, "intake-lock", str(INTAKE_LOCK), str(lock)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
+    outputs = [proc.communicate(timeout=30) for proc in procs]
+    codes = sorted(proc.returncode for proc in procs)
+    assert codes == [0, 1], (codes, outputs)
+    content = lock.read_text(encoding="utf-8")
+    assert "state=held" in content
+    token = next(
+        (line.split("=", 1)[1] for line in content.splitlines() if line.startswith("token=")),
+        "",
+    )
+    assert token, "the held lock must carry an owner token"
+
+
+def test_old_owner_cannot_release_a_new_generation(tmp_path):
+    lock = tmp_path / "drive" / ".churchmap-intake.lock"
+    lock.parent.mkdir(parents=True)
+    env = _lock_env(tmp_path)
+    acquired = tmp_path / "acquired"
+    allow_release = tmp_path / "allow-release"
+    holder_script = """set -uo pipefail
+. "$1"
+intake_lock_acquire "$2" || exit 1
+: >"$3"
+while [[ ! -f $4 ]]; do sleep 0.02; done
+intake_lock_release
+"""
+    holder = subprocess.Popen(
+        [
+            "bash", "-c", holder_script, "holder-a",
+            str(INTAKE_LOCK), str(lock), str(acquired), str(allow_release),
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 10
+    while not acquired.exists():
+        assert holder.poll() is None, holder.communicate()
+        assert time.monotonic() < deadline, "holder did not acquire the lock"
+        time.sleep(0.02)
+
+    # Simulate the holder's lock going stale, then let a second owner reclaim it.
+    stale = int(time.time()) - 4 * 3600
+    lines = lock.read_text(encoding="utf-8").splitlines()
+    lock.write_text(
+        "\n".join(f"epoch={stale}" if line.startswith("epoch=") else line for line in lines)
+        + "\n",
+        encoding="utf-8",
+    )
+    second = _run_acquire(lock, env)
+    assert second.returncode == 0, second.stdout + second.stderr
+    reclaimed = lock.read_text(encoding="utf-8")
+    assert "state=held" in reclaimed
+
+    allow_release.write_text("", encoding="utf-8")
+    out, err = holder.communicate(timeout=20)
+    assert holder.returncode == 0, out + err
+    after = lock.read_text(encoding="utf-8")
+    assert after == reclaimed, "the stale owner overwrote the new owner's lock"
+    assert "state=held" in after
+    assert "token=" in after
+
+
+# --- rebuild_sidecar.sh reader scope ---------------------------------------
+
+def _stage_rebuild(tmp_path: Path):
+    repo = tmp_path / "repo"
+    (repo / "muse_handoff" / "mac").mkdir(parents=True)
+    (repo / "muse_handoff" / "returns").mkdir()
+    (repo / "muse_handoff" / "outbox").mkdir()
+    (repo / "analytics" / "dbt" / "seeds").mkdir(parents=True)
+    (repo / "analytics" / "exports").mkdir(parents=True)
+    (repo / "analytics" / "scripts").mkdir(parents=True)
+    _copy_lf(REBUILD, repo / "muse_handoff" / "mac" / "rebuild_sidecar.sh")
+    for helper in ("private_env.sh", "intake_lock.sh"):
+        _copy_lf(_ROOT / "muse_handoff" / helper, repo / "muse_handoff" / helper)
+    _copy_lf(
+        _ROOT / "muse_handoff" / "mac" / "pg_target.sh",
+        repo / "muse_handoff" / "mac" / "pg_target.sh",
+    )
+    _write_exec(repo / "muse_handoff" / "mac" / "pg_start.sh", "#!/bin/sh\nexit 0\n")
+    (repo / "analytics" / "scripts" / "load_snapshot.py").write_text(
+        "raise SystemExit(0)\n", encoding="utf-8"
+    )
+    venv = repo / "analytics" / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    _write_exec(
+        venv / "python",
+        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n",
+    )
+    _write_exec(venv / "dbt", "#!/bin/sh\nexit 0\n")
+
+    store = tmp_path / "private"
+    seeds = store / "seeds"
+    seeds.mkdir(parents=True)
+    for name in PRIVATE_SEEDS:
+        (seeds / name).write_text("church_id\n1\n", encoding="utf-8")
+    (seeds / "dedup_auto.csv").write_text("candidate_id,church_id\n", encoding="utf-8")
+    (seeds / "muse_manifest.csv").write_text(
+        "church_id,name\n1,a\n2,b\n3,c\n", encoding="utf-8"
+    )
+    registries = store / "registries"
+    (registries / "manifests").mkdir(parents=True)
+    (registries / "status.csv").write_text("wp_id,state\n", encoding="utf-8")
+    (registries / "received.csv").write_text("file,received_at\n", encoding="utf-8")
+    analytics = store / "124-analytics"
+    analytics.mkdir()
+    db = analytics / "churches-snapshot.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE Churches (church_id integer, name text, address text, city text, "
+        "state text, zip_code text, latitude real, longitude real, website text, "
+        "phone text, source text, external_id text, denomination text, google_address text)"
+    )
+    con.execute(
+        "INSERT INTO Churches VALUES (1,'Synthetic','1 Main St','San Mateo','CA','94401',"
+        "37.5,-122.3,'','','osm','1','','')"
+    )
+    con.commit()
+    con.close()
+    receipt = {
+        "file": db.name,
+        "bytes": db.stat().st_size,
+        "sha256": hashlib.sha256(db.read_bytes()).hexdigest(),
+        "rows": 1,
+    }
+    (analytics / "churches-snapshot.json").write_text(json.dumps(receipt), encoding="utf-8")
+
+    pgbin = tmp_path / "pgbin"
+    pgbin.mkdir()
+    _write_exec(pgbin / "pg_isready", "#!/bin/sh\nexit 0\n")
+
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    drive = tmp_path / "drive"
+    drive.mkdir(exist_ok=True)
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith(("CHURCHMAP_", "ANALYTICS_", "DBT_")):
+            env.pop(key, None)
+    env.update(
+        {
+            "HOME": str(home),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CHURCHMAP_INTAKE_ENV": str(home / "absent.env"),
+            "CHURCHMAP_PRIVATE_DIR": str(store),
+            "CHURCHMAP_DRIVE": str(drive),
+            "CHURCHMAP_PG_DIR": str(tmp_path / "pg"),
+            "CHURCHMAP_PG_BIN": str(pgbin),
+            "CHURCHMAP_PG_SOCKET": "",
+            "ANALYTICS_PGHOST": "127.0.0.1",
+            "ANALYTICS_PGPORT": "55499",
+            "ANALYTICS_PGUSER": "analytics",
+            "ANALYTICS_PGDATABASE": "sidecar_db",
+        }
+    )
+    return repo, store, env
+
+
+def _run_rebuild(repo: Path, store: Path, env: dict[str, str], *args: str):
+    return subprocess.run(
+        [
+            "bash",
+            str(repo / "muse_handoff" / "mac" / "rebuild_sidecar.sh"),
+            "--from", str(store), *args,
+        ],
+        cwd=str(repo),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def test_rebuild_skips_before_reading_when_another_writer_holds_the_lock(tmp_path):
+    repo, store, env = _stage_rebuild(tmp_path)
+    lock = Path(env["CHURCHMAP_DRIVE"]) / ".churchmap-intake.lock"
+    lock.write_text(
+        "version=1\nstate=held\nhost=other-host\nstarted_at=2026-01-01T00:00:00Z\n"
+        f"epoch={int(time.time())}\npid=1\n",
+        encoding="utf-8",
+    )
+    proc = _run_rebuild(repo, store, env, "--no-db")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "shared intake lock is held" in proc.stdout
+    assert list((repo / "analytics" / "dbt" / "seeds").iterdir()) == []
+    assert not (repo / "holyhub.db").exists()
+    assert lock.read_text(encoding="utf-8").count("state=held") == 1
+
+
+def test_rebuild_holds_one_lock_generation_through_dbt(tmp_path):
+    repo, store, env = _stage_rebuild(tmp_path)
+    snapshot = tmp_path / "dbt-lock.txt"
+    acquire_log = tmp_path / "dbt-acquire.txt"
+    dbt = repo / "analytics" / ".venv" / "bin" / "dbt"
+    _write_exec(
+        dbt,
+        f"""#!/usr/bin/env bash
+set -uo pipefail
+cp "$CHURCHMAP_DRIVE/.churchmap-intake.lock" {shlex.quote(str(snapshot))} 2>/dev/null || true
+. {shlex.quote(str(INTAKE_LOCK))}
+if intake_lock_acquire "$CHURCHMAP_DRIVE/.churchmap-intake.lock" 2>/dev/null; then
+    printf 'acquired\\n' > {shlex.quote(str(acquire_log))}
+else
+    printf 'held\\n' > {shlex.quote(str(acquire_log))}
+fi
+exit 0
+""",
+    )
+    proc = _run_rebuild(repo, store, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert snapshot.exists(), "no shared lock was held while dbt consumed the sidecar"
+    held = snapshot.read_text(encoding="utf-8")
+    assert "state=held" in held
+    assert acquire_log.read_text(encoding="utf-8").strip() == "held"
+    lock = Path(env["CHURCHMAP_DRIVE"]) / ".churchmap-intake.lock"
+    released = lock.read_text(encoding="utf-8")
+    assert "state=released" in released
+
+    def token(text: str) -> str:
+        return next(
+            (line.split("=", 1)[1] for line in text.splitlines() if line.startswith("token=")),
+            "",
+        )
+
+    assert token(held)
+    assert token(held) == token(released), "the reader crossed a lock generation"

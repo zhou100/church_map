@@ -126,6 +126,24 @@ mkdir -p "$PRIVATE" 2>/dev/null || true
 log_line "=== rebuild started: target=$REPO store=$PRIVATE argv=${ARGS[*]:-} ==="
 say "rebuild: detailed step output goes to $LOG"
 
+# One rebuild consumes one generation of the shared private store. Take the
+# same lock as every intake writer before reading seeds, snapshot, manifest or
+# state trees, and hold it through the seed rebuild and dbt build below.
+# shellcheck source=SCRIPTDIR/../intake_lock.sh
+. "$REPO/muse_handoff/intake_lock.sh"
+LOCK_FILE="$CHURCHMAP_DRIVE/.churchmap-intake.lock"
+if ! intake_lock_acquire "$LOCK_FILE"; then
+    if ((REBUILD_SEEDS)); then
+        say "rebuild: shared intake lock is held; keeping the store's seeds this run"
+    else
+        say "rebuild: shared intake lock is held; skipping the rebuild to keep one input generation"
+    fi
+    log_result "ok (shared intake lock held)"
+    exit 0
+fi
+trap intake_lock_release EXIT
+say "rebuild: holding the shared intake lock $LOCK_FILE"
+
 # dbt reads analytics/dbt/seeds (a project path, not an env var), and build_seeds
 # writes the tracked muse_manifest.csv / dedup_candidates.csv there. The five
 # private seeds are gitignored, so they are linked from the store into that dir
@@ -575,32 +593,18 @@ if ((NO_DB == 0)) && [[ ! -x $DBT ]]; then
 fi
 
 # --- optionally rebuild the private seeds ----------------------------------
-# Writing the store's seeds is a shared-state write: take the same lock as
-# the intake cycles, and skip the seed step (keeping the store's seeds) when
-# another host is inside a cycle.
+# The shared intake lock taken above covers this shared-state write (and keeps
+# the store's seeds and snapshot on one generation while the build consumes it).
 if ((REBUILD_SEEDS)); then
     have_inputs=0
     compgen -G "$REPO/muse_handoff/returns/*.csv" >/dev/null 2>&1 && have_inputs=1
     compgen -G "$REPO/muse_handoff/outbox/WP-*/manifest.csv" >/dev/null 2>&1 && have_inputs=1
     if ((have_inputs)); then
-        lock_lib="$REPO/muse_handoff/intake_lock.sh"
-        if [[ -r $lock_lib ]]; then
-            # shellcheck source=SCRIPTDIR/../intake_lock.sh
-            . "$lock_lib"
-        fi
-        if declare -F intake_lock_acquire >/dev/null 2>&1 \
-                && intake_lock_acquire "$CHURCHMAP_DRIVE/.churchmap-intake.lock"; then
-            trap intake_lock_release EXIT
-            say "rebuild: rebuilding the private seeds from the local returns"
-            CHURCHMAP_SEEDS_DIR="$SEEDS" CHURCHMAP_REGISTRY_DIR="$REGISTRY" \
-                "$PY" "$REPO/analytics/scripts/build_seeds.py" >>"$LOG" 2>&1 \
-                || die "build_seeds.py failed; see $LOG"
-            intake_lock_release
-            trap - EXIT
-            say "rebuild: seeds rebuilt in place"
-        else
-            say "rebuild: shared intake lock is held; keeping the store's seeds this run"
-        fi
+        say "rebuild: rebuilding the private seeds from the local returns"
+        CHURCHMAP_SEEDS_DIR="$SEEDS" CHURCHMAP_REGISTRY_DIR="$REGISTRY" \
+            "$PY" "$REPO/analytics/scripts/build_seeds.py" >>"$LOG" 2>&1 \
+            || die "build_seeds.py failed; see $LOG"
+        say "rebuild: seeds rebuilt in place"
     else
         say "rebuild: no local returns/outbox yet; keeping the store's seeds"
     fi

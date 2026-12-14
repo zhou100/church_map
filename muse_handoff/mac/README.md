@@ -66,6 +66,11 @@ overwrites the file with `state=released`; nothing is ever deleted. The rclone
 transfer itself never runs `sync`, `delete`, `purge` or `move`, so it cannot
 remove returns or packages from Drive.
 
+The filesystem helper (`muse_handoff/intake_lock.sh`) serializes its acquire and
+release decisions through a short-lived sibling `.mutex` directory and adds a
+per-acquisition `token=` to the file. It releases only when that token still
+matches, so a stale owner cannot overwrite a lock another writer reclaimed.
+
 ## LaunchDaemons (no GUI login)
 
 `install_daemons.sh` reads the rendered plists in
