@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import errno
 import hashlib
 import importlib.util
 import os
@@ -37,6 +38,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,6 +64,27 @@ def _real(path: Path) -> Path:
         except OSError:
             return path
     return path
+
+
+# ---------------------------------------------------------------- retries
+# Google Drive's File Provider intermittently returns EDEADLK ("Resource
+# deadlock avoided"), EINTR or EAGAIN while it hydrates or syncs a placeholder.
+# rebuild_sidecar.sh's copy_one already retries those; these helpers do the same
+# for this module's Drive calls, with backoff and no retry for any other errno.
+TRANSIENT_FS_ERRNOS = frozenset({errno.EDEADLK, errno.EINTR, errno.EAGAIN})
+FS_RETRY_ATTEMPTS = 6
+FS_RETRY_DELAY = 2  # 2+4+6+8+10 s = 30 s of backoff across six attempts
+
+
+def _retry_fs(op, *args, **kwargs):
+    """Run one filesystem operation, retrying transient File Provider errors."""
+    for attempt in range(1, FS_RETRY_ATTEMPTS + 1):
+        try:
+            return op(*args, **kwargs)
+        except OSError as exc:
+            if exc.errno not in TRANSIENT_FS_ERRNOS or attempt == FS_RETRY_ATTEMPTS:
+                raise
+            time.sleep(FS_RETRY_DELAY * attempt)
 
 
 STATUS = _real((REGISTRY / "status.csv") if REGISTRY else (OUTBOX / "status.csv"))  # mirrored read-only to the Drive root
@@ -94,18 +117,22 @@ def now_utc() -> str:
 
 
 def mtime_utc(path: Path) -> str:
-    return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.fromtimestamp(_retry_fs(path.stat).st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(_retry_fs(path.read_bytes)).hexdigest()
 
 
 def read_csv(path: Path) -> list[dict]:
-    if not path.exists():
+    if not _retry_fs(path.exists):
         return []
-    with path.open(encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
+
+    def read_rows():
+        with path.open(encoding="utf-8-sig") as f:
+            return list(csv.DictReader(f))
+
+    return _retry_fs(read_rows)
 
 
 SEARCH_EXTRACT_RE = re.compile(r"search[ -]extract", re.I)
@@ -122,22 +149,30 @@ def count_search_extract_rows(path: Path) -> int:
 
 def write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
     """Write via a temp file and rename, so Drive never syncs a half-written file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
-    tmp.replace(path)
+
+    def write():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        with tmp.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        tmp.replace(path)
+
+    _retry_fs(write)
 
 
 def copy_if_changed(src: Path, dst: Path) -> bool:
-    if dst.exists() and sha256(dst) == sha256(src):
+    if _retry_fs(dst.exists) and sha256(dst) == sha256(src):
         return False
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + ".tmp")
-    shutil.copyfile(src, tmp)
-    tmp.replace(dst)
+
+    def copy():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(dst.name + ".tmp")
+        shutil.copyfile(src, tmp)
+        tmp.replace(dst)
+
+    _retry_fs(copy)
     return True
 
 
@@ -159,7 +194,7 @@ def save_status(status: dict[str, dict]) -> None:
     merged.update(status)
     rows = sorted(merged.values(), key=lambda r: r["wp_id"])
     write_csv(STATUS, STATUS_COLS, rows)
-    if DRIVE.exists():
+    if _retry_fs(DRIVE.exists):
         copy_if_changed(STATUS, DRIVE / "status.csv")
 
 
@@ -788,9 +823,9 @@ def is_discovery(wp_id: str) -> bool:
 
 def check_sweep(run_log: Path) -> str:
     """What the run log is missing of the D12 sweep report ("" when complete)."""
-    if not run_log.exists():
+    if not _retry_fs(run_log.exists):
         return "run_log.md is missing"
-    text = run_log.read_text(encoding="utf-8", errors="replace").lower()
+    text = _retry_fs(run_log.read_text, encoding="utf-8", errors="replace").lower()
     gone = [d for d in DIRECTORIES if d not in text]
     return f"no '{' / '.join(gone)}' sweep report" if gone else ""
 
@@ -856,7 +891,7 @@ def read_sweep(run_log: Path) -> list[tuple[str, str, dict[str, int], bool]]:
     """(entry, directory, counts, capped) for every directory segment that reports a count;
     counts is empty where the segment names the directory but no count could be read."""
     out, header = [], None
-    for item in _sweep_items(run_log.read_text(encoding="utf-8", errors="replace")):
+    for item in _sweep_items(_retry_fs(run_log.read_text, encoding="utf-8", errors="replace")):
         capped = bool(CAPPED_RE.search(item))
         if item.startswith("|"):
             cells = _split_outside_parens(item.strip("|"), "|")
@@ -994,9 +1029,9 @@ def cmd_publish(args) -> int:
     src, dst = OUTBOX / wp_id, DRIVE / "outbox" / wp_id
     if not WP_RE.match(wp_id) or not (src / "TASK.md").exists():
         raise SystemExit(f"{src}/TASK.md not found")
-    if not DRIVE.exists():
+    if not _retry_fs(DRIVE.exists):
         raise SystemExit(f"Drive folder {DRIVE} not mounted")
-    if dst.exists():
+    if _retry_fs(dst.exists):
         raise SystemExit(f"{dst} already exists; Muse may have started it. Publish a new package instead.")
     status = load_status()
     if wp_id in status:
@@ -1054,8 +1089,12 @@ def write_feedback(wp_id: str, problems: list[str]) -> None:
             "Never edit an excerpt to pass a check (N9): copy a new verbatim excerpt or blank the fact.\n\n")
     body += "\n".join(problems) + "\n"
     out = DRIVE / "feedback" / f"{wp_id}.md"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(body, encoding="utf-8")
+
+    def write():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(body, encoding="utf-8")
+
+    _retry_fs(write)
 
 
 def received_path() -> Path:
@@ -1076,15 +1115,15 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
     row = status.get(wp_id)
     if row is None:
         return "unknown package (not in status.csv); left alone"
-    if row["state"] == "queued" and (wp_dir / "STARTED.md").exists():
+    if row["state"] == "queued" and _retry_fs((wp_dir / "STARTED.md").exists):
         row.update(state="started", started_at=mtime_utc(wp_dir / "STARTED.md"))
     done = wp_dir / "DONE.md"
-    if not done.exists():
+    if not _retry_fs(done.exists):
         return row["state"]
     done_sha = sha256(done)
     if row.get("done_sha256") == done_sha:
         return f"{row['state']} (no new DONE.md)"
-    listed, partial = parse_done(done.read_text(encoding="utf-8", errors="replace"))
+    listed, partial = parse_done(_retry_fs(done.read_text, encoding="utf-8", errors="replace"))
     outputs = {n: s for n, s in listed.items() if n in OUTPUT_KINDS}
     if not outputs:
         row.update(state="needs_fix", done_sha256=done_sha, note="DONE.md lists no output file with its sha256")
@@ -1092,7 +1131,7 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
         return row["state"]
     for name, want in listed.items():
         f = wp_dir / name
-        if not f.exists() or sha256(f) != want:
+        if not _retry_fs(f.exists) or sha256(f) != want:
             return f"waiting: {name} missing or its sha256 differs from DONE.md (Drive may still be syncing)"
     received = mtime_utc(done)
     row.update(state="delivered", delivered_at=received)
@@ -1104,7 +1143,7 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
     for name in sorted(outputs):
         kind = OUTPUT_KINDS[name]
         local = stage / f"{kind}_{tag}.csv"
-        shutil.copyfile(wp_dir / name, local)
+        _retry_fs(shutil.copyfile, wp_dir / name, local)
         ok, out = validate(kind, local, received, wp_id)
         errors = [ln for ln in out.splitlines() if ln.startswith("ERROR")]
         # A stamp later than the delivery is not a real check time. build_seeds marks it
@@ -1166,9 +1205,9 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
         write_feedback(wp_id, problems)
         return row["state"]
     for local in staged:
-        shutil.copyfile(local, RET / local.name)
-    if (wp_dir / "run_log.md").exists():
-        shutil.copyfile(wp_dir / "run_log.md", RET / f"run_log_{tag}.md")
+        _retry_fs(shutil.copyfile, local, RET / local.name)
+    if _retry_fs((wp_dir / "run_log.md").exists):
+        _retry_fs(shutil.copyfile, wp_dir / "run_log.md", RET / f"run_log_{tag}.md")
     record_received([dict(file=p.name, wp_id=wp_id, received_at=received, done_sha256=done_sha) for p in staged])
     shutil.rmtree(stage, ignore_errors=True)
     cited = [str(RET / p.name) for p in staged if p.name.rsplit("_", 1)[0] in RECHECKED]
@@ -1186,8 +1225,8 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
     # Accepted, but "ingested" only once seeds and dbt have been rebuilt with it (cmd_pull).
     row.update(state="pending_build", done_sha256=done_sha, note="; ".join(notes))
     fb = DRIVE / "feedback" / f"{wp_id}.md"
-    if fb.exists():
-        fb.unlink()  # ours to remove: the problems it listed are fixed
+    if _retry_fs(fb.exists):
+        _retry_fs(fb.unlink)  # ours to remove: the problems it listed are fixed
     return row["state"]
 
 
@@ -1254,11 +1293,11 @@ def _new_delivery(wp_dir: Path, status: dict[str, dict]) -> bool:
     """True when this package has a DONE.md the registry has not handled yet."""
     row = status.get(wp_dir.name)
     done = wp_dir / "DONE.md"
-    return bool(row and done.exists() and row.get("done_sha256") != sha256(done))
+    return bool(row and _retry_fs(done.exists) and row.get("done_sha256") != sha256(done))
 
 
 def cmd_pull(args) -> int:
-    if not DRIVE.exists():
+    if not _retry_fs(DRIVE.exists):
         raise SystemExit(f"Drive folder {DRIVE} not mounted")
     sync_reference()  # README/brief changes reach Muse without a new package
     status = load_status()
@@ -1273,8 +1312,8 @@ def cmd_pull(args) -> int:
     # per-package behaviour; --no-recheck skips it entirely.
     batch_recheck = not args.no_recheck and not getattr(args, "no_batch_recheck", False)
     rechecked_before = {p.name for p in RET.glob("*.csv")}
-    for wp_dir in sorted((DRIVE / "returns").glob("WP-*")):
-        if not (wp_dir.is_dir() and WP_RE.match(wp_dir.name)):
+    for wp_dir in _retry_fs(lambda: sorted((DRIVE / "returns").glob("WP-*"))):
+        if not (_retry_fs(wp_dir.is_dir) and WP_RE.match(wp_dir.name)):
             continue
         new = _new_delivery(wp_dir, status)
         if new and max_packages and processed >= max_packages:
