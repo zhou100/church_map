@@ -68,6 +68,12 @@ def _run_acquire(lock: Path, env: dict[str, str], timeout: int = 20):
     )
 
 
+def _marker_lines(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
 @pytest.mark.parametrize("initial", ["absent", "stale"])
 def test_two_simultaneous_writers_only_one_acquires(tmp_path, initial):
     lock = tmp_path / "drive" / ".churchmap-intake.lock"
@@ -78,36 +84,49 @@ def test_two_simultaneous_writers_only_one_acquires(tmp_path, initial):
             f"epoch={int(time.time()) - 4 * 3600}\npid=1\n",
             encoding="utf-8",
         )
+    mutex = Path(str(lock) + ".mutex")
+    # Hold the mutex with a non-empty directory so both writers pass the
+    # free/stale check and wait for each other before either can write the
+    # lock. The sentinel keeps a writer from reclaiming this fixture mutex as
+    # a stale one.
+    mutex.mkdir()
+    (mutex / "held").write_text("", encoding="utf-8")
     race_dir = tmp_path / "race"
     race_dir.mkdir()
     stub_bin = tmp_path / "bin"
     stub_bin.mkdir()
+    real_mkdir = shutil.which("mkdir")
     real_mv = shutil.which("mv")
-    assert real_mv
-    # Rendezvous two mv callers briefly: on the old read-then-rename code both
-    # writers reach mv and both succeed; with atomic acquisition only the winner
-    # ever reaches mv, so the timeout lets it through.
+    assert real_mkdir and real_mv
+    mutex_attempts = race_dir / "mutex-attempts"
+    mv_arrivals = race_dir / "mv-arrivals"
+    release = race_dir / "release"
+    # Deterministic rendezvous: the old read-then-rename code ignores the
+    # mutex and both writers reach mv, so we hold every mv caller until both
+    # have arrived and both then succeed (failing the test). The mutex code
+    # makes both writers attempt the fixture mutex first; only after we
+    # release it does one writer reach mv and the other lose under the mutex.
+    # No fixed timeout decides the outcome.
     _write_exec(
-        stub_bin / "mv",
-        f"""#!{sys.executable}
-import subprocess
-import sys
-import time
-from pathlib import Path
-
-race = Path({str(race_dir)!r})
-arrivals = race / "arrivals"
-with arrivals.open("a", encoding="utf-8") as fh:
-    fh.write("x\\n")
-deadline = time.monotonic() + 1.5
-while time.monotonic() < deadline:
-    if len(arrivals.read_text(encoding="utf-8").splitlines()) >= 2:
-        break
-    time.sleep(0.02)
-raise SystemExit(subprocess.run([{real_mv!r}, *sys.argv[1:]]).returncode)
+        stub_bin / "mkdir",
+        f"""#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = {shlex.quote(str(mutex))} ]; then
+        printf '%s\\n' "$PPID" >> {shlex.quote(str(mutex_attempts))}
+    fi
+done
+exec {shlex.quote(real_mkdir)} "$@"
 """,
     )
-    env = _lock_env(tmp_path)
+    _write_exec(
+        stub_bin / "mv",
+        f"""#!/bin/sh
+printf '%s\\n' "$PPID" >> {shlex.quote(str(mv_arrivals))}
+while [ ! -e {shlex.quote(str(release))} ]; do sleep 0.01; done
+exec {shlex.quote(real_mv)} "$@"
+""",
+    )
+    env = _lock_env(tmp_path, CHURCHMAP_INTAKE_LOCK_WAIT_STEPS="1200")
     env["PATH"] = f"{stub_bin}:{env['PATH']}"
     procs = [
         subprocess.Popen(
@@ -119,7 +138,30 @@ raise SystemExit(subprocess.run([{real_mv!r}, *sys.argv[1:]]).returncode)
         )
         for _ in range(2)
     ]
-    outputs = [proc.communicate(timeout=30) for proc in procs]
+    deadline = time.monotonic() + 30
+    try:
+        while True:
+            waiters = set(_marker_lines(mutex_attempts))
+            arrivals = _marker_lines(mv_arrivals)
+            if len(waiters) >= 2 or len(arrivals) >= 2:
+                break
+            if all(proc.poll() is not None for proc in procs):
+                break
+            assert time.monotonic() < deadline, (
+                "writers did not reach the rendezvous: "
+                f"waiters={sorted(waiters)} arrivals={len(arrivals)}"
+            )
+            time.sleep(0.01)
+        release.write_text("", encoding="utf-8")
+        (mutex / "held").unlink()
+        mutex.rmdir()
+        outputs = [proc.communicate(timeout=30) for proc in procs]
+    finally:
+        release.touch(exist_ok=True)
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
     codes = sorted(proc.returncode for proc in procs)
     assert codes == [0, 1], (codes, outputs)
     content = lock.read_text(encoding="utf-8")
