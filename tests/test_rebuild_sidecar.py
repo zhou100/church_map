@@ -193,6 +193,35 @@ def _copy_env(tmp_path: Path, bindir: Path, attempts: str = "4"):
     )
 
 
+def _corrupting_cp(tmp_path: Path, case_pattern: str) -> Path:
+    """A `cp` stub that exits 0 but writes bad content for matching sources."""
+    real_cp = shutil.which("cp")
+    assert real_cp, "the test host has no cp"
+    bindir = tmp_path / "corrupt-bin"
+    bindir.mkdir()
+    _write_exec(
+        bindir / "cp",
+        f"""#!/bin/sh
+src=""
+dst=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) ;;
+    *) if [ -z "$src" ]; then src="$arg"; else dst="$arg"; fi ;;
+  esac
+done
+case "$src" in
+  {case_pattern})
+    printf 'corrupt copy\\n' > "$dst"
+    exit 0
+    ;;
+esac
+exec {shlex.quote(real_cp)} "$@"
+""",
+    )
+    return bindir
+
+
 def test_stages_store_in_place_and_installs_snapshot(tmp_path):
     repo, store = _repo(tmp_path), _store(tmp_path)
     proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
@@ -519,6 +548,91 @@ def test_truncated_existing_tree_file_is_replaced(tmp_path):
     again = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
     assert again.returncode == 0, again.stdout + again.stderr
     assert "copied muse_handoff/returns (0 of 1 files; 1 already present)" in again.stdout
+
+
+def test_failed_staged_snapshot_copy_preserves_previous_good_db(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    db = store / "124-analytics" / "churches-snapshot.db"
+    first = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert first.returncode == 0, first.stdout + first.stderr
+    good = (repo / "holyhub.db").read_bytes()
+
+    con = sqlite3.connect(db)
+    con.execute("UPDATE Churches SET name = 'Updated synthetic snapshot'")
+    con.commit()
+    con.close()
+    _write_snapshot_receipt(db)
+    assert db.read_bytes() != good
+
+    bindir = _corrupting_cp(tmp_path, "*/churches-snapshot.db")
+    env = _env(
+        tmp_path,
+        PATH=f"{bindir}:/usr/bin:/bin:/usr/sbin:/sbin",
+        CHURCHMAP_COPY_ATTEMPTS="2",
+        CHURCHMAP_COPY_RETRY_DELAY="0",
+    )
+    proc = _run(repo, "--from", str(store), "--force", "--no-build", env=env)
+    assert proc.returncode == 1
+    assert (repo / "holyhub.db").read_bytes() == good
+    assert "staged holyhub.db does not match the store receipt" in proc.stderr
+    leftovers = [
+        p.name for p in repo.iterdir()
+        if p.name.startswith((".holyhub.db.stage", ".churchmap-copy"))
+    ]
+    assert leftovers == []
+
+    # The default rerun verifies the new store receipt but keeps the previous
+    # good local snapshot instead of adopting the rejected copy.
+    rerun = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+    assert "snapshot receipt verified" in rerun.stdout
+    assert "kept the existing holyhub.db" in rerun.stdout
+    assert (repo / "holyhub.db").read_bytes() == good
+
+
+def test_same_size_different_content_returns_file_is_replaced_and_verified(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    returns = store / "124-analytics" / "returns"
+    returns.mkdir()
+    store_file = returns / "results_A.csv"
+    store_file.write_text("church_id\n1\n", encoding="utf-8")
+    existing = repo / "muse_handoff" / "returns" / "results_A.csv"
+    existing.write_text("church_id\n2\n", encoding="utf-8")
+    assert store_file.stat().st_size == existing.stat().st_size
+
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert existing.read_text(encoding="utf-8") == "church_id\n1\n"
+    assert "does not match the store copy" in proc.stderr
+    assert "sha256" in proc.stderr
+    assert "copied muse_handoff/returns (1 of 1 files; 0 already present)" in proc.stdout
+
+    again = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "copied muse_handoff/returns (0 of 1 files; 1 already present)" in again.stdout
+    assert existing.read_text(encoding="utf-8") == "church_id\n1\n"
+
+
+def test_corrupt_staged_tree_copy_is_rejected_and_keeps_existing_file(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    returns = store / "124-analytics" / "returns"
+    returns.mkdir()
+    (returns / "results_A.csv").write_text("church_id\n1\n2\n", encoding="utf-8")
+    existing = repo / "muse_handoff" / "returns" / "results_A.csv"
+    existing.write_text("previous local returns\n", encoding="utf-8")
+
+    bindir = _corrupting_cp(tmp_path, "*/returns/*")
+    env = _env(
+        tmp_path,
+        PATH=f"{bindir}:/usr/bin:/bin:/usr/sbin:/sbin",
+        CHURCHMAP_COPY_ATTEMPTS="2",
+        CHURCHMAP_COPY_RETRY_DELAY="0",
+    )
+    proc = _run(repo, "--from", str(store), "--no-build", env=env)
+    assert proc.returncode == 1
+    assert existing.read_text(encoding="utf-8") == "previous local returns\n"
+    assert "staged copy of muse_handoff/returns/results_A.csv does not match" in proc.stderr
+    assert not list(existing.parent.glob(".churchmap-copy*"))
 
 
 def test_build_seeds_runs_when_returns_exist(tmp_path):
