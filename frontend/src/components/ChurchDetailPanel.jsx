@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MapContainer, TileLayer, Marker } from 'react-leaflet'
 import DimensionBars from './DimensionBars'
 import RatingSummary, { ReviewDims } from './RatingSummary'
@@ -41,49 +41,83 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
   const [photoIdx, setPhotoIdx] = useState(0)
   const [churchError, setChurchError] = useState(null)
   const [reviewsError, setReviewsError] = useState(null)
+  const loadRef = useRef(null)
 
-  async function fetchChurch() {
+  async function fetchChurch(isLive) {
     try {
-      setChurch(await getChurch(churchId))
-    } catch (e) { setChurchError(e.status === 404 ? 'Church not found' : e.message) }
+      const data = await getChurch(churchId)
+      if (!isLive()) return
+      setChurch(data)
+      setChurchError(null)
+    } catch (e) {
+      if (!isLive()) return
+      setChurchError(e.status === 404 ? 'Church not found' : e.message)
+    }
   }
 
-  async function fetchSimilar() {
+  async function fetchSimilar(isLive) {
     try {
-      setSimilarChurches(await getSimilarChurches(churchId))
+      const data = await getSimilarChurches(churchId)
+      if (!isLive()) return
+      setSimilarChurches(data)
     } catch {
       // Similar churches are supplementary and should not block the panel.
     }
   }
 
-  async function fetchEnrich() {
+  async function fetchEnrich(isLive) {
     try {
       const data = await enrichChurch(churchId)
+      if (!isLive()) return
       if (data.photos?.length || data.hours?.length) setEnrichData(data)
     } catch {
       // Enrichment is best-effort and should not block the church profile.
     }
   }
 
-  async function fetchReviews() {
+  async function fetchReviews(isLive) {
     try {
       const data = await getReviews(churchId)
+      if (!isLive()) return
       setReviewData(data)
       setReviewCount(data.reviews.length)
-    } catch (e) { setReviewsError(e.message) }
+      setReviewsError(null)
+    } catch (e) {
+      if (!isLive()) return
+      setReviewsError(e.message)
+    }
+  }
+
+  async function handleReviewSubmitted() {
+    const token = loadRef.current
+    if (!token) return
+    const isLive = () => token.active
+    await Promise.allSettled([fetchChurch(isLive), fetchReviews(isLive)])
   }
 
   useEffect(() => {
+    const token = { active: true }
+    loadRef.current = token
+    const isLive = () => token.active
     setLoading(true)
     setEnrichData(null)
     setPhotoIdx(0)
     setChurch(null)
     setReviewData(null)
+    setReviewCount(0)
     setSimilarChurches(null)
     setChurchError(null)
     setReviewsError(null)
-    Promise.allSettled([fetchChurch(), fetchReviews(), fetchSimilar()])
-      .then(() => { setLoading(false); fetchEnrich() })
+    Promise.allSettled([fetchChurch(isLive), fetchReviews(isLive), fetchSimilar(isLive)])
+      .then(() => {
+        if (!isLive()) return
+        setLoading(false)
+        fetchEnrich(isLive)
+      })
+    return () => {
+      token.active = false
+      if (loadRef.current === token) loadRef.current = null
+    }
   }, [churchId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return <div className="loading" style={{ padding: '2rem 0' }}>Loading…</div>
@@ -250,9 +284,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
       {!churchError && church && (
         <>
           <h2 className="section-title">Rate your visit</h2>
-          <ReviewForm churchId={Number(churchId)} onSubmitted={async () => {
-            await Promise.allSettled([fetchChurch(), fetchReviews()])
-          }} />
+          <ReviewForm churchId={church.id} onSubmitted={handleReviewSubmitted} />
         </>
       )}
     </div>

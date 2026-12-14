@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { submitReport } from '../api/client'
 import { NOTE_MAX, REPORT_FIELDS, REPORT_REASONS, reportPayload } from '../reportWrongInfo'
 
@@ -13,20 +13,44 @@ export default function ReportWrongInfo({ churchId }) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState(null)
   const [sent, setSent] = useState(false)
+  const mountedRef = useRef(true)
+  const currentIdRef = useRef(churchId)
+  currentIdRef.current = churchId
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  // A report form belongs to one church: switching church starts clean and
+  // a late submission for the old church cannot mark the new one as sent.
+  useEffect(() => {
+    setField('')
+    setReason('')
+    setNote('')
+    setHoneypot('')
+    setSending(false)
+    setError(null)
+    setSent(false)
+  }, [churchId])
 
   async function handleSubmit(e) {
     e.preventDefault()
     const check = reportPayload({ field, reason, note })
     if (!check.ok) { setError(check.error); return }
+    const submittedFor = churchId
+    const isCurrent = () => mountedRef.current && currentIdRef.current === submittedFor
     setSending(true)
     setError(null)
     try {
-      await submitReport(churchId, { ...check.payload, ...(honeypot ? { website: honeypot } : {}) })
+      await submitReport(submittedFor, { ...check.payload, ...(honeypot ? { website: honeypot } : {}) })
+      if (!isCurrent()) return
       setSent(true)
     } catch (err) {
+      if (!isCurrent()) return
       setError(err.status === 429 ? err.message : `Couldn't send your report: ${err.message}`)
     } finally {
-      setSending(false)
+      if (isCurrent()) setSending(false)
     }
   }
 

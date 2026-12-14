@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getCheckins, submitCheckin } from '../api/client'
 import {
   answersPayload,
@@ -19,12 +19,22 @@ export default function VisitCheckin({ churchId }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
   const [done, setDone] = useState(false)
+  const mountedRef = useRef(true)
+  const currentIdRef = useRef(churchId)
+  currentIdRef.current = churchId
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
     let live = true
     setFacts(null)
     setLoadError(null)
     setAnswers({})
+    setHoneypot('')
+    setSubmitting(false)
     setError(null)
     setDone(recentCheckin(churchId))
     getCheckins(churchId)
@@ -44,17 +54,21 @@ export default function VisitCheckin({ churchId }) {
   async function handleSubmit(e) {
     e.preventDefault()
     if (!answered) { setError('Answer at least one question.'); return }
+    const submittedFor = churchId
+    const isCurrent = () => mountedRef.current && currentIdRef.current === submittedFor
     setSubmitting(true)
     setError(null)
     try {
-      const body = await submitCheckin(churchId, { ...payload, ...(honeypot ? { website: honeypot } : {}) })
+      const body = await submitCheckin(submittedFor, { ...payload, ...(honeypot ? { website: honeypot } : {}) })
+      rememberCheckin(submittedFor)
+      if (!isCurrent()) return
       if (body.facts) setFacts(body.facts)
-      rememberCheckin(churchId)
       setDone(true)
     } catch (err) {
+      if (!isCurrent()) return
       setError(err.status === 429 ? err.message : `Couldn't send your check-in: ${err.message}`)
     } finally {
-      setSubmitting(false)
+      if (isCurrent()) setSubmitting(false)
     }
   }
 

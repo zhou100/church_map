@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import GoogleSignInButton from './GoogleSignInButton'
 import StarInput from './StarInput'
 import { useAuth } from '../context/AuthContext'
@@ -44,6 +44,26 @@ export default function ReviewForm({ churchId, onSubmitted }) {
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState(null)
+  const mountedRef = useRef(true)
+  const currentIdRef = useRef(churchId)
+  currentIdRef.current = churchId
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  // A rating form belongs to one church: switching church clears the draft
+  // and ignores a late completion for the church that is no longer shown.
+  useEffect(() => {
+    setRating(null)
+    setComment('')
+    setDims({})
+    setBroughtKids(false)
+    setSubmitting(false)
+    setSuccess(false)
+    setError(null)
+  }, [churchId])
 
   function setDim(key, val) {
     setDims(prev => ({ ...prev, [key]: val }))
@@ -53,17 +73,20 @@ export default function ReviewForm({ churchId, onSubmitted }) {
     e.preventDefault()
     if (!rating) { setError('Please select an overall rating.'); return }
     if (!token) { setError('Please sign in first.'); return }
+    const submittedFor = churchId
+    const isCurrent = () => mountedRef.current && currentIdRef.current === submittedFor
     setSubmitting(true)
     setError(null)
     const chosen = Object.entries(dims)
       .filter(([key, v]) => v != null && (broughtKids || key !== KIDS_FIELD.key))
     try {
       await submitReview({
-        church_id: churchId,
+        church_id: submittedFor,
         rating,
         comment: comment.trim() || null,
         ...Object.fromEntries(chosen),
       }, token)
+      if (!isCurrent()) return
       setSuccess(true)
       setRating(null)
       setComment('')
@@ -71,9 +94,10 @@ export default function ReviewForm({ churchId, onSubmitted }) {
       setBroughtKids(false)
       await onSubmitted()
     } catch (e) {
+      if (!isCurrent()) return
       setError(e.message)
     } finally {
-      setSubmitting(false)
+      if (isCurrent()) setSubmitting(false)
     }
   }
 
