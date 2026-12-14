@@ -89,7 +89,7 @@ def _retry_fs(op, *args, **kwargs):
 
 STATUS = _real((REGISTRY / "status.csv") if REGISTRY else (OUTBOX / "status.csv"))  # mirrored read-only to the Drive root
 STATUS_COLS = ["wp_id", "title", "state", "published_at", "started_at", "delivered_at", "ingested_at",
-               "done_sha256", "note", "build_error"]
+               "done_sha256", "rechecked_sha256", "note", "build_error"]
 RECEIVED_COLS = ["file", "wp_id", "received_at", "done_sha256"]
 LATE_STAMP = "is after the file was received"
 
@@ -1216,6 +1216,7 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
                             *cited])
         if p.returncode != 0:  # DONE.md not recorded as handled, so the next pull retries
             return "waiting: source re-check failed; will retry"
+        row["rechecked_sha256"] = delivery_fingerprint(wp_id, done_sha)
     if partial:
         notes.append("partial delivery; queue the rest")
     extract_rows = sum(count_search_extract_rows(p) for p in staged
@@ -1296,6 +1297,45 @@ def _new_delivery(wp_dir: Path, status: dict[str, dict]) -> bool:
     return bool(row and _retry_fs(done.exists) and row.get("done_sha256") != sha256(done))
 
 
+def cited_return_files(wp_id: str) -> list[Path]:
+    """The package's ingested return files that cite sources and need a re-check."""
+    tag = wp_id.replace("-", "")
+    out = []
+    for kind in sorted(RECHECKED):
+        path = RET / f"{kind}_{tag}.csv"
+        if _retry_fs(path.exists):
+            out.append(path)
+    return out
+
+
+def delivery_fingerprint(wp_id: str, done_sha: str = "") -> str:
+    """What a successful source re-check is bound to: the DONE.md hash and the
+    exact bytes of every source-citing return file. Empty when nothing is cited.
+    A failed check is not recorded, and a revised or same-name file changes the
+    fingerprint, so it cannot reuse an earlier success."""
+    files = cited_return_files(wp_id)
+    if not files:
+        return ""
+    h = hashlib.sha256((done_sha or "").encode("utf-8"))
+    for path in files:
+        h.update(b"\0" + path.name.encode("utf-8") + b"\0")
+        h.update(sha256(path).encode("ascii"))
+    return h.hexdigest()
+
+
+def unrechecked_pending(status: dict[str, dict]) -> list[tuple[str, str]]:
+    """(wp_id, fingerprint) for accepted packages not built in yet whose current
+    delivery has no successful source re-check."""
+    out = []
+    for wp, row in sorted(status.items()):
+        if row.get("state") not in ("pending_build", "build_failed"):
+            continue
+        fp = delivery_fingerprint(wp, row.get("done_sha256", ""))
+        if fp and row.get("rechecked_sha256", "") != fp:
+            out.append((wp, fp))
+    return out
+
+
 def cmd_pull(args) -> int:
     if not _retry_fs(DRIVE.exists):
         raise SystemExit(f"Drive folder {DRIVE} not mounted")
@@ -1317,7 +1357,6 @@ def cmd_pull(args) -> int:
     # robots.txt startup per 150-row package. --no-batch-recheck restores the old
     # per-package behaviour; --no-recheck skips it entirely.
     batch_recheck = not args.no_recheck and not getattr(args, "no_batch_recheck", False)
-    rechecked_before = {p.name for p in RET.glob("*.csv")}
     for wp_dir in _retry_fs(lambda: sorted((DRIVE / "returns").glob("WP-*"))):
         if not (_retry_fs(wp_dir.is_dir) and WP_RE.match(wp_dir.name)):
             continue
@@ -1330,26 +1369,30 @@ def cmd_pull(args) -> int:
             processed += 1
     save_status(status)
     if batch_recheck:
-        new_files = [p for p in sorted(RET.glob("*.csv"))
-                     if p.name not in rechecked_before
-                     and p.name.rsplit("_", 1)[0] in RECHECKED]
-        if new_files:
-            print(f"re-checking {len(new_files)} new return file(s) in one pass")
+        need = unrechecked_pending(status)
+        if need:
+            files = sorted({p for wp, _ in need for p in cited_return_files(wp)})
+            print(f"re-checking {len(files)} new return file(s) in one pass")
             python = os.environ.get("CHURCHMAP_ANALYTICS_PYTHON", str(ROOT / "analytics/.venv/bin/python"))
             p = subprocess.run([python, str(ROOT / "analytics/scripts/recheck_sources.py"),
-                                *map(str, new_files)])
+                                *map(str, files)])
             if p.returncode != 0:
-                # Do not rebuild unverified facts: make these packages reprocess (and
-                # re-check) on the next pull rather than building them without a check.
-                for wp, row in status.items():
-                    if row["state"] == "pending_build":
-                        row["done_sha256"] = ""
-                save_status(status)
-                print("source re-check failed; packages will be reprocessed on the next pull")
+                # Do not rebuild unverified facts: the delivery fingerprint stays
+                # unrecorded, so the next pull retries the re-check before building.
+                print("source re-check failed; packages will be retried on the next pull")
                 return 1
+            for wp, fp in need:
+                if delivery_fingerprint(wp, status[wp].get("done_sha256", "")) == fp:
+                    status[wp]["rechecked_sha256"] = fp
+            save_status(status)
     # Every accepted package not yet built in, including ones whose build failed before:
     # their DONE.md is already handled, so this is the only place they get retried.
     pending = sorted(wp for wp, r in status.items() if r["state"] in ("pending_build", "build_failed"))
+    if pending and not args.no_recheck:
+        unverified = [wp for wp, _ in unrechecked_pending(status)]
+        if unverified:
+            print(f"source re-check still needed for {', '.join(unverified)}; not building")
+            return 1
     rc = 0
     if pending and not args.no_build:
         failed = rebuild()
