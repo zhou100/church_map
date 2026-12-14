@@ -36,6 +36,26 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
+# launchd starts this job with dataless-file materialization disabled, so a
+# Google Drive File Provider placeholder read fails with EDEADLK. Re-exec
+# through the policy helper before any Drive read; the process policy is
+# inherited by every child (bash readers, Python, dbt). Other platforms skip it.
+if [[ ${CHURCHMAP_DATALESS_IO_POLICY:-0} != 1 && $(uname -s) == Darwin ]]; then
+    _io_helper="$REPO/muse_handoff/mac/apply_io_policy.py"
+    _io_python="$(command -v python3 2>/dev/null || true)"
+    _self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+    if [[ -r $_io_helper && -n $_io_python ]]; then
+        exec "$_io_python" "$_io_helper" --exec /bin/bash "$_self" "$@"
+    fi
+fi
+
+# Postgres refuses to start under launchd (multithreaded postmaster) without a
+# valid locale; make the fallback pg_ctl start in this script inherit one too.
+if [[ $(uname -s) == Darwin ]]; then
+    export LC_ALL="${LC_ALL:-en_US.UTF-8}"
+    export LANG="${LANG:-en_US.UTF-8}"
+fi
+
 # --- configuration ---------------------------------------------------------
 # Sourcing is deliberately quiet: an unreadable file is an owner task, not an
 # error, and no value is ever printed.

@@ -219,8 +219,11 @@ green for 24 hours.
 | `com.churchmap.caffeinate` | `~/Library/LaunchAgents/com.churchmap.caffeinate.plist` | `/usr/bin/caffeinate -s`, kept alive; prevents idle system sleep without `pmset` (no admin) |
 
 Logs: `~/churchmap-private/intake.log`, `~/churchmap-private/intake_log.csv`,
-`~/Library/Logs/churchmap-intake.out.log` (and `.err.log`), and
-`~/churchmap-pg/server.log`.
+`~/Library/Logs/churchmap-intake.out.log` (and `.err.log`),
+`~/Library/Logs/churchmap-postgres.out.log` (and `.err.log`), and
+`~/churchmap-pg/server.log`. The Postgres LaunchAgent runs with
+`LC_ALL=LANG=en_US.UTF-8`; without a valid locale the postmaster aborts with
+"postmaster became multithreaded during startup".
 
 ## Optional: LaunchDaemons (no GUI login)
 

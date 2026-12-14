@@ -21,6 +21,13 @@ import json
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E402
+
+allow_dataless_materialization()
+
 OPEN_STATES = ("queued", "started", "needs_fix")
 ALL_STATES = OPEN_STATES + ("delivered", "pending_build", "build_failed", "ingested")
 

@@ -13,6 +13,17 @@
 # window is full. Packages already in status.csv are skipped, so it is safe to
 # run twice.
 set -euo pipefail
+# launchd's default I/O policy blocks materializing Google Drive dataless
+# files (EDEADLK); re-exec through the policy helper before reading the queue.
+if [[ ${CHURCHMAP_DATALESS_IO_POLICY:-0} != 1 && $(uname -s) == Darwin ]]; then
+    _io_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    _io_helper="$_io_dir/muse_handoff/mac/apply_io_policy.py"
+    _io_python="$(command -v python3 2>/dev/null || true)"
+    _self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+    if [[ -r $_io_helper && -n $_io_python ]]; then
+        exec "$_io_python" "$_io_helper" --exec /bin/bash "$_self" "$@"
+    fi
+fi
 cd "$(dirname "$0")/.."
 
 PLAN="${MUSE_QUEUE_PLAN:-muse_handoff/outbox/bulk-queue-2026-12-12-remaining/queue_plan.csv}"
@@ -32,6 +43,10 @@ import pathlib
 import subprocess
 import sys
 from collections import Counter
+
+from muse_handoff.dataless_io import allow_dataless_materialization
+
+allow_dataless_materialization()
 
 plan_path = pathlib.Path(sys.argv[1])
 target = int(sys.argv[2])

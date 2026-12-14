@@ -28,6 +28,9 @@ recovery note.
   loopback. `launchd` starts it at boot/login; `intake_cycle.sh` starts it if
   needed. Client tools (`pg_isready`, psycopg, dbt) use the cluster's Unix
   socket on macOS, which avoids a launchd TCP stall; see `OWNER_TODO.md`.
+  The LaunchAgent sets `LC_ALL=LANG=en_US.UTF-8` and writes its stdout/stderr
+  to `~/Library/Logs/churchmap-postgres.{out,err}.log`; launchd refuses log
+  paths on `/Volumes/data` with `EX_CONFIG 78`.
 * **Analytics**: `analytics/.venv` + `dbt build --full-refresh
   --vars "{as_of_date: <today in America/Los_Angeles>}"`.
 * **Muse queue, headless (recommended)**: with `CHURCHMAP_RCLONE_REMOTE` set,
@@ -39,6 +42,12 @@ recovery note.
   `README_FOR_MUSE.md`, `reference/` and `feedback/` up.
 * **Muse queue, Google Drive for desktop**: without a remote, `CHURCHMAP_DRIVE`
   is the mounted folder and the old local lock is used unchanged.
+  Unopened files there are File Provider placeholders ("dataless"); launchd
+  starts jobs with materialization disabled, so reads return `EDEADLK`.
+  `muse_handoff/dataless_io.py` sets `IOPOL_MATERIALIZE_DATALESS_FILES_ON` for
+  the process; the shell entry points re-exec through
+  `muse_handoff/mac/apply_io_policy.py` first so the whole process tree
+  inherits it.
 * **Publish**: read-only gate, then only sections A/B/E, after an independent
   count check and a second production check. Full-review rows are never
   approved by this cycle. No `--revert` path is called.
@@ -93,7 +102,8 @@ data volume is readable. To revert, see `OWNER_TODO.md`.
 2. A held remote lock means another host is inside its cycle. Wait for it to
    release, or after three hours the next run reclaims it. Inspect with
    `rclone cat gdrive:churchmap-handoff/.churchmap-intake.lock`.
-3. If Postgres does not start, inspect `~/churchmap-pg/server.log`, then run
+3. If Postgres does not start, inspect `~/churchmap-pg/server.log` and
+   `~/Library/Logs/churchmap-postgres.err.log`, then run
    `muse_handoff/mac/pg_start.sh` manually.
 4. If dbt fails, `analytics/dbt/target/run_results.json` and the tail of
    `intake.log` identify the model/test; nothing is published for that cycle.
