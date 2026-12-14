@@ -333,7 +333,10 @@ class Fetcher:
                 hop = urljoin(hop, r.headers["location"])
                 continue
             if r.status_code == 200:
-                rp.parse(r.text.splitlines())
+                # RFC 9309 robots.txt is UTF-8; a mislabelled charset header
+                # (e.g. utf-16 without a BOM) must not crash the whole batch.
+                robots_text = r.content.decode("utf-8-sig", errors="replace")
+                rp.parse(robots_text.splitlines())
             elif 400 <= r.status_code < 500:
                 rp.parse([])
             else:

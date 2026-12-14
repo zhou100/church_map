@@ -195,6 +195,19 @@ def test_robots_redirect_loop_disallows(monkeypatch):
     assert not rp.can_fetch(rs.USER_AGENT, "https://church.example.org/about")
 
 
+def test_robots_mislabelled_utf16_charset_is_decoded_safely(monkeypatch):
+    def handler(req):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/plain; charset=utf-16"},
+            content=b"User-agent: *\nDisallow: /private\n",
+        )
+
+    rp = _robots_for(handler, monkeypatch)
+    assert not rp.can_fetch(rs.USER_AGENT, "https://church.example.org/private/page")
+    assert rp.can_fetch(rs.USER_AGENT, "https://church.example.org/about")
+
+
 def test_punctuation_and_table_borders_do_not_matter():
     page = _t("<p>+1 650-579-5528</p><p>1430 Palm Drive</p><p>Burlingame, California 94010</p>")
     assert rs.match("1430 Palm Drive, Burlingame, California 94010", page)[0] == "verified"
