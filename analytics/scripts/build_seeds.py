@@ -27,10 +27,11 @@ Static seeds (denomination_scope.csv, fact_holds.csv) are hand-maintained.
 Every local seed is written to a temporary file and replaced only once all of
 them are built. When the private seeds are symlinks into the private store
 ($CHURCHMAP_PRIVATE_DIR/seeds), the store's seeds and muse_manifest.csv are
-written into a new immutable generation directory and published by one atomic
-rename of the store's `.current` symlink. Readers resolve `.current` once
-(current_store_generation), so the store never exposes results from one build
-with a manifest from another, even if a rename is interrupted; a failed build
+written into a new immutable generation directory and published by writing the
+small regular `.current` pointer file last. The store itself contains no
+symlinks (Google Drive does not sync them reliably); readers resolve `.current`
+once (current_store_generation), so they never expose results from one build
+with a manifest from another, even if a write is interrupted; a failed build
 changes no seed.
 
 Returns that have not arrived yet are skipped, so the build works at every
@@ -280,6 +281,10 @@ def read(name: str) -> list[dict] | None:
 STAGED: list[tuple[Path, Path]] | None = None
 STAGED_STORE: dict[str, tuple[list[str], list[dict]]] = {}
 MANIFEST = "muse_manifest.csv"
+STORE_SEED_NAMES = frozenset({
+    "muse_results.csv", "muse_candidates.csv", "source_checks.csv",
+    "quality_reviews.csv", "geocodes.csv", "dedup_auto.csv",
+})
 STORE_META = ".generations"
 STORE_CURRENT = ".current"
 
@@ -290,7 +295,7 @@ def _target(path: Path) -> Path:
 
 
 def _direct_target(path: Path) -> Path:
-    """One symlink hop, without resolving the store's own .current link."""
+    """One symlink hop, so a checkout link into the store keeps the store path."""
     if not path.is_symlink():
         return path
     raw = os.readlink(path)
@@ -405,103 +410,189 @@ def _atomic_symlink(target: str, link_path: Path) -> None:
         raise
 
 
+def _temp_path(path: Path, suffix: str = ".tmp") -> Path:
+    return path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}{suffix}")
+
+
+def _atomic_text(path: Path, text: str) -> None:
+    """Write a small regular file (the generation pointer) through a temp file."""
+    tmp = _temp_path(path)
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_copy(src: Path, dst: Path) -> None:
+    tmp = _temp_path(dst)
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _backup_file(path: Path) -> Path | None:
+    if not path.exists() and not path.is_symlink():
+        return None
+    backup = _temp_path(path, ".bak.tmp")
+    try:
+        shutil.copy2(path.resolve() if path.is_symlink() else path, backup)
+    except BaseException:
+        backup.unlink(missing_ok=True)
+        raise
+    return backup
+
+
+def _store_pointer(store: Path) -> str | None:
+    """The generation id named by the .current pointer file, or None on a flat store.
+
+    The pointer is a regular file so Google Drive syncs it (unlike a symlink). A
+    legacy .current symlink from an earlier local test layout is still readable.
+    """
+    current = store / STORE_CURRENT
+    if current.is_symlink():
+        target = current.resolve()
+        gen_root = (store / STORE_META).resolve()
+        if target.parent != gen_root or not target.is_dir():
+            raise RuntimeError(
+                f"store generation pointer {current} does not resolve into {gen_root}"
+            )
+        return target.name
+    if not current.exists():
+        return None
+    if not current.is_file():
+        raise RuntimeError(f"store generation pointer is not a file: {current}")
+    try:
+        raw = current.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise RuntimeError(f"cannot read store generation pointer {current}: {exc}") from exc
+    if not raw or "/" in raw or "\\" in raw or raw in (".", ".."):
+        raise RuntimeError(f"invalid store generation pointer {current}: {raw!r}")
+    return raw
+
+
 def current_store_generation(store: Path) -> Path:
-    """The store generation a reader should use; resolve .current once and pin it.
+    """The store generation a reader should use; read .current once and pin it.
 
     The generation directory is immutable. A reader that pins this path reads one
     complete set of seeds and its manifest even while a new generation is published.
+    A legacy flat store with no .current pointer returns the store directory itself.
     """
-    current = store / STORE_CURRENT
-    if current.is_symlink() or current.exists():
-        return current.resolve()
-    return store
-
-
-def _prepare_store(store: Path, names: set[str]) -> tuple[Path, str]:
-    """Create the generation layout if needed and link flat paths through .current.
-
-    A legacy flat store is first copied into an old generation and every managed
-    flat path is replaced by a symlink through .current. Both sides of every such
-    replace hold the old generation's bytes, so an interruption at any point still
-    leaves readers on the complete old generation.
-    """
-    gen_root = store / STORE_META
-    gen_root.mkdir(exist_ok=True)
-    current = store / STORE_CURRENT
-    if not current.is_symlink() and not current.exists():
-        old_id = _generation_id()
-        old_dir = gen_root / old_id
-        old_dir.mkdir()
-        try:
-            for name in sorted(names):
-                src = store / name
-                if src.exists():
-                    shutil.copy2(src, old_dir / name)
-            _atomic_symlink(f"{STORE_META}/{old_id}", current)
-        except BaseException:
-            shutil.rmtree(old_dir, ignore_errors=True)
-            raise
-    if not current.is_symlink():
-        raise RuntimeError(f"store generation pointer is not a symlink: {current}")
-    old_target = os.readlink(current)
-    old_gen = current_store_generation(store)
-    for name in sorted(names):
-        flat = store / name
-        desired = f"{STORE_CURRENT}/{name}"
-        if flat.is_symlink() and os.readlink(flat) == desired:
-            continue
-        if flat.exists() or flat.is_symlink():
-            gen_file = old_gen / name
-            if not gen_file.exists() and flat.exists():
-                shutil.copy2(flat.resolve(), gen_file)
-        _atomic_symlink(desired, flat)
-    return old_gen, old_target
+    pointer = _store_pointer(store)
+    if pointer is None:
+        return store
+    generation = store / STORE_META / pointer
+    if not generation.is_dir():
+        raise RuntimeError(
+            f"store generation {pointer!r} named by {store / STORE_CURRENT} is missing"
+        )
+    return generation.resolve()
 
 
 def _publish_store(store: Path) -> None:
-    """Write a complete generation and switch .current in one atomic rename."""
-    names = _store_seed_names(store) | set(STAGED_STORE) | {MANIFEST}
-    old_gen, old_target = _prepare_store(store, names)
-    new_id = _generation_id()
+    """Write a complete generation and publish its pointer file last.
+
+    Everything in the private store is a regular file or directory: the immutable
+    generation lives under .generations/<id>/ and the small .current file names it.
+    Flat seed files remain as a regular-file mirror for older readers, updated only
+    after the pointer; readers that resolve the pointer once never see a mixed set.
+    """
+    current = store / STORE_CURRENT
+    old_symlink: str | None = None
+    old_pointer: str | None = None
+    if current.is_symlink():
+        old_symlink = os.readlink(current)
+        old_gen = current_store_generation(store)
+    elif current.exists():
+        old_pointer = _store_pointer(store)
+        old_gen = current_store_generation(store)
+    else:
+        old_gen = store
+    names = _store_seed_names(store) | set(STAGED_STORE) | {MANIFEST} | STORE_SEED_NAMES
     gen_root = store / STORE_META
+    gen_root.mkdir(exist_ok=True)
+    new_id = _generation_id()
     new_dir = gen_root / new_id
     new_dir.mkdir()
-    current = store / STORE_CURRENT
     switched = False
+    rolled_back = True
     backups: list[tuple[Path, Path | None]] = []
+    flat_backups: list[tuple[Path, Path | None]] = []
+    flat_updated: set[Path] = set()
+    link_backups: list[tuple[Path, str]] = []
+    relinked: set[Path] = set()
     replaced: set[Path] = set()
+    published: list[str] = []
     try:
         for name in sorted(names):
             if name in STAGED_STORE:
                 cols, rows = STAGED_STORE[name]
                 _write_csv(new_dir / name, cols, rows)
+                published.append(name)
             else:
                 src = old_gen / name
-                if src.exists():
+                if src.is_file():
                     shutil.copy2(src, new_dir / name)
+                    published.append(name)
         for _, target in STAGED or []:
-            if target.exists():
-                backup = target.with_name(
-                    f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.bak.tmp"
-                )
-                shutil.copy2(target, backup)
-            else:
-                backup = None
-            backups.append((target, backup))
-        _atomic_symlink(f"{STORE_META}/{new_id}", current)
+            backups.append((target, _backup_file(target)))
+        for name in published:
+            flat = store / name
+            flat_backups.append((flat, _backup_file(flat)))
+        if SEEDS.is_dir():
+            for path in sorted(SEEDS.iterdir()):
+                if path.is_symlink() and _inside(_direct_target(path), store):
+                    link_backups.append((path, os.readlink(path)))
+        _atomic_text(current, f"{new_id}\n")
         switched = True
+        for name in published:
+            flat = store / name
+            _atomic_copy(new_dir / name, flat)
+            flat_updated.add(flat)
+        for path, _ in link_backups:
+            src = new_dir / path.name
+            if src.is_file():
+                _atomic_symlink(str(src.resolve()), path)
+                relinked.add(path)
         for tmp, target in STAGED or []:
             os.replace(tmp, target)
             replaced.add(target)
     except BaseException:
-        rolled_back = True
         if switched:
             try:
-                _atomic_symlink(old_target, current)
+                if old_symlink is not None:
+                    _atomic_symlink(old_symlink, current)
+                elif old_pointer is not None:
+                    _atomic_text(current, f"{old_pointer}\n")
+                else:
+                    current.unlink(missing_ok=True)
             except OSError:
                 rolled_back = False
         if rolled_back:
             shutil.rmtree(new_dir, ignore_errors=True)
+        for path, old_target in link_backups:
+            if path in relinked:
+                try:
+                    _atomic_symlink(old_target, path)
+                except OSError:
+                    pass
+        for flat, backup in flat_backups:
+            if flat not in flat_updated:
+                continue
+            try:
+                if backup is not None and backup.exists():
+                    os.replace(backup, flat)
+                elif backup is None:
+                    flat.unlink(missing_ok=True)
+            except OSError:
+                pass
         for target, backup in backups:
             if target not in replaced:
                 continue
@@ -517,15 +608,18 @@ def _publish_store(store: Path) -> None:
         for _, backup in backups:
             if backup is not None:
                 backup.unlink(missing_ok=True)
+        for _, backup in flat_backups:
+            if backup is not None:
+                backup.unlink(missing_ok=True)
 
 
 def publish_staged() -> None:
     """Replace every staged seed, and the store's generation with it.
 
     Runs only after the whole build succeeded. On a linked store all store seeds
-    and the manifest are written to a new immutable generation and switched with
-    one rename of .current; local tracked seeds follow, and a failure rolls the
-    store pointer and any local seeds back to the old generation.
+    and the manifest are written to a new immutable generation and published by
+    writing the .current pointer file last; local tracked seeds follow, and a
+    failure rolls the pointer, flat mirror and local seeds back to the old state.
     """
     store = store_seeds_dir()
     if store is not None and STAGED_STORE:

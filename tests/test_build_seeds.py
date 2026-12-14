@@ -2,6 +2,7 @@
 import csv
 import errno
 import importlib.util
+import shutil
 import threading
 from pathlib import Path
 
@@ -617,14 +618,21 @@ def _write_new_generation(identifier: str):
 def _generation_state(seeds: Path, store: Path) -> set[str]:
     """Every seed view a checkout or store reader can take in one generation."""
     values = set()
+    generation = bs.current_store_generation(store)
     for name in STORE_SEEDS_FOR_GENERATION:
         values.add((store / name).read_text(encoding="utf-8").replace("\r", ""))
         values.add((seeds / name).read_text(encoding="utf-8").replace("\r", ""))
+        values.add((generation / name).read_text(encoding="utf-8").replace("\r", ""))
     return values
 
 
 def _assert_no_temp_files(root: Path) -> None:
     assert not [p for p in root.rglob("*") if p.name.endswith(".tmp")], list(root.rglob("*"))
+
+
+def _assert_no_store_symlinks(store: Path) -> None:
+    links = [p for p in store.rglob("*") if p.is_symlink()]
+    assert not links, links
 
 
 def test_a_rename_failure_at_any_point_leaves_one_complete_store_generation(tmp_path, monkeypatch):
@@ -654,6 +662,9 @@ def test_a_rename_failure_at_any_point_leaves_one_complete_store_generation(tmp_
             assert calls["n"] < fail_at, "the successful run should not hit the injected failure"
         assert _generation_state(seeds, store) == expected
         _assert_no_temp_files(root)
+        _assert_no_store_symlinks(store)
+        assert (store / ".current").is_file() == (expected == {"church_id\nnew\n"})
+        assert not (store / ".current").is_symlink()
         assert bs.STAGED is None
         if expected == {"church_id\nnew\n"}:
             break
@@ -698,4 +709,33 @@ def test_a_concurrent_reader_pins_one_complete_generation(tmp_path, monkeypatch)
     assert not mismatches, mismatches[:3]
     assert len(seen) > 1
     assert _generation_state(seeds, store) == {f"church_id\ngen-24\n"}
+    _assert_no_store_symlinks(store)
+    _assert_no_temp_files(tmp_path)
+
+
+def test_store_publication_is_drive_safe_pointer_file(tmp_path, monkeypatch):
+    seeds, store = _generation_checkout(tmp_path, monkeypatch)
+    monkeypatch.setattr(bs, "build_all", _write_new_generation("new"))
+    bs.build_and_publish()
+
+    current = store / ".current"
+    assert current.is_file() and not current.is_symlink()
+    generation_id = current.read_text(encoding="utf-8").strip()
+    assert generation_id
+    generation = store / ".generations" / generation_id
+    assert generation.is_dir()
+    for name in STORE_SEEDS_FOR_GENERATION:
+        assert (generation / name).read_text(encoding="utf-8").replace("\r", "") == "church_id\nnew\n"
+        flat = store / name
+        assert flat.is_file() and not flat.is_symlink()
+        assert flat.read_text(encoding="utf-8").replace("\r", "") == "church_id\nnew\n"
+    _assert_no_store_symlinks(store)
+
+    # A Drive-style copy that cannot preserve symlinks still reads one generation.
+    copied = tmp_path / "drive-copy"
+    shutil.copytree(store, copied)
+    pinned = bs.current_store_generation(copied)
+    assert pinned == (copied / ".generations" / generation_id).resolve()
+    for name in STORE_SEEDS_FOR_GENERATION:
+        assert (pinned / name).read_text(encoding="utf-8").replace("\r", "") == "church_id\nnew\n"
     _assert_no_temp_files(tmp_path)

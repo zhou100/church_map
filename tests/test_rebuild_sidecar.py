@@ -263,16 +263,15 @@ def test_store_generation_pointer_pins_its_seeds_and_manifest(tmp_path):
     seeds = store / "seeds"
     gen = seeds / ".generations" / "gen-1"
     gen.mkdir(parents=True)
-    for name in (*PRIVATE_SEEDS, "dedup_auto.csv", "muse_manifest.csv"):
-        (seeds / name).unlink()
-    # Build a complete generation without relying on flat top-level seed files.
     for name in PRIVATE_SEEDS:
         (gen / name).write_text("church_id\n1\n", encoding="utf-8")
     (gen / "dedup_auto.csv").write_text("candidate_id,church_id\n", encoding="utf-8")
     (gen / "muse_manifest.csv").write_text(
-        "church_id,name\n1,a\n2,b\n3,c\n", encoding="utf-8"
+        "church_id,name\n1,generation\n2,b\n3,c\n", encoding="utf-8"
     )
-    (seeds / ".current").symlink_to(".generations/gen-1")
+    # Flat files from an older generation are still present; the pointer wins.
+    (seeds / ".current").write_text("gen-1\n", encoding="utf-8")
+    assert not (seeds / ".current").is_symlink()
 
     proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -282,6 +281,36 @@ def test_store_generation_pointer_pins_its_seeds_and_manifest(tmp_path):
         assert link.resolve() == (gen / name).resolve()
     manifest = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
     assert manifest.read_bytes() == (gen / "muse_manifest.csv").read_bytes()
+
+
+def test_flat_store_without_pointer_still_works_before_migration(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    seeds = store / "seeds"
+    assert not (seeds / ".current").exists()
+    assert not [p for p in seeds.rglob("*") if p.is_symlink()]
+
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    for name in PRIVATE_SEEDS:
+        link = repo / "analytics" / "dbt" / "seeds" / name
+        assert link.is_symlink(), name
+        assert link.resolve() == (seeds / name).resolve()
+        assert link.read_text(encoding="utf-8") == "church_id\n1\n"
+    manifest = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    assert manifest.read_bytes() == (seeds / "muse_manifest.csv").read_bytes()
+
+
+def test_corrupt_generation_pointer_is_refused_not_flat_fallback(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    pointer = store / "seeds" / ".current"
+    pointer.write_text("missing-generation\n", encoding="utf-8")
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 1
+    assert "generation" in proc.stderr
+    assert "refusing" in proc.stderr
+    assert "private seeds are missing" not in proc.stderr
+    assert not (repo / "holyhub.db").exists()
+    assert not (repo / "analytics" / "dbt" / "seeds" / "muse_results.csv").exists()
 
 
 def test_dry_run_writes_nothing(tmp_path):

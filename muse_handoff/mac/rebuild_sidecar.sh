@@ -8,7 +8,8 @@
 # private store on Google Drive (CHURCHMAP_PRIVATE_DIR) is the source of truth
 # for what is not in git:
 #
-#   seeds/                                the five private dbt seeds + current muse_manifest.csv
+#   seeds/                                the five private dbt seeds + muse_manifest.csv,
+#                                         under .generations/<id>/ named by .current
 #   registries/                           status.csv, received.csv, dispatch_history.jsonl, manifests/
 #   124-analytics/churches-snapshot.db    sanitized Churches SQLite -> raw.churches
 #   124-analytics/churches-snapshot.json  bytes/sha256/rows receipt for that file
@@ -147,7 +148,7 @@ say "rebuild: holding the shared intake lock $LOCK_FILE"
 # dbt reads analytics/dbt/seeds (a project path, not an env var), and build_seeds
 # writes the tracked muse_manifest.csv / dedup_candidates.csv there. The five
 # private seeds are gitignored, so they are linked from the store into that dir
-# and stay in place: build_seeds writes them through the links.
+# and stay in place: build_seeds publishes a new generation and relinks them.
 DEFAULT_SEEDS="$REPO/analytics/dbt/seeds"
 SEEDS="${CHURCHMAP_SEEDS_DIR:-$DEFAULT_SEEDS}"
 STORE_SEEDS="$PRIVATE/seeds"
@@ -281,18 +282,48 @@ list_tree_files() {
 
 # --- the store generation, pinned for this run ------------------------------
 # build_seeds publishes the store's private seeds and muse_manifest.csv in an
-# immutable generation directory, switched by one atomic rename of .current.
-# Resolve .current once and pin that directory: every seed link and the manifest
-# come from one generation even if a new one is published while this run reads.
+# immutable generation directory and writes the small regular .current file
+# naming it last (the store has no symlinks: Google Drive does not sync them
+# reliably). Read .current once and pin that directory: every seed link and the
+# manifest come from one generation even if a new one is published while this
+# run reads. A legacy flat store with no .current still works as before.
 resolve_store_base() {
     STORE_ROOT="$STORE_SEEDS"
     [[ -d $STORE_SEEDS ]] && STORE_ROOT="$(cd "$STORE_SEEDS" && pwd -P)"
     STORE_BASE="$STORE_SEEDS"
     if [[ -L $STORE_SEEDS/.current || -e $STORE_SEEDS/.current ]]; then
-        [[ -d $STORE_SEEDS/.current ]] \
-            || die "the store's generation pointer $STORE_SEEDS/.current does not resolve to a directory; refusing to read mixed seeds"
-        STORE_BASE="$(cd "$STORE_SEEDS/.current" && pwd -P)" \
-            || die "could not resolve the store's current seed generation"
+        [[ -n $PY_ANY ]] \
+            || die "cannot read the store's generation pointer $STORE_SEEDS/.current without Python; refusing to read mixed seeds"
+        if ! STORE_BASE="$("$PY_ANY" - "$STORE_SEEDS" <<'PY'
+import sys
+from pathlib import Path
+
+store = Path(sys.argv[1])
+current = store / ".current"
+if current.is_symlink():
+    generation = current.resolve()
+    if not generation.is_dir():
+        print(f"store generation pointer {current} does not resolve to a directory", file=sys.stderr)
+        raise SystemExit(1)
+    print(generation)
+    raise SystemExit(0)
+try:
+    name = current.read_text(encoding="utf-8").strip()
+except OSError as exc:
+    print(f"cannot read store generation pointer {current}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+if not name or "/" in name or "\\" in name or name in (".", ".."):
+    print(f"invalid store generation pointer {current}: {name!r}", file=sys.stderr)
+    raise SystemExit(1)
+generation = store / ".generations" / name
+if not generation.is_dir():
+    print(f"store generation {name!r} named by {current} is missing", file=sys.stderr)
+    raise SystemExit(1)
+print(generation.resolve())
+PY
+)"; then
+            die "the store's generation pointer $STORE_SEEDS/.current is unreadable or points at a missing generation; refusing to read mixed seeds"
+        fi
     fi
     SEED_SRC="$STORE_BASE"
     if [[ ! -f $SEED_SRC/muse_results.csv && -f $SEEDS/muse_results.csv ]]; then
