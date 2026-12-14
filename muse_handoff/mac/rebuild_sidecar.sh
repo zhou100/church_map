@@ -22,7 +22,8 @@
 #   1. points CHURCHMAP_REGISTRY_DIR at the store (in place) and links the
 #      store's five private seeds into analytics/dbt/seeds (no copy);
 #   2. pins one store seed generation and adopts its muse_manifest.csv;
-#   3. installs churches-snapshot.db as $REPO/holyhub.db (gitignored);
+#   3. verifies a staged copy of churches-snapshot.db against its receipt, then
+#      installs it as $REPO/holyhub.db (gitignored) without losing the last good one;
 #   4. copies the returns/outbox/exports trees the store carries;
 #   5. keeps the store's built private seeds for the build; --rebuild-seeds
 #      regenerates them from the restored returns first;
@@ -197,7 +198,8 @@ PY
 #   * a destination inside a Drive path is written in place, with no temp file
 #     and no mtime from the source (utimensat there can fail on its own);
 #   * every attempt is logged, and an existing file is kept only when its size
-#     already matches, so a resumed run repairs a partial copy.
+#     and SHA-256 match the store copy; a staged copy is hash-verified before
+#     rename, so a resumed run repairs a partial or corrupted copy.
 COPY_ATTEMPTS="${CHURCHMAP_COPY_ATTEMPTS:-6}"
 COPY_RETRY_DELAY="${CHURCHMAP_COPY_RETRY_DELAY:-2}"
 [[ $COPY_ATTEMPTS =~ ^[1-9][0-9]*$ ]] || COPY_ATTEMPTS=6
@@ -227,24 +229,43 @@ file_size() {
     fi
 }
 
-# copy_one SRC DST LABEL [MODE]: copy one regular file, retrying transient File
-# Provider errors, then optionally chmod it. Returns non-zero after
-# COPY_ATTEMPTS failed attempts.
+# copy_one SRC DST LABEL [MODE] [EXPECTED_SHA]: copy one regular file, retrying
+# transient File Provider errors, then optionally chmod it. When EXPECTED_SHA is
+# given, a local staged copy is hashed before rename and a content mismatch
+# rejects the copy instead of replacing a good destination. Returns non-zero
+# after COPY_ATTEMPTS failed attempts.
 copy_one() {
-    local src=$1 dst=$2 label=$3 mode=${4:-} attempt tmp dir delay
+    local src=$1 dst=$2 label=$3 mode=${4:-} expected_sha=${5:-} attempt tmp dir delay got_sha
     dir="$(dirname "$dst")"
     mkdir -p "$dir" 2>>"$LOG" || { warn "could not create $dir for $label"; return 1; }
     for ((attempt = 1; attempt <= COPY_ATTEMPTS; attempt++)); do
         if is_drive_path "$dst"; then
             if cp -f "$src" "$dst" 2>>"$LOG"; then
+                if [[ -n $expected_sha ]]; then
+                    got_sha="$(file_sha "$dst" 2>>"$LOG" || true)"
+                    if [[ -z $got_sha || $got_sha != "$expected_sha" ]]; then
+                        warn "copied $label does not match the source sha256 (${got_sha:-unknown} vs $expected_sha)"
+                        return 1
+                    fi
+                fi
                 [[ -z $mode ]] || chmod "$mode" "$dst" 2>/dev/null || true
                 return 0
             fi
         else
             tmp="$dir/.churchmap-copy.$$.$RANDOM"
-            if cp -f "$src" "$tmp" 2>>"$LOG" && mv -f "$tmp" "$dst" 2>>"$LOG"; then
-                [[ -z $mode ]] || chmod "$mode" "$dst" 2>/dev/null || true
-                return 0
+            if cp -f "$src" "$tmp" 2>>"$LOG"; then
+                if [[ -n $expected_sha ]]; then
+                    got_sha="$(file_sha "$tmp" 2>>"$LOG" || true)"
+                    if [[ -z $got_sha || $got_sha != "$expected_sha" ]]; then
+                        warn "staged copy of $label does not match the source sha256 (${got_sha:-unknown} vs $expected_sha); keeping the previous file"
+                        rm -f "$tmp" 2>/dev/null || true
+                        return 1
+                    fi
+                fi
+                if mv -f "$tmp" "$dst" 2>>"$LOG"; then
+                    [[ -z $mode ]] || chmod "$mode" "$dst" 2>/dev/null || true
+                    return 0
+                fi
             fi
             rm -f "$tmp" 2>/dev/null || true
         fi
@@ -500,11 +521,61 @@ verify_snapshot() {
     return 0
 }
 
-# Re-check the file just installed from the store: a File Provider EINTR during
-# the copy must never become a truncated raw.churches source.
+# Check a staged snapshot before it replaces the last valid holyhub.db. With a
+# receipt, both byte count and SHA-256 must match; without one, compare against
+# the source snapshot itself. A mismatch keeps the previous holyhub.db intact.
+verify_staged_snapshot() {
+    local staged=$1 receipt="${SNAPSHOT%.db}.json" want_sha want_bytes got_sha got_bytes fields
+    if [[ -f $receipt ]]; then
+        [[ -n $PY_ANY ]] || { warn "cannot verify the staged holyhub.db without Python; see $LOG"; return 1; }
+        if ! fields="$(snapshot_receipt_fields "$receipt")"; then
+            warn "the store receipt became malformed after the copy: $receipt; see $LOG"
+            return 1
+        fi
+        want_bytes="${fields%%$'\n'*}"
+        want_sha="${fields#*$'\n'}"
+        got_bytes="$(file_size "$staged")"
+        got_sha="$(file_sha "$staged" 2>>"$LOG" || true)"
+        if [[ -z $got_sha || $want_sha != "$got_sha" || $want_bytes != "$got_bytes" ]]; then
+            warn "the staged holyhub.db does not match the store receipt (sha256 ${got_sha:-unknown} vs $want_sha, bytes ${got_bytes:-unknown} vs $want_bytes); leaving the previous holyhub.db unchanged; see $LOG"
+            return 1
+        fi
+        say "rebuild: staged holyhub.db matches the store receipt"
+        return 0
+    fi
+    want_bytes="$(file_size "$SNAPSHOT")"
+    got_bytes="$(file_size "$staged")"
+    want_sha="$(file_sha "$SNAPSHOT" 2>>"$LOG" || true)"
+    got_sha="$(file_sha "$staged" 2>>"$LOG" || true)"
+    if [[ -z $want_sha || $want_sha != "$got_sha" || $want_bytes != "$got_bytes" ]]; then
+        warn "the staged holyhub.db does not match the source snapshot (sha256 ${got_sha:-unknown} vs ${want_sha:-unknown}, bytes ${got_bytes:-unknown} vs ${want_bytes:-unknown}); leaving the previous holyhub.db unchanged; see $LOG"
+        return 1
+    fi
+    say "rebuild: staged holyhub.db matches the source snapshot"
+    return 0
+}
+
+# Recognize an already-installed holyhub.db by the trusted store receipt
+# fingerprint (bytes and SHA-256), not by size alone. Without a receipt, compare
+# it to the source snapshot.
+existing_snapshot_matches() {
+    local db=$1 receipt="${SNAPSHOT%.db}.json" fields want_bytes want_sha got_bytes got_sha
+    if [[ ! -f $receipt ]]; then
+        [[ -f $SNAPSHOT ]] && cmp -s "$SNAPSHOT" "$db"
+        return
+    fi
+    [[ -n $PY_ANY ]] || return 1
+    fields="$(snapshot_receipt_fields "$receipt")" || return 1
+    want_bytes="${fields%%$'\n'*}"
+    want_sha="${fields#*$'\n'}"
+    got_bytes="$(file_size "$db")"
+    [[ -n $got_bytes && $want_bytes == "$got_bytes" ]] || return 1
+    got_sha="$(file_sha "$db" 2>>"$LOG" || true)"
+    [[ -n $got_sha && $want_sha == "$got_sha" ]]
+}
+
 verify_installed_snapshot() {
-    local receipt="${SNAPSHOT%.db}.json" want_sha want_bytes got_sha got_bytes fields
-    local installed="$REPO/holyhub.db"
+    local installed=$1 receipt="${SNAPSHOT%.db}.json" want_sha want_bytes got_sha got_bytes fields
     [[ -f $receipt ]] || return 0
     [[ -n $PY_ANY ]] || die "cannot verify the installed holyhub.db without Python; see $LOG"
     if ! fields="$(snapshot_receipt_fields "$receipt")"; then
@@ -598,7 +669,8 @@ adopt_manifest() {
 
 # --- optional local-only state trees ---------------------------------------
 copy_state_tree() {
-    local rel=$1 src="" base dst list count=0 copied=0 skipped=0 file target relpath want got
+    local rel=$1 src="" base dst list count=0 copied=0 skipped=0 file target relpath
+    local want_size got_size want_sha got_sha
     local -a failed=()
     for base in "$PRIVATE/124-analytics/$rel" "$PRIVATE/124-analytics/${rel##*/}" "$PRIVATE/$rel"; do
         if [[ -d $base ]]; then
@@ -635,16 +707,28 @@ copy_state_tree() {
         while IFS= read -r -d '' file; do
             relpath="${file#"$src"/}"
             target="$dst/$relpath"
+            want_sha=""
             if [[ -e $target || -L $target ]] && ((FORCE == 0)); then
-                want="$(file_size "$file")"
-                got="$(file_size "$target")"
-                if [[ -n $want && $want == "$got" ]]; then
+                want_size="$(file_size "$file")"
+                got_size="$(file_size "$target")"
+                want_sha="$(file_sha "$file" 2>>"$LOG" || true)"
+                got_sha=""
+                if [[ -n $want_size && $want_size == "$got_size" ]]; then
+                    got_sha="$(file_sha "$target" 2>>"$LOG" || true)"
+                fi
+                if [[ -n $want_sha && $want_sha == "$got_sha" ]]; then
                     skipped=$((skipped + 1))
                     continue
                 fi
-                warn "existing $rel/$relpath does not match the store copy (size ${got:-unknown} vs ${want:-unknown}); replacing it"
+                warn "existing $rel/$relpath does not match the store copy (size ${got_size:-unknown} vs ${want_size:-unknown}, sha256 ${got_sha:-unknown} vs ${want_sha:-unknown}); replacing it"
             fi
-            if copy_one "$file" "$target" "$rel/$relpath" 600; then
+            [[ -n $want_sha ]] || want_sha="$(file_sha "$file" 2>>"$LOG" || true)"
+            if [[ -z $want_sha ]]; then
+                warn "could not read the store copy of $rel/$relpath to verify it; not copying it"
+                failed+=("$relpath")
+                continue
+            fi
+            if copy_one "$file" "$target" "$rel/$relpath" 600 "$want_sha"; then
                 copied=$((copied + 1))
                 if ((copied % 100 == 0)); then
                     log_line "copy $rel: $copied/$count files"
@@ -675,14 +759,25 @@ done
 # Install the snapshot only when the repo has none; --force adopts a newer one.
 if ((DRY_RUN)); then
     say "rebuild: would install $SNAPSHOT as $REPO/holyhub.db"
-elif [[ -f $REPO/holyhub.db ]] && cmp -s "$SNAPSHOT" "$REPO/holyhub.db"; then
+elif [[ -f $REPO/holyhub.db ]] && existing_snapshot_matches "$REPO/holyhub.db"; then
     say "rebuild: kept the existing holyhub.db (same snapshot)"
 elif [[ -f $REPO/holyhub.db ]] && ((FORCE == 0)); then
     say "rebuild: kept the existing holyhub.db (pass --force to adopt the store snapshot)"
 else
-    copy_one "$SNAPSHOT" "$REPO/holyhub.db" "holyhub.db" 600 \
-        || die "could not copy the Churches snapshot $SNAPSHOT to $REPO/holyhub.db after $COPY_ATTEMPTS attempts; see $LOG"
-    verify_installed_snapshot
+    staged="$REPO/.holyhub.db.stage.$$.$RANDOM"
+    if ! copy_one "$SNAPSHOT" "$staged" "holyhub.db" 600; then
+        rm -f "$staged"
+        die "could not copy the Churches snapshot $SNAPSHOT to a staged target for $REPO/holyhub.db after $COPY_ATTEMPTS attempts; leaving the previous holyhub.db unchanged; see $LOG"
+    fi
+    if ! verify_staged_snapshot "$staged"; then
+        rm -f "$staged"
+        die "refusing to replace $REPO/holyhub.db with a staged snapshot that does not match the store receipt; the previous holyhub.db was left unchanged; see $LOG"
+    fi
+    if ! mv -f "$staged" "$REPO/holyhub.db" 2>>"$LOG"; then
+        rm -f "$staged"
+        die "could not replace $REPO/holyhub.db with the verified staged snapshot; see $LOG"
+    fi
+    verify_installed_snapshot "$REPO/holyhub.db"
     say "rebuild: installed $SNAPSHOT as $REPO/holyhub.db"
 fi
 
