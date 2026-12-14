@@ -1,5 +1,6 @@
 """muse_handoff/drive_sync.py: the Drive work queue between ChurchMap and Muse (no network)."""
 import csv
+import errno
 import hashlib
 import importlib.util
 import sqlite3
@@ -283,6 +284,92 @@ def test_a_failed_geocode_keeps_the_ingest_and_is_retried_on_every_pull(queue, m
     calls = []
     monkeypatch.setattr(ds, "geocode", lambda: calls.append(1) or "")
     assert ds.cmd_pull(args) == 0 and calls
+
+
+def _pull_args():
+    return type("A", (), dict(again=[], no_recheck=True, no_build=False, no_geocode=True))
+
+
+def test_pull_retries_a_transient_drive_edeadlk(queue, monkeypatch):
+    """The Drive File Provider's EDEADLK must not lose a delivery (issue #158)."""
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    _deliver(wp)
+    real_copy = ds.shutil.copyfile
+    failed = []
+
+    def flaky_copy(src, dst, *args, **kwargs):
+        if len(failed) < 2:
+            failed.append(Path(dst))
+            raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(dst))
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(ds.shutil, "copyfile", flaky_copy)
+    sleeps = []
+    monkeypatch.setattr(ds.time, "sleep", lambda seconds: sleeps.append(seconds))
+    monkeypatch.setattr(ds, "rebuild", lambda: "")
+    assert ds.cmd_pull(_pull_args()) == 0
+    assert len(failed) == 2 and sleeps == [ds.FS_RETRY_DELAY, ds.FS_RETRY_DELAY * 2]
+    assert (ret / "new_candidates_WP0001.csv").exists()
+    assert ds.load_status()["WP-0001"]["state"] == "ingested"
+
+
+def test_pull_retries_a_transient_edeadlk_on_stat(queue, monkeypatch):
+    """The observed failure was stat/exists, not only the copy itself."""
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    _deliver(wp)
+    real_stat = Path.stat
+    failed = []
+
+    def flaky_stat(self, *args, **kwargs):
+        if len(failed) < 2 and str(self).startswith(str(drive)):
+            failed.append(self)
+            raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", flaky_stat)
+    sleeps = []
+    monkeypatch.setattr(ds.time, "sleep", lambda seconds: sleeps.append(seconds))
+    monkeypatch.setattr(ds, "rebuild", lambda: "")
+    assert ds.cmd_pull(_pull_args()) == 0
+    assert len(failed) == 2 and sleeps == [ds.FS_RETRY_DELAY, ds.FS_RETRY_DELAY * 2]
+    assert ds.load_status()["WP-0001"]["state"] == "ingested"
+
+
+def test_pull_fails_after_a_persistent_drive_edeadlk(queue, monkeypatch):
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    _deliver(wp)
+    attempts = []
+
+    def dead_copy(src, dst, *args, **kwargs):
+        attempts.append(Path(dst))
+        raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(dst))
+
+    monkeypatch.setattr(ds.shutil, "copyfile", dead_copy)
+    sleeps = []
+    monkeypatch.setattr(ds.time, "sleep", lambda seconds: sleeps.append(seconds))
+    with pytest.raises(OSError) as exc:
+        ds.cmd_pull(_pull_args())
+    assert exc.value.errno == errno.EDEADLK
+    assert len(attempts) == ds.FS_RETRY_ATTEMPTS
+    assert sleeps == [ds.FS_RETRY_DELAY * n for n in range(1, ds.FS_RETRY_ATTEMPTS)]
+
+
+def test_a_non_transient_oserror_is_not_retried(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(ds.time, "sleep", lambda seconds: sleeps.append(seconds))
+    calls = []
+
+    def denied():
+        calls.append(1)
+        raise OSError(errno.EACCES, "Permission denied")
+
+    with pytest.raises(OSError) as exc:
+        ds._retry_fs(denied)
+    assert exc.value.errno == errno.EACCES
+    assert len(calls) == 1 and sleeps == []
 
 
 def _geocode_fixture(tmp_path, monkeypatch, results):
