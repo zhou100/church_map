@@ -55,12 +55,17 @@ def main() -> None:
     with psycopg.connect(os.environ.get("ANALYTICS_DATABASE_URL", DEFAULT_URL), autocommit=False) as con:
         cur = con.cursor()
         cur.execute("CREATE SCHEMA IF NOT EXISTS raw")
-        cur.execute("DROP TABLE IF EXISTS raw.churches")
+        # dbt materializes a view layer over both raw tables (stg_churches and
+        # mart_coverage_snapshot, plus their dependents). A plain DROP TABLE
+        # raises DependentObjectsStillExist when this script reloads a sidecar
+        # that already carries that layer, so drop the dependents with the raw
+        # tables: the dbt build that follows the load recreates them.
+        cur.execute("DROP TABLE IF EXISTS raw.churches CASCADE")
         cur.execute("CREATE TABLE raw.churches (" + ", ".join(f"{c} {t}" for c, t in COLUMNS) + ")")
         with cur.copy("COPY raw.churches (" + ", ".join(c for c, _ in COLUMNS) + ") FROM STDIN") as cp:
             for r in rows:
                 cp.write_row(list(r[:-1]) + [bool(r[-1])])
-        cur.execute("DROP TABLE IF EXISTS raw.snapshot_meta")
+        cur.execute("DROP TABLE IF EXISTS raw.snapshot_meta CASCADE")
         cur.execute("CREATE TABLE raw.snapshot_meta (snapshot_source text, snapshot_taken_at timestamptz, loaded_at timestamptz)")
         cur.execute("INSERT INTO raw.snapshot_meta VALUES (%s, %s, now())", (f"sqlite:{path.name}", taken_at))
         con.commit()
