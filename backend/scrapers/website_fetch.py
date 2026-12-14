@@ -28,7 +28,7 @@ import trafilatura
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = "ChurchMapBot/1.0 (+https://churchmap.vercel.app)"
+USER_AGENT = "ChurchMapBot/1.0 (+https://churchmap.yujun.net)"
 PER_DOMAIN_DELAY_S = 2.0
 HTTP_TIMEOUT_S = 15.0
 MAX_PAGE_BYTES = 2_000_000

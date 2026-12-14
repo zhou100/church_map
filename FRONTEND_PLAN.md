@@ -1,6 +1,6 @@
 # ChurchMap — Landing Page & Frontend Revamp Plan
 
-Written 2026-07-27, after a live audit of `churchmap.vercel.app` and the public
+Written 2026-07-27, after a live audit of the public site (now `churchmap.yujun.net`) and the public
 `/api/stats`. Companion docs: [STATUS.md](STATUS.md) (system state),
 [TODOS.md](TODOS.md) (active backlog), [DESIGN.md](DESIGN.md) (design system).
 
@@ -86,7 +86,7 @@ Neither blocks frontend work. Both should inform what the frontend promises.
 
 ### 2.1 There is no landing page
 
-`https://churchmap.vercel.app/` immediately redirects to
+`https://churchmap.yujun.net/` immediately redirects to
 `/?city=San+Mateo&state=CA` via an `ipapi.co` call fired from
 [Search.jsx:165](frontend/src/pages/Search.jsx#L165). The app has exactly two
 routes ([main.jsx](frontend/src/main.jsx)): `/` and `/church/:id`.

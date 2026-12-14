@@ -84,6 +84,7 @@ Frontend (`.env.local` or Vercel project env):
 ```bash
 VITE_API_URL=http://localhost:8000
 VITE_GOOGLE_CLIENT_ID=your-google-oauth-client-id
+VITE_SITE_URL=https://churchmap.yujun.net   # canonical origin for SEO/OG/JSON-LD links
 ```
 
 Notes:
@@ -233,6 +234,7 @@ The container entrypoint runs `python -m backend.db.migrate` before starting Uvi
 **Frontend (Vercel):**
 
 Vite SPA. `frontend/vercel.json` rewrites all routes to `index.html` so `/church/:id` works on refresh. Auto-deploys from `main`.
+The canonical public site is <https://churchmap.yujun.net>. The previous default Vercel origin stays in the backend CORS allow-list as a legacy origin; new canonical/OG/share links use the custom domain.
 
 **Database (Supabase):**
 

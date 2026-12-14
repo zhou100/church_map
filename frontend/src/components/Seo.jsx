@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 
 const SITE_NAME = 'ChurchMap'
-const SITE_URL = import.meta.env.VITE_SITE_URL || 'https://churchmap.vercel.app'
+const SITE_URL = import.meta.env.VITE_SITE_URL || 'https://churchmap.yujun.net'
 const DEFAULT_IMAGE = `${SITE_URL}/social-card.png`
 
 function setMeta(selector, attributes) {

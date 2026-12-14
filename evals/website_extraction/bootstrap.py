@@ -59,7 +59,7 @@ GOLDEN_MD = HERE / "golden.md"
 REF_MODEL = os.environ.get("EVAL_REF_MODEL", "google/gemini-2.5-pro")
 DEFAULT_API_BASE = "https://churchmap-api.onrender.com"
 PAGE_TIMEOUT_S = 30.0
-USER_AGENT = "ChurchMapBot/eval-bootstrap (+https://churchmap.vercel.app)"
+USER_AGENT = "ChurchMapBot/eval-bootstrap (+https://churchmap.yujun.net)"
 
 # Structured fields the deterministic scorer handles; everything else is
 # judged against the source text at eval time, not baked into `expected`.

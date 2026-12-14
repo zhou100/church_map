@@ -54,7 +54,7 @@ live coverage snapshot and the new priority order.
 | Component | Status | Evidence |
 |---|---|---|
 | Backend (Render, `churchmap-api`) | ✅ up | `/api/health` → `{"status":"ok","read_only":false}` |
-| Frontend (Vercel) | ✅ up | `churchmap.vercel.app` → HTTP 200 |
+| Frontend (Vercel) | ✅ up | `churchmap.yujun.net` → HTTP 200 |
 | Database (Supabase Postgres) | ✅ up | API queries return data |
 | GitHub Actions crawl | ⚠️ was `disabled_inactivity` since Jul 8 → **re-enabled 2026-07-16** | `gh workflow list --all` |
 | Test suite | ✅ 64 passed, 11 skipped (need `DATABASE_URL`) | `pytest -q` local |

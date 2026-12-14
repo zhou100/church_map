@@ -173,7 +173,7 @@ class Chat:
         req = urllib.request.Request(OPENROUTER_URL, data=data, headers={
             "Authorization": "Bearer %s" % self.key,
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://churchmap.vercel.app",
+            "HTTP-Referer": "https://churchmap.yujun.net",
             "X-Title": "ChurchMap DeepSeek verifier pilot",
         })
         last_err = None

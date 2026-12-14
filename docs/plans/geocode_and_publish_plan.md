@@ -207,7 +207,7 @@ Render runs the migration on deploy (`scripts/docker-entrypoint.sh`). It is addi
 1. PR 1: migration plus the API filter, tested locally against Postgres with all migrations. Merge → Render deploys → check `/api/health` and the counts on `/status`.
 2. Geocodes (A) arrive → dbt → publish marts.
 3. **Dry-run diff against production for the pilot scope.** The owner reads `publish_diff_<run>.csv`.
-4. `--apply --scope pilot` (San Mateo / Foster City). Spot-check 10 churches on churchmap.vercel.app.
+4. `--apply --scope pilot` (San Mateo / Foster City). Spot-check 10 churches on churchmap.yujun.net.
 5. PR 2: UI (B4). Vercel preview review, then merge.
 6. Expand the scope: the rest of the pilot → C → D, one dry run and diff each time.
 7. **Re-verification cadence:** re-run `recheck_sources.py` on published facts monthly. A fact that stops verifying is flagged in dbt and, after a second miss, hidden.

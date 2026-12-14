@@ -142,7 +142,7 @@ def call_llm(text: str, *, api_key: str | None = None, client: httpx.Client | No
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://churchmap.vercel.app",
+        "HTTP-Referer": "https://churchmap.yujun.net",
         "X-Title": "ChurchMap website extraction",
     }
     owns_client = client is None

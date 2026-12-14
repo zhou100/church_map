@@ -4,7 +4,7 @@
 
 ChurchMap is a church discovery platform that helps people find a church that actually fits them, not just the nearest one but the *right* one. Instead of relying on generic star ratings or outdated directories, ChurchMap surfaces what matters to churchgoers: worship energy, community warmth, sermon depth, children's programs, theological stance, and facilities.
 
-**Live:** [churchmap.vercel.app](https://churchmap.vercel.app)
+**Live:** [churchmap.yujun.net](https://churchmap.yujun.net)
 
 ---
 

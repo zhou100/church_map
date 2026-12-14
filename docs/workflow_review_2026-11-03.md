@@ -209,7 +209,7 @@ Drive 上按天收到的新候选行（只算已入库的 WP 批次，按 `recei
 | fetch 上一次完整成功 | 10/25（之后每次都有进展，但都是 partial） |
 
 - 已发布的新教会是 438 个；本地现在 map_ready 的有 891 个，**还有约 450 个没发布**。精确的差异要靠下一次 dry run 确定。
-- 前端（churchmap.vercel.app）返回 200。搜索、着陆页和偏好设置的改动在 10/30 合入 main。“合入 main”不等于“已部署这个 SHA”，这次没有核对部署版本。
+- 前端（churchmap.yujun.net）返回 200。搜索、着陆页和偏好设置的改动在 10/30 合入 main。“合入 main”不等于“已部署这个 SHA”，这次没有核对部署版本。
 
 ---
 
@@ -343,7 +343,7 @@ Drive 上按天收到的新候选行（只算已入库的 WP 批次，按 `recei
 | needs_fix 行数 | Drive `returns/WP-004[4-8]/new_candidates.csv` 行数 −1 | 行 |
 | 候选和教会的就绪度 | 本地 analytics Postgres（5433）`int_candidate_readiness`、`int_location_readiness`、`mart_muse_scorecard` | 候选 / 教会；最新 `checked_at` 是 2026-10-31 |
 | “活跃证据来自 Facebook” | `status_source_url ILIKE '%facebook.com%'` | 候选 |
-| 生产数字 | `GET https://churchmap.vercel.app/api/stats`，11/03 | 汇总，有 300 秒缓存 |
+| 生产数字 | `GET https://churchmap.yujun.net/api/stats`，11/03 | 汇总，有 300 秒缓存 |
 | 爬虫运行 | `/api/stats` 的 `runs` 字段和 `gh run list` | 阶段运行次数 |
 | Facebook 封锁 | Drive 上各批次的 `run_log.md`，用 grep 搜 "temporarily blocked / going too fast / rate limit" | 提到封锁的批次数（不等于封锁次数） |
 | 10/23 已发布 | 生产总数减快照数等于 438，与 #54 预演时插入的数量一致 | **推断**；`publish_log` 没有直接查 |

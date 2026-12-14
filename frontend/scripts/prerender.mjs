@@ -8,7 +8,7 @@ import { renderStatus } from './renderStatus.js'
 import { loadCoverageOrNull, loadStatsOrNull } from './prerenderStats.js'
 
 const SITE_NAME = 'ChurchMap'
-const SITE_URL = process.env.VITE_SITE_URL || 'https://churchmap.vercel.app'
+const SITE_URL = process.env.VITE_SITE_URL || 'https://churchmap.yujun.net'
 const API_URL = (
   process.env.PRERENDER_API_URL
   || process.env.VITE_API_URL

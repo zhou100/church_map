@@ -27,7 +27,7 @@ FIELDS = ('church_id', 'name', 'address', 'city', 'state', 'zip_code',
 VIEW = 'churchmap_snapshot.churches'
 SCOPE = 'all_congregations_v1'
 VERSION = 'snapshot_gate_v1'
-# GET https://churchmap.vercel.app/api/stats observed 2026-11-04 22:05 UTC:
+# GET https://churchmap.yujun.net/api/stats observed 2026-11-04 22:05 UTC:
 # churches.total=134377 (generated_at=22:04:18Z; 300s aggregate cache).
 # 250k provides ~1.86x headroom, not an independently approved first baseline.
 MAX_ROWS = 250_000

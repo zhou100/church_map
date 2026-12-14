@@ -70,7 +70,7 @@ export default function VisitCheckin({ churchId }) {
       {!loadError && facts === null && <p className="checkin-loading">Loading…</p>}
       {facts !== null && questions.length === 0 && (
         <p className="empty-state">
-          This profile doesn't list a service time, street address, kids program or
+          This profile doesn&apos;t list a service time, street address, kids program or
           service language yet, so there is nothing to confirm.
         </p>
       )}
@@ -114,7 +114,7 @@ export default function VisitCheckin({ churchId }) {
             <p className="submit-success" role="status">Thanks. Your check-in helps the next visitor plan.</p>
           ) : (
             <>
-              <p className="checkin-note">Skip anything you didn't notice.</p>
+              <p className="checkin-note">Skip anything you didn&apos;t notice.</p>
               {error && <p className="submit-error" role="alert">{error}</p>}
               <button type="submit" className="submit-btn" disabled={submitting || !answered}>
                 {submitting ? 'Sending…' : 'Send check-in'}

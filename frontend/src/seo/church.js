@@ -1,4 +1,4 @@
-const SITE_URL = import.meta.env.VITE_SITE_URL || 'https://churchmap.vercel.app'
+const SITE_URL = import.meta.env.VITE_SITE_URL || 'https://churchmap.yujun.net'
 
 export function buildChurchSeo(church) {
   const place = [church.city, church.state].filter(Boolean).join(', ')
