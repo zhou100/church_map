@@ -24,11 +24,14 @@ Static seeds (denomination_scope.csv, fact_holds.csv) are hand-maintained.
 
     python3 analytics/scripts/build_seeds.py [--returns DIR]
 
-Every seed is written to a temporary file and replaced only once all of them are
-built. When the private seeds are symlinks into the private store
-($CHURCHMAP_PRIVATE_DIR/seeds), the store's muse_manifest.csv is replaced in the
-same pass, so the store never holds results from one build and a manifest from
-another; a failed build changes no seed.
+Every local seed is written to a temporary file and replaced only once all of
+them are built. When the private seeds are symlinks into the private store
+($CHURCHMAP_PRIVATE_DIR/seeds), the store's seeds and muse_manifest.csv are
+written into a new immutable generation directory and published by one atomic
+rename of the store's `.current` symlink. Readers resolve `.current` once
+(current_store_generation), so the store never exposes results from one build
+with a manifest from another, even if a rename is interrupted; a failed build
+changes no seed.
 
 Returns that have not arrived yet are skipped, so the build works at every
 stage. A returned file without a re-check is reported: its web facts stay
@@ -37,12 +40,14 @@ hidden until recheck_sources.py has run on it.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import csv
 import hashlib
 import json
 import os
 import re
+import secrets
+import shutil
 import sys
 from pathlib import Path
 
@@ -273,12 +278,44 @@ def read(name: str) -> list[dict] | None:
 # its real target and replaced only by publish_staged(), after every seed has been
 # built. Left None (tests, one builder at a time), write() replaces the seed at once.
 STAGED: list[tuple[Path, Path]] | None = None
+STAGED_STORE: dict[str, tuple[list[str], list[dict]]] = {}
 MANIFEST = "muse_manifest.csv"
+STORE_META = ".generations"
+STORE_CURRENT = ".current"
 
 
 def _target(path: Path) -> Path:
     """The file a seed write lands in: a private seed may be a symlink into the store."""
     return path.resolve() if path.is_symlink() else path
+
+
+def _direct_target(path: Path) -> Path:
+    """One symlink hop, without resolving the store's own .current link."""
+    if not path.is_symlink():
+        return path
+    raw = os.readlink(path)
+    target = Path(raw) if os.path.isabs(raw) else path.parent / raw
+    return Path(os.path.abspath(str(target)))
+
+
+def _store_root_for(path: Path) -> Path:
+    """The store's seeds dir that owns a file or a generation path."""
+    parent = path.parent
+    if parent.name == STORE_CURRENT:
+        return parent.parent
+    if parent.parent.name == STORE_META:
+        return parent.parent.parent
+    if parent.name == STORE_META:
+        return parent.parent
+    return parent
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
 
 
 def store_seeds_dir() -> Path | None:
@@ -293,10 +330,25 @@ def store_seeds_dir() -> Path | None:
     link = SEEDS / "muse_results.csv"
     if not link.is_symlink():
         return None
-    store = link.resolve().parent
-    if store == SEEDS.resolve() or not store.is_dir():
+    target = _direct_target(link)
+    store = _store_root_for(target)
+    if (not _inside(target, store) or not store.is_dir()
+            or os.path.abspath(str(store)) == os.path.abspath(str(SEEDS))):
         return None
     return store
+
+
+def _store_seed_names(store: Path) -> set[str]:
+    """Seed files in this checkout that are links into the store."""
+    names: set[str] = set()
+    try:
+        entries = list(SEEDS.iterdir())
+    except FileNotFoundError:
+        return names
+    for path in entries:
+        if path.is_symlink() and _inside(_direct_target(path), store):
+            names.add(path.name)
+    return names
 
 
 def _write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
@@ -315,29 +367,170 @@ def _stage(target: Path, cols: list[str], rows: list[dict]) -> None:
 
 
 def write(name: str, cols: list[str], rows: list[dict]) -> None:
-    target = _target(SEEDS / name)
+    link = SEEDS / name
     if STAGED is None:
-        _write_csv(target, cols, rows)
+        _write_csv(_target(link), cols, rows)
     else:
-        _stage(target, cols, rows)
-        store = store_seeds_dir() if name == MANIFEST else None
-        if store is not None:
-            _stage(store / MANIFEST, cols, rows)
+        store = store_seeds_dir()
+        if store is not None and _inside(_direct_target(link), store):
+            STAGED_STORE[name] = (cols, rows)
+        else:
+            _stage(_target(link), cols, rows)
+        if name == MANIFEST and store is not None:
+            STAGED_STORE[MANIFEST] = (cols, rows)
     print(f"{name}: {len(rows)} rows")
 
 
 def discard_staged() -> None:
     for tmp, _ in STAGED or []:
         tmp.unlink(missing_ok=True)
+    STAGED_STORE.clear()
+
+
+def _generation_id() -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return f"{stamp}-{os.getpid()}-{secrets.token_hex(4)}"
+
+
+def _atomic_symlink(target: str, link_path: Path) -> None:
+    """Point link_path at target with one replace, leaving the old link on failure."""
+    tmp = link_path.with_name(
+        f".{link_path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    )
+    try:
+        os.symlink(target, tmp)
+        os.replace(tmp, link_path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def current_store_generation(store: Path) -> Path:
+    """The store generation a reader should use; resolve .current once and pin it.
+
+    The generation directory is immutable. A reader that pins this path reads one
+    complete set of seeds and its manifest even while a new generation is published.
+    """
+    current = store / STORE_CURRENT
+    if current.is_symlink() or current.exists():
+        return current.resolve()
+    return store
+
+
+def _prepare_store(store: Path, names: set[str]) -> tuple[Path, str]:
+    """Create the generation layout if needed and link flat paths through .current.
+
+    A legacy flat store is first copied into an old generation and every managed
+    flat path is replaced by a symlink through .current. Both sides of every such
+    replace hold the old generation's bytes, so an interruption at any point still
+    leaves readers on the complete old generation.
+    """
+    gen_root = store / STORE_META
+    gen_root.mkdir(exist_ok=True)
+    current = store / STORE_CURRENT
+    if not current.is_symlink() and not current.exists():
+        old_id = _generation_id()
+        old_dir = gen_root / old_id
+        old_dir.mkdir()
+        try:
+            for name in sorted(names):
+                src = store / name
+                if src.exists():
+                    shutil.copy2(src, old_dir / name)
+            _atomic_symlink(f"{STORE_META}/{old_id}", current)
+        except BaseException:
+            shutil.rmtree(old_dir, ignore_errors=True)
+            raise
+    if not current.is_symlink():
+        raise RuntimeError(f"store generation pointer is not a symlink: {current}")
+    old_target = os.readlink(current)
+    old_gen = current_store_generation(store)
+    for name in sorted(names):
+        flat = store / name
+        desired = f"{STORE_CURRENT}/{name}"
+        if flat.is_symlink() and os.readlink(flat) == desired:
+            continue
+        if flat.exists() or flat.is_symlink():
+            gen_file = old_gen / name
+            if not gen_file.exists() and flat.exists():
+                shutil.copy2(flat.resolve(), gen_file)
+        _atomic_symlink(desired, flat)
+    return old_gen, old_target
+
+
+def _publish_store(store: Path) -> None:
+    """Write a complete generation and switch .current in one atomic rename."""
+    names = _store_seed_names(store) | set(STAGED_STORE) | {MANIFEST}
+    old_gen, old_target = _prepare_store(store, names)
+    new_id = _generation_id()
+    gen_root = store / STORE_META
+    new_dir = gen_root / new_id
+    new_dir.mkdir()
+    current = store / STORE_CURRENT
+    switched = False
+    backups: list[tuple[Path, Path | None]] = []
+    replaced: set[Path] = set()
+    try:
+        for name in sorted(names):
+            if name in STAGED_STORE:
+                cols, rows = STAGED_STORE[name]
+                _write_csv(new_dir / name, cols, rows)
+            else:
+                src = old_gen / name
+                if src.exists():
+                    shutil.copy2(src, new_dir / name)
+        for _, target in STAGED or []:
+            if target.exists():
+                backup = target.with_name(
+                    f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.bak.tmp"
+                )
+                shutil.copy2(target, backup)
+            else:
+                backup = None
+            backups.append((target, backup))
+        _atomic_symlink(f"{STORE_META}/{new_id}", current)
+        switched = True
+        for tmp, target in STAGED or []:
+            os.replace(tmp, target)
+            replaced.add(target)
+    except BaseException:
+        rolled_back = True
+        if switched:
+            try:
+                _atomic_symlink(old_target, current)
+            except OSError:
+                rolled_back = False
+        if rolled_back:
+            shutil.rmtree(new_dir, ignore_errors=True)
+        for target, backup in backups:
+            if target not in replaced:
+                continue
+            try:
+                if backup is not None and backup.exists():
+                    os.replace(backup, target)
+                elif backup is None:
+                    target.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    finally:
+        for _, backup in backups:
+            if backup is not None:
+                backup.unlink(missing_ok=True)
 
 
 def publish_staged() -> None:
-    """Replace every staged seed, and the store's manifest with them.
+    """Replace every staged seed, and the store's generation with it.
 
-    Runs only after the whole build succeeded, so a failed build changes no seed,
-    and the store's seeds and its manifest are replaced in the same pass. Each
-    replace is atomic; the pass is a handful of renames, not a rebuild.
+    Runs only after the whole build succeeded. On a linked store all store seeds
+    and the manifest are written to a new immutable generation and switched with
+    one rename of .current; local tracked seeds follow, and a failure rolls the
+    store pointer and any local seeds back to the old generation.
     """
+    store = store_seeds_dir()
+    if store is not None and STAGED_STORE:
+        _publish_store(store)
+        return
     for tmp, target in STAGED or []:
         os.replace(tmp, target)
 
@@ -937,19 +1130,22 @@ def main() -> None:
 
 def build_and_publish() -> None:
     """Build every seed, then publish them all; a failure publishes none."""
-    global STAGED
+    global STAGED, STAGED_STORE
     STAGED = []
+    STAGED_STORE = {}
     _RECEIVED_CACHE.clear()
     try:
         build_all()
+        publish_staged()
     except BaseException:
         discard_staged()
         STAGED = None
+        STAGED_STORE = {}
         raise
-    publish_staged()
     if store_seeds_dir() is not None:
         print(f"published the store's {MANIFEST} with its seeds")
     STAGED = None
+    STAGED_STORE = {}
 
 
 def build_all() -> None:

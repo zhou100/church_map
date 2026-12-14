@@ -225,19 +225,63 @@ def test_second_run_is_idempotent(tmp_path):
         assert path.read_bytes() == before[path.name]
 
 
-def test_manifest_is_only_replaced_when_the_store_covers_more(tmp_path):
+def test_manifest_follows_the_store_seeds_even_when_the_local_copy_is_not_smaller(tmp_path):
     repo, store = _repo(tmp_path), _store(tmp_path)
     dst = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    # Same line count as the store's manifest (4), but a different generation.
     dst.write_text("church_id,name\n" + "".join(f"{i},x\n" for i in range(1, 10)), encoding="utf-8")
-    kept = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
-    assert kept.returncode == 0, kept.stdout + kept.stderr
-    assert "kept the existing muse_manifest.csv" in kept.stdout
-    assert dst.read_text(encoding="utf-8").count("\n") == 10
-
-    forced = _run(repo, "--from", str(store), "--no-build", "--force", env=_env(tmp_path))
-    assert forced.returncode == 0, forced.stdout + forced.stderr
-    assert "adopted the store's muse_manifest.csv" in forced.stdout
+    more = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert more.returncode == 0, more.stdout + more.stderr
+    assert "adopted the store's muse_manifest.csv" in more.stdout
     assert dst.read_bytes() == (store / "seeds" / "muse_manifest.csv").read_bytes()
+
+    # Equal row count, different IDs: the linked store seeds need the store manifest.
+    dst.write_text("church_id,name\n9,x\n8,y\n7,z\n", encoding="utf-8")
+    equal = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert equal.returncode == 0, equal.stdout + equal.stderr
+    assert "adopted the store's muse_manifest.csv" in equal.stdout
+    assert dst.read_bytes() == (store / "seeds" / "muse_manifest.csv").read_bytes()
+
+    again = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "kept the existing muse_manifest.csv" in again.stdout
+
+
+def test_a_store_manifest_that_does_not_pair_with_its_seeds_is_refused(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    (store / "seeds" / "muse_results.csv").write_text("church_id\n999\n", encoding="utf-8")
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 1
+    assert "muse_manifest.csv" in proc.stderr
+    assert "refusing" in proc.stderr
+    assert not (repo / "holyhub.db").exists()
+    assert not (repo / "analytics" / "dbt" / "seeds" / "muse_results.csv").exists()
+
+
+def test_store_generation_pointer_pins_its_seeds_and_manifest(tmp_path):
+    repo, store = _repo(tmp_path), _store(tmp_path)
+    seeds = store / "seeds"
+    gen = seeds / ".generations" / "gen-1"
+    gen.mkdir(parents=True)
+    for name in (*PRIVATE_SEEDS, "dedup_auto.csv", "muse_manifest.csv"):
+        (seeds / name).unlink()
+    # Build a complete generation without relying on flat top-level seed files.
+    for name in PRIVATE_SEEDS:
+        (gen / name).write_text("church_id\n1\n", encoding="utf-8")
+    (gen / "dedup_auto.csv").write_text("candidate_id,church_id\n", encoding="utf-8")
+    (gen / "muse_manifest.csv").write_text(
+        "church_id,name\n1,a\n2,b\n3,c\n", encoding="utf-8"
+    )
+    (seeds / ".current").symlink_to(".generations/gen-1")
+
+    proc = _run(repo, "--from", str(store), "--no-build", env=_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    for name in PRIVATE_SEEDS:
+        link = repo / "analytics" / "dbt" / "seeds" / name
+        assert link.is_symlink(), name
+        assert link.resolve() == (gen / name).resolve()
+    manifest = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    assert manifest.read_bytes() == (gen / "muse_manifest.csv").read_bytes()
 
 
 def test_dry_run_writes_nothing(tmp_path):
