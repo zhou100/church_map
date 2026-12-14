@@ -113,6 +113,10 @@ _DIM_SELECT = """
            FROM church_programs p WHERE p.church_id = c.church_id) AS kids_programs,
         ROUND(AVG(r.rating)::numeric, 1)::float8   AS avg_rating,
         COUNT(r.review_id)                         AS review_count,
+        -- Under three visitors the API shows each rating instead of an average (#160).
+        CASE WHEN COUNT(r.review_id) BETWEEN 1 AND 2 THEN
+            array_agg(r.rating ORDER BY r.created_at DESC) FILTER (WHERE r.rating IS NOT NULL)
+        END                                        AS few_ratings,
         AVG(r.worship_energy)                      AS avg_worship_energy,
         AVG(r.community_warmth)                    AS avg_community_warmth,
         AVG(r.sermon_depth)                        AS avg_sermon_depth,
@@ -726,6 +730,9 @@ class ChurchRepository:
                 c.latitude, c.longitude,
                 ROUND(AVG(r.rating)::numeric, 1)::float8 AS avg_rating,
                 COUNT(r.review_id)                       AS review_count,
+                CASE WHEN COUNT(r.review_id) BETWEEN 1 AND 2 THEN
+                    array_agg(r.rating ORDER BY r.created_at DESC) FILTER (WHERE r.rating IS NOT NULL)
+                END                                      AS few_ratings,
                 AVG(r.worship_energy)                    AS avg_worship_energy,
                 AVG(r.community_warmth)                  AS avg_community_warmth,
                 AVG(r.sermon_depth)                      AS avg_sermon_depth,
@@ -845,6 +852,17 @@ class ReviewRepository:
             }
             for r in rows
         ]
+
+    async def rated_since(self, church_id: int, user_id: int, seconds: int) -> bool:
+        sql = """
+            SELECT EXISTS (
+                SELECT 1 FROM reviews
+                 WHERE church_id = %s AND user_id = %s
+                   AND created_at > now() - make_interval(secs => %s))
+        """
+        async with self.con.cursor() as cur:
+            await cur.execute(sql, (church_id, user_id, seconds))
+            return (await cur.fetchone())[0]
 
     async def insert(
         self,

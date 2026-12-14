@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MapContainer, TileLayer, Marker } from 'react-leaflet'
 import DimensionBars from './DimensionBars'
+import RatingSummary, { ReviewDims } from './RatingSummary'
 import ReviewForm from './ReviewForm'
 import ChurchCard from './ChurchCard'
 import AboutSection from './AboutSection'
@@ -16,17 +17,12 @@ import OsmFacts from './OsmFacts'
 import OsmDataNotice from './OsmDataNotice'
 import { denominationLabel } from '../churchProfile'
 
-function Stars({ rating }) {
-  if (rating == null) return <span className="stars">—</span>
-  const full = Math.round(rating)
-  return <span className="stars">{'★'.repeat(full)}{'☆'.repeat(5 - full)}</span>
-}
-
 function ReviewCard({ review }) {
   const full = Math.round(review.rating || 0)
   return (
     <div className="review-card">
       <div className="review-stars">{'★'.repeat(full)}{'☆'.repeat(5 - full)}</div>
+      <ReviewDims review={review} />
       {review.comment && <p className="review-comment">{review.comment}</p>}
       <div className="review-date">
         {review.created_at ? new Date(review.created_at).toLocaleDateString() : ''}
@@ -136,19 +132,10 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
                 <p className="church-editorial">{enrichData.editorial}</p>
               )}
 
-              <div className={`meta${reviewCount ? '' : ' meta-empty'}`}>
-                {reviewCount > 0 ? (
-                  <>
-                    <Stars rating={church.avg_rating} />
-                    <span className="avg-rating">
-                      {church.avg_rating != null ? church.avg_rating.toFixed(1) : 'No rating'}
-                    </span>
-                    <span className="review-count">
-                      (<span className="review-count-badge" key={reviewCount}>{reviewCount}</span>
-                      {' '}{reviewCount === 1 ? 'review' : 'reviews'})
-                    </span>
-                  </>
-                ) : <span className="profile-status">No community reviews yet</span>}
+              <div className={`meta${church.review_count ? '' : ' meta-empty'}`}>
+                {church.review_count > 0
+                  ? <RatingSummary church={church} />
+                  : <span className="profile-status">No visitor ratings yet</span>}
                 {enrichData?.rating != null && (
                   <span className="google-rating">
                     <span className="stars">★</span> {enrichData.rating} Google ({enrichData.review_count?.toLocaleString()})
@@ -235,15 +222,15 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
         </>
       )}
 
-      <h2 className="section-title">Dimension ratings</h2>
+      <h2 className="section-title">Ratings from signed-in visitors</h2>
       {reviewsError
         ? <p className="error-msg">{reviewsError}</p>
-        : <DimensionBars dimensions={reviewData?.dimensions} animKey={reviewCount} />
+        : <DimensionBars dimensions={reviewData?.dimensions} counts={reviewData?.dimension_counts} reviews={reviewData?.reviews} animKey={reviewCount} />
       }
 
-      <h2 className="section-title">Reviews ({reviewCount})</h2>
+      <h2 className="section-title">Visitor ratings ({reviewCount})</h2>
       {!reviewsError && (reviewData?.reviews.length === 0
-        ? <p style={{ color: 'var(--text-3)', fontSize: '0.88rem' }}>No reviews yet — be the first!</p>
+        ? <p style={{ color: 'var(--text-3)', fontSize: '0.88rem' }}>No visitor ratings yet. Visited? Sign in below to rate it.</p>
         : reviewData?.reviews.map(r => <ReviewCard key={r.id} review={r} />)
       )}
 
@@ -262,7 +249,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
 
       {!churchError && church && (
         <>
-          <h2 className="section-title">Leave a review</h2>
+          <h2 className="section-title">Rate your visit</h2>
           <ReviewForm churchId={Number(churchId)} onSubmitted={async () => {
             await Promise.allSettled([fetchChurch(), fetchReviews()])
           }} />

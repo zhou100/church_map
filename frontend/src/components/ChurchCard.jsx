@@ -4,6 +4,7 @@ import Icon from './Icon'
 import { languageSignals, programHighlights } from '../churchProfile'
 import DenominationLabel from './DenominationLabel'
 import VerifiedBadge from './VerifiedBadge'
+import RatingSummary from './RatingSummary'
 
 const DENOM_COLORS = {
   baptist:     '#9A3412',
@@ -19,12 +20,6 @@ function denomAccentColor(denomination) {
     if (d.includes(key)) return color
   }
   return '#8B5E3C' // sienna default
-}
-
-function Stars({ rating }) {
-  if (rating == null) return <span className="stars">—</span>
-  const full = Math.round(rating)
-  return <span className="stars">{'★'.repeat(full)}{'☆'.repeat(5 - full)}</span>
 }
 
 // Straight-line miles from the search's stated origin, measured by the API
@@ -71,13 +66,7 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown }
       )}
       <div className={`card-meta${church.review_count ? '' : ' card-meta-empty'}`}>
         {church.review_count ? (
-          <>
-            <Stars rating={church.avg_rating} />
-            <span className="review-count">
-              {church.avg_rating != null ? church.avg_rating.toFixed(1) : 'No rating'}
-              {' '}({church.review_count} {church.review_count === 1 ? 'review' : 'reviews'})
-            </span>
-          </>
+          <RatingSummary church={church} />
         ) : (
           <span className="profile-status">
             {hasWebsiteInsights ? 'Website profile available' : 'Website not read yet'}
