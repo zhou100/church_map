@@ -134,7 +134,9 @@ Layout:
 
 - `123/`, `127/`, `133/`, `muse-pools-*/` — the moved `~/churchmap-private` inputs;
 - `seeds/` — the private dbt seeds (`muse_results.csv`, `muse_candidates.csv`, `source_checks.csv`,
-  `quality_reviews.csv`, `geocodes.csv`);
+  `quality_reviews.csv`, `geocodes.csv`) plus the generated public seeds
+  (`muse_manifest.csv`, `dedup_candidates.csv`); the repo copies are gitignored and rebuilt by
+  `build_seeds.py` (the manifest generation is also published to the store);
 - `registries/` — `status.csv`, `received.csv`, `dispatch_history.jsonl`, `manifests/`;
 - `124-analytics/churches-snapshot.db` — sanitized Churches-only SQLite for `raw.churches`, with a
   `churches-snapshot.json` bytes/sha256 receipt; `124-analytics/` also holds the restore receipts

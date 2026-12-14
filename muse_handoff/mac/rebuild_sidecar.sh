@@ -637,12 +637,10 @@ link_private_seeds() {
     fi
 }
 
-# muse_manifest.csv is tracked in git (public OSM data), so it cannot be a
-# symlink into the private store. A fresh checkout carries a copy from another
-# generation (row counts can even match with different church_ids), so whenever
-# the store seeds are used its pinned manifest is the one that pairs with them;
-# adopt it whenever it differs. build_seeds regenerates it locally from the
-# restored returns/outbox when --rebuild-seeds runs.
+# muse_manifest.csv is generated public OSM data and gitignored, so a fresh
+# checkout has none while build_seeds later regenerates it from the restored
+# returns/outbox. The store's pinned manifest is the one that pairs with the
+# store seeds; adopt it whenever it differs.
 adopt_manifest() {
     local src="$SEED_SRC/muse_manifest.csv" dst="$DEFAULT_SEEDS/muse_manifest.csv"
     local src_rows

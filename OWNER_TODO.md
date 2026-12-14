@@ -284,9 +284,10 @@ session; a Mac that stops at the login window will not start the intake.
 **FileVault must be unlocked at boot either way**: LaunchDaemons remove the GUI
 login requirement, not the encrypted-volume unlock.
 
-The commit/push step needs a GitHub credential for `agent` (for example
-`gh auth login`, or a credential helper). Without one, set
-`CHURCHMAP_GIT_PUSH=0` in `intake.env` and merge the checkout manually.
+The cycle does not commit or push: generated seeds are gitignored and rebuilt by
+`build_seeds.py` (the manifest also lives in the private Drive store), while the
+counts summary is `intake_log.csv` in that store. Keep the checkout aligned with
+`origin/main` by pulling main manually when a PR merges.
 
 ## What the cycle publishes
 
@@ -295,8 +296,7 @@ approves only sections **A, B and E** with `scripts/publish_approved.py`, checks
 that the approved counts equal the independent dry-run counts, checks production
 again, and only then applies. C, D and every full-review row stay unapproved for
 a human/bot review. The cycle never calls `--revert`, so it never deletes a
-production row. Set `CHURCHMAP_GIT_PUSH=0` in `intake.env` to stop the
-commit/push step.
+production row.
 
 ## If a launchd intake run hangs on Postgres
 
@@ -378,7 +378,6 @@ binaries, then re-run the restore.
 | `CHURCHMAP_PG_BIN` | Homebrew `postgresql@16/bin` | Postgres binaries |
 | `CHURCHMAP_TOPUP_BELOW` | `12` | top up the Muse queue when open packages are below this |
 | `CHURCHMAP_INTAKE_CMD` | unset | explicit incremental intake command, if it is not one of the auto-detected paths |
-| `CHURCHMAP_GIT_PUSH` | `1` | `0` disables the commit/push step |
 | `CHURCHMAP_PUBLISH_RUN_DIR` | unset | reuse an already reviewed gate run directory instead of a fresh dry run |
 | `CHURCHMAP_RECEIPT` | local `intake_receipt.json` | override the gate receipt (for example a cloud `accepted.json`) |
 | `BACKEND_URL` | `https://churchmap-api.onrender.com` | read-only health probe used by the publish guard |

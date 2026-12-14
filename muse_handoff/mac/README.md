@@ -17,7 +17,7 @@ recovery note.
 | `pull_drive.sh` | manual queue pull using `CHURCHMAP_DRIVE`; with rclone run `rclone_drive.sh pull` first, then the cycle |
 | `intake_counts.py` | counts-only status and independent A/B/E classification for the cycle |
 | `launchd/*.plist.template` | Postgres at login, intake every 2 hours, `caffeinate -s` |
-| `../intake_cycle.sh` | the unattended cycle (lock, rclone pull, dbt, gate, A/B/E, top-up, rclone push, log, commit) |
+| `../intake_cycle.sh` | the unattended cycle (lock, rclone pull, dbt, gate, A/B/E, top-up, rclone push, log; no git commit/push) |
 | `rebuild_sidecar.sh` | build the sidecar from the Drive private store: seeds linked in place, returns/outbox/exports restored, snapshot to `holyhub.db`, `build_seeds`, `load_snapshot.py`, dbt |
 | `../restore_from_bundle.sh` | old checkout-bundle restore; delegates the private-store layout to `rebuild_sidecar.sh` |
 

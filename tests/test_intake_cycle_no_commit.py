@@ -1,0 +1,151 @@
+"""The Mac intake cycle stores counts privately and never commits tracked seeds."""
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]
+INTAKE_CYCLE = _ROOT / "muse_handoff" / "intake_cycle.sh"
+HELPERS = ("private_env.sh", "intake_lock.sh")
+COUNTS = _ROOT / "muse_handoff" / "mac" / "intake_counts.py"
+PG_TARGET = _ROOT / "muse_handoff" / "mac" / "pg_target.sh"
+
+
+def _write_exec(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
+    repo = tmp_path / "repo"
+    mac = repo / "muse_handoff" / "mac"
+    mac.mkdir(parents=True)
+    shutil.copy2(INTAKE_CYCLE, repo / "muse_handoff" / "intake_cycle.sh")
+    for helper in HELPERS:
+        shutil.copy2(_ROOT / "muse_handoff" / helper, repo / "muse_handoff" / helper)
+    shutil.copy2(COUNTS, mac / "intake_counts.py")
+    shutil.copy2(PG_TARGET, mac / "pg_target.sh")
+    (repo / "muse_handoff" / "intake_cycle.sh").chmod(0o755)
+
+    seeds_dir = repo / "analytics" / "dbt" / "seeds"
+    seeds_dir.mkdir(parents=True)
+    if seeds:
+        (seeds_dir / "muse_manifest.csv").write_text("church_id\n1\n", encoding="utf-8")
+        (seeds_dir / "dedup_candidates.csv").write_text("keep_id\n2\n", encoding="utf-8")
+
+    order_log = tmp_path / "order.log"
+    venv = repo / "analytics" / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    _write_exec(
+        venv / "python",
+        "#!/usr/bin/env bash\n"
+        f'ORDER_LOG="{order_log}"\n'
+        'if [[ ${1:-} == "-" ]]; then cat >/dev/null; exit 0; fi\n'
+        'case "$*" in\n'
+        "  *intake_counts.py*status*)\n"
+        "    printf 'packages=0\\ningested=0\\nopen=0\\n'\n"
+        "    exit 0 ;;\n"
+        "  *build_seeds.py*)\n"
+        '    echo "BUILD_SEEDS" >> "$ORDER_LOG"\n'
+        '    REPO="$(cd "$(dirname "$0")/../../.." && pwd)"\n'
+        '    printf "church_id\\n1\\n" > "$REPO/analytics/dbt/seeds/muse_manifest.csv"\n'
+        '    printf "keep_id\\n2\\n" > "$REPO/analytics/dbt/seeds/dedup_candidates.csv"\n'
+        "    exit 0 ;;\n"
+        "esac\n"
+        "exit 0\n",
+    )
+    if check_seeds:
+        dbt_body = (
+            "#!/usr/bin/env bash\n"
+            f'ORDER_LOG="{order_log}"\n'
+            'REPO="$(cd "$(dirname "$0")/../../.." && pwd)"\n'
+            'for f in muse_manifest.csv dedup_candidates.csv; do\n'
+            '  [[ -f "$REPO/analytics/dbt/seeds/$f" ]] || { echo "missing $f" >&2; exit 1; }\n'
+            "done\n"
+            'echo "DBT_BUILD" >> "$ORDER_LOG"\n'
+            "exit 0\n"
+        )
+    else:
+        dbt_body = "#!/usr/bin/env bash\nexit 0\n"
+    _write_exec(venv / "dbt", dbt_body)
+
+    pgbin = tmp_path / "pgbin"
+    pgbin.mkdir()
+    _write_exec(pgbin / "pg_isready", "#!/usr/bin/env bash\nexit 0\n")
+    return repo, pgbin, order_log
+
+
+def _run_cycle(tmp_path: Path, repo: Path, pgbin: Path, *, git_log=None):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    drive = tmp_path / "drive"
+    drive.mkdir(exist_ok=True)
+    private = tmp_path / "private"
+    private.mkdir(exist_ok=True)
+    registry = tmp_path / "registry"
+    registry.mkdir(exist_ok=True)
+    sock = tmp_path / "pgsock"
+    sock.mkdir(exist_ok=True)
+    env = dict(os.environ)
+    for key in ("PUBLISH_DATABASE_URL", "BACKEND_URL", "CHURCHMAP_RCLONE_REMOTE"):
+        env.pop(key, None)
+    env.update(
+        {
+            "HOME": str(home),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CHURCHMAP_INTAKE_ENV": str(tmp_path / "absent.env"),
+            "CHURCHMAP_PRIVATE_DIR": str(private),
+            "CHURCHMAP_DRIVE": str(drive),
+            "CHURCHMAP_REGISTRY_DIR": str(registry),
+            "CHURCHMAP_PG_DIR": str(tmp_path / "pgdata"),
+            "CHURCHMAP_PG_BIN": str(pgbin),
+            "CHURCHMAP_PG_SOCKET": str(sock),
+            "ANALYTICS_PGPORT": "55499",
+            "CHURCHMAP_INTAKE_CMD": "true",
+        }
+    )
+    if git_log is not None:
+        fake_git = tmp_path / "fake-git"
+        _write_exec(
+            fake_git,
+            "#!/usr/bin/env bash\n"
+            f'printf "%s\\n" "$*" >> "{git_log}"\n'
+            'if [[ ${1:-} == "-C" && ${3:-} == "rev-parse" ]]; then echo abc1234; exit 0; fi\n'
+            "exit 1\n",
+        )
+        env["CHURCHMAP_GIT"] = str(fake_git)
+    return subprocess.run(
+        ["bash", str(repo / "muse_handoff" / "intake_cycle.sh")],
+        cwd=str(repo), env=env, capture_output=True, text=True, timeout=120,
+    )
+
+
+def test_cycle_never_commits_or_pushes_generated_seeds(tmp_path):
+    repo, pgbin, _ = _stage_repo(tmp_path, seeds=True)
+    git_log = tmp_path / "git.log"
+    seed = repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv"
+    before = seed.read_bytes()
+
+    proc = _run_cycle(tmp_path, repo, pgbin, git_log=git_log)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "done: pulled=0 ingested=0 open=0 approved=0 written=0" in log
+    calls = git_log.read_text(encoding="utf-8").splitlines()
+    assert calls == [f"-C {repo} rev-parse --short HEAD"]
+    assert not any(word in line for line in calls for word in (" add ", " commit ", " push "))
+    assert seed.read_bytes() == before
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[1] == "ok"
+
+
+def test_cycle_generates_missing_gitignored_seeds_before_dbt(tmp_path):
+    repo, pgbin, order_log = _stage_repo(tmp_path, seeds=False, check_seeds=True)
+
+    proc = _run_cycle(tmp_path, repo, pgbin)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    order = order_log.read_text(encoding="utf-8").splitlines()
+    assert order == ["BUILD_SEEDS", "DBT_BUILD"]
+    assert (repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv").is_file()
+    assert (repo / "analytics" / "dbt" / "seeds" / "dedup_candidates.csv").is_file()
