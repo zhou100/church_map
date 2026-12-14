@@ -76,6 +76,10 @@ analytics/dbt/seeds/muse_candidates.csv
 analytics/dbt/seeds/quality_reviews.csv
 analytics/dbt/seeds/source_checks.csv
 analytics/dbt/seeds/geocodes.csv
+# Generated from repo inputs/store seeds by build_seeds.py; rebuilt locally and
+# never committed by the intake.
+analytics/dbt/seeds/muse_manifest.csv
+analytics/dbt/seeds/dedup_candidates.csv
 # Files sent to Muse that contain Muse-derived data (current names, addresses)
 muse_handoff/outbox/
 

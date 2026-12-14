@@ -4,6 +4,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
+from pathlib import Path
 
 import pytest
 from botocore.exceptions import ClientError
@@ -32,6 +34,7 @@ STATE = {"muse_handoff/returns/received.csv": b"file,received_at\nresults_A.csv,
          "muse_handoff/outbox/WP-0001/manifest.csv": b"church_id\n1\n",
          "analytics/exports/geocode_ledger.csv": b"geo_id\n",
          "analytics/exports/geocode_history/census_x_raw.csv": b"raw\n"}
+_ROOT = Path(__file__).resolve().parents[1]
 
 
 def owner_tree(tmp_path):
@@ -75,6 +78,58 @@ def test_clean_checkout_rebuilds_seeds_from_r2_alone(tmp_path, monkeypatch):
     assert not (private / "restored").exists()
     if os.name == "posix":
         assert (private / "inputs.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_workflow_restore_seeds_generates_untracked_public_seeds(tmp_path, monkeypatch):
+    """Fresh checkout without the generated public seeds: restore-seeds builds both."""
+    checkout = tmp_path / "checkout"
+    for rel in (
+        "analytics/scripts/build_seeds.py",
+        "analytics/scripts/fact_fingerprint.py",
+        "muse_handoff/validate_returns.py",
+        "muse_handoff/dataless_io.py",
+        "muse_handoff/peninsula_seed_v1.csv",
+        "muse_handoff/batch_C_manifest.csv",
+        "muse_handoff/batch_D_manifest.csv",
+        "muse_handoff/batch_F_manifest.csv",
+        "dedup_report.csv",
+        "analytics/dbt/seeds/denomination_scope.csv",
+        "analytics/dbt/seeds/fact_holds.csv",
+    ):
+        dst = checkout / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(_ROOT / rel, dst)
+    generated = ("muse_manifest.csv", "dedup_candidates.csv")
+    for name in generated:
+        assert not (checkout / "analytics/dbt/seeds" / name).exists()
+
+    state = {
+        "muse_handoff/returns/received.csv": b"file,received_at\n",
+        "muse_handoff/outbox/WP-0001/manifest.csv": b"church_id\n1\n",
+        "analytics/exports/geocode_ledger.csv": b"geo_id\n",
+    }
+    source = tmp_path / "state"
+    for name, data in state.items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    store = m.Store(MemoryS3(), "private")
+    receipt = m.save(store, source, "inputs-1", "a" * 40)
+    private = tmp_path / "private"
+    private.mkdir()
+    result = pi.restore_seeds(store, checkout, private, "inputs-1", receipt["manifest_sha256"])
+
+    assert result["seeds"] == len(pi.PRIVATE_SEEDS) + len(generated) + 2
+    inputs = json.loads((private / "inputs.json").read_text())
+    for name in generated:
+        path = checkout / "analytics/dbt/seeds" / name
+        assert path.is_file() and path.stat().st_size > 0
+        assert name in inputs["seed_sha256"]
+
+    from analytics.scripts import cloud_dbt  # noqa: PLC0415
+    monkeypatch.setattr(cloud_dbt, "PROJECT", checkout / "analytics" / "dbt")
+    hashes = cloud_dbt.seed_hashes()
+    assert set(generated) <= set(hashes)
 
 
 def test_checkout_with_existing_private_state_is_refused(tmp_path, monkeypatch):

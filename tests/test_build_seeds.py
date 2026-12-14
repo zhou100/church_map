@@ -524,8 +524,9 @@ def test_stale_facts_are_blanked_only_while_they_cite_the_old_source(monkeypatch
 
 # --- The store gets the manifest with its seeds, or nothing ------------------------
 # The desktop's private seeds are symlinks into the store, so build_seeds writes
-# them there; muse_manifest.csv is tracked and stayed local. The Mac rebuild then
-# read new store results with an old store manifest and failed
+# them there; muse_manifest.csv is generated locally and also written into the
+# store generation. The Mac rebuild read new store results with an old store
+# manifest and failed
 # assert_one_muse_row_per_manifest_church (2026-12-13).
 
 def _linked_checkout(tmp_path, monkeypatch):
