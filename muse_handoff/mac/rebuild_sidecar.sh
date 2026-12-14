@@ -8,7 +8,8 @@
 # private store on Google Drive (CHURCHMAP_PRIVATE_DIR) is the source of truth
 # for what is not in git:
 #
-#   seeds/                                the five private dbt seeds + current muse_manifest.csv
+#   seeds/                                the five private dbt seeds + muse_manifest.csv,
+#                                         under .generations/<id>/ named by .current
 #   registries/                           status.csv, received.csv, dispatch_history.jsonl, manifests/
 #   124-analytics/churches-snapshot.db    sanitized Churches SQLite -> raw.churches
 #   124-analytics/churches-snapshot.json  bytes/sha256/rows receipt for that file
@@ -20,7 +21,7 @@
 # What one run does:
 #   1. points CHURCHMAP_REGISTRY_DIR at the store (in place) and links the
 #      store's five private seeds into analytics/dbt/seeds (no copy);
-#   2. adopts the store's current muse_manifest.csv when the checkout's is older;
+#   2. pins one store seed generation and adopts its muse_manifest.csv;
 #   3. installs churches-snapshot.db as $REPO/holyhub.db (gitignored);
 #   4. copies the returns/outbox/exports trees the store carries;
 #   5. keeps the store's built private seeds for the build; --rebuild-seeds
@@ -147,7 +148,7 @@ say "rebuild: holding the shared intake lock $LOCK_FILE"
 # dbt reads analytics/dbt/seeds (a project path, not an env var), and build_seeds
 # writes the tracked muse_manifest.csv / dedup_candidates.csv there. The five
 # private seeds are gitignored, so they are linked from the store into that dir
-# and stay in place: build_seeds writes them through the links.
+# and stay in place: build_seeds publishes a new generation and relinks them.
 DEFAULT_SEEDS="$REPO/analytics/dbt/seeds"
 SEEDS="${CHURCHMAP_SEEDS_DIR:-$DEFAULT_SEEDS}"
 STORE_SEEDS="$PRIVATE/seeds"
@@ -279,13 +280,118 @@ list_tree_files() {
     return 1
 }
 
-# --- required private seeds -------------------------------------------------
+# --- the store generation, pinned for this run ------------------------------
+# build_seeds publishes the store's private seeds and muse_manifest.csv in an
+# immutable generation directory and writes the small regular .current file
+# naming it last (the store has no symlinks: Google Drive does not sync them
+# reliably). Read .current once and pin that directory: every seed link and the
+# manifest come from one generation even if a new one is published while this
+# run reads. A legacy flat store with no .current still works as before.
+resolve_store_base() {
+    STORE_ROOT="$STORE_SEEDS"
+    [[ -d $STORE_SEEDS ]] && STORE_ROOT="$(cd "$STORE_SEEDS" && pwd -P)"
+    STORE_BASE="$STORE_SEEDS"
+    if [[ -L $STORE_SEEDS/.current || -e $STORE_SEEDS/.current ]]; then
+        [[ -n $PY_ANY ]] \
+            || die "cannot read the store's generation pointer $STORE_SEEDS/.current without Python; refusing to read mixed seeds"
+        if ! STORE_BASE="$("$PY_ANY" - "$STORE_SEEDS" <<'PY'
+import sys
+from pathlib import Path
+
+store = Path(sys.argv[1])
+current = store / ".current"
+if current.is_symlink():
+    generation = current.resolve()
+    if not generation.is_dir():
+        print(f"store generation pointer {current} does not resolve to a directory", file=sys.stderr)
+        raise SystemExit(1)
+    print(generation)
+    raise SystemExit(0)
+try:
+    name = current.read_text(encoding="utf-8").strip()
+except OSError as exc:
+    print(f"cannot read store generation pointer {current}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+if not name or "/" in name or "\\" in name or name in (".", ".."):
+    print(f"invalid store generation pointer {current}: {name!r}", file=sys.stderr)
+    raise SystemExit(1)
+generation = store / ".generations" / name
+if not generation.is_dir():
+    print(f"store generation {name!r} named by {current} is missing", file=sys.stderr)
+    raise SystemExit(1)
+print(generation.resolve())
+PY
+)"; then
+            die "the store's generation pointer $STORE_SEEDS/.current is unreadable or points at a missing generation; refusing to read mixed seeds"
+        fi
+    fi
+    SEED_SRC="$STORE_BASE"
+    if [[ ! -f $SEED_SRC/muse_results.csv && -f $SEEDS/muse_results.csv ]]; then
+        SEED_SRC="$SEEDS"
+    fi
+    USING_STORE=0
+    [[ $SEED_SRC == "$STORE_BASE" ]] && USING_STORE=1
+}
+
+# A store manifest must describe the same generation as its results. If it
+# cannot be paired (missing, unreadable or naming churches outside the manifest),
+# stop instead of running dbt over mixed generations.
+verify_store_pairing() {
+    local src=$1
+    [[ -n $PY_ANY ]] \
+        || die "cannot verify the store's muse_manifest.csv against its seeds without Python; refusing to pair them"
+    if ! "$PY_ANY" - "$src/muse_manifest.csv" "$src/muse_results.csv" <<'PY'
+import csv
+import sys
+
+manifest_path, results_path = sys.argv[1], sys.argv[2]
+
+
+def church_ids(path):
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh)
+            if not reader.fieldnames or "church_id" not in reader.fieldnames:
+                raise ValueError("missing church_id column")
+            ids = set()
+            for row in reader:
+                cid = (row.get("church_id") or "").strip()
+                if not cid:
+                    raise ValueError("empty church_id")
+                ids.add(cid)
+            return ids
+    except Exception as exc:
+        print(f"cannot read {path}: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+manifest = church_ids(manifest_path)
+results = church_ids(results_path)
+orphans = sorted(results - manifest)
+if orphans:
+    print(
+        f"{len(orphans)} muse_results church_id(s) are not in the store's "
+        f"muse_manifest.csv (first: {orphans[0]})",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+PY
+    then
+        return 1
+    fi
+}
+
+ensure_store_pairing() {
+    ((USING_STORE)) || return 0
+    [[ -f $SEED_SRC/muse_manifest.csv ]] \
+        || die "the store's private seeds have no muse_manifest.csv beside them in $SEED_SRC; refusing to pair them with a manifest from another generation"
+    verify_store_pairing "$SEED_SRC" \
+        || die "the store's muse_manifest.csv does not pair with its muse_results.csv; refusing to build from a mixed generation"
+}
+
 # The store holds the built private seeds. An existing Mac may already have them
 # in CHURCHMAP_SEEDS_DIR; either source is fine, but one of them must have them.
-SEED_SRC="$STORE_SEEDS"
-if [[ ! -f $SEED_SRC/muse_results.csv && -f $SEEDS/muse_results.csv ]]; then
-    SEED_SRC="$SEEDS"
-fi
+resolve_store_base
 missing=()
 for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv; do
     [[ -f $SEED_SRC/$name ]] || missing+=("$name")
@@ -293,6 +399,7 @@ done
 if ((${#missing[@]})); then
     die "private seeds are missing in $STORE_SEEDS and $SEEDS: ${missing[*]} (put the store's seeds/ dir there)"
 fi
+ensure_store_pairing
 
 # --- the raw.churches snapshot ---------------------------------------------
 find_snapshot() {
@@ -415,22 +522,24 @@ verify_installed_snapshot() {
 
 # --- install the private seeds for dbt --------------------------------------
 link_private_seeds() {
-    local name src dst
+    local name src dst existing
     for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv dedup_auto.csv; do
         src="$SEED_SRC/$name"
         dst="$DEFAULT_SEEDS/$name"
         [[ -f $src ]] || continue
         [[ $src == "$dst" ]] && continue
-        if [[ -L $dst && $(readlink "$dst") == "$src" ]]; then
-            say "rebuild: analytics/dbt/seeds/$name already linked"
-            continue
-        fi
         if ((DRY_RUN)); then
             say "rebuild: would link analytics/dbt/seeds/$name -> $src"
             continue
         fi
         if [[ -L $dst ]]; then
-            if ((FORCE)); then
+            existing="$(readlink "$dst")"
+            if [[ $existing == "$src" ]]; then
+                say "rebuild: analytics/dbt/seeds/$name already linked"
+                continue
+            fi
+            if ((FORCE)) \
+                    || [[ $existing == "$STORE_SEEDS/"* || $existing == "$STORE_ROOT/"* || $existing == "$STORE_BASE/"* ]]; then
                 ln -sfn "$src" "$dst"
                 say "rebuild: relinked analytics/dbt/seeds/$name"
             else
@@ -458,18 +567,24 @@ link_private_seeds() {
 }
 
 # muse_manifest.csv is tracked in git (public OSM data), so it cannot be a
-# symlink into the private store. A fresh checkout carries a much older copy;
-# adopt the store's current manifest when it covers more rows. build_seeds then
-# regenerates it locally from the restored returns/outbox.
+# symlink into the private store. A fresh checkout carries a copy from another
+# generation (row counts can even match with different church_ids), so whenever
+# the store seeds are used its pinned manifest is the one that pairs with them;
+# adopt it whenever it differs. build_seeds regenerates it locally from the
+# restored returns/outbox when --rebuild-seeds runs.
 adopt_manifest() {
-    local src="$STORE_SEEDS/muse_manifest.csv" dst="$DEFAULT_SEEDS/muse_manifest.csv"
-    local src_rows dst_rows=0
-    [[ -f $src ]] || return 0
+    local src="$SEED_SRC/muse_manifest.csv" dst="$DEFAULT_SEEDS/muse_manifest.csv"
+    local src_rows
     [[ $src == "$dst" ]] && return 0
+    if [[ ! -f $src ]]; then
+        if ((USING_STORE)); then
+            die "the store's private seeds have no muse_manifest.csv beside them in $SEED_SRC; refusing to pair them with a manifest from another generation"
+        fi
+        return 0
+    fi
     src_rows="$(wc -l <"$src" | tr -d ' ')"
-    [[ -f $dst ]] && dst_rows="$(wc -l <"$dst" | tr -d ' ')"
-    if ((FORCE == 0)) && ((src_rows <= dst_rows)); then
-        say "rebuild: kept the existing muse_manifest.csv ($dst_rows lines; store has $src_rows)"
+    if [[ -f $dst ]] && cmp -s "$src" "$dst"; then
+        say "rebuild: kept the existing muse_manifest.csv (matches the store's; $src_rows lines)"
         return 0
     fi
     if ((DRY_RUN)); then
@@ -605,6 +720,10 @@ if ((REBUILD_SEEDS)); then
             "$PY" "$REPO/analytics/scripts/build_seeds.py" >>"$LOG" 2>&1 \
             || die "build_seeds.py failed; see $LOG"
         say "rebuild: seeds rebuilt in place"
+        resolve_store_base
+        ensure_store_pairing
+        link_private_seeds
+        adopt_manifest
     else
         say "rebuild: no local returns/outbox yet; keeping the store's seeds"
     fi

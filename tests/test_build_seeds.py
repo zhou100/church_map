@@ -1,6 +1,9 @@
 """analytics/scripts/build_seeds.py: audit grading and stale re-check verdicts (no network)."""
 import csv
+import errno
 import importlib.util
+import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -578,3 +581,161 @@ def test_unlinked_checkout_writes_only_its_own_seeds(tmp_path, monkeypatch):
     assert bs.store_seeds_dir() is None
     bs.build_and_publish()
     assert sorted(p.name for p in seeds.iterdir()) == ["muse_manifest.csv", "muse_results.csv"]
+
+
+# --- A store generation is published as one unit (#175 new reproduction) ----------
+# #176 staged every seed and then renamed them one at a time. A rename that failed
+# at EDEADLK could leave the first seed new and the second old; a concurrent reader
+# could see the same mix. A store generation is now immutable and switched by one
+# atomic rename of its current pointer; readers pin that pointer once.
+
+STORE_SEEDS_FOR_GENERATION = ("muse_manifest.csv", "muse_results.csv", "muse_candidates.csv")
+
+
+def _generation_checkout(root: Path, monkeypatch):
+    seeds, store = root / "seeds", root / "store"
+    seeds.mkdir(parents=True)
+    store.mkdir()
+    old = "church_id\nold\n"
+    for name in STORE_SEEDS_FOR_GENERATION:
+        (store / name).write_text(old, encoding="utf-8")
+    for name in STORE_SEEDS_FOR_GENERATION:
+        if name == "muse_manifest.csv":
+            (seeds / name).write_text(old, encoding="utf-8")
+        else:
+            (seeds / name).symlink_to(store / name)
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    return seeds, store
+
+
+def _write_new_generation(identifier: str):
+    def build_all():
+        for name in STORE_SEEDS_FOR_GENERATION:
+            bs.write(name, ["church_id"], [{"church_id": identifier}])
+    return build_all
+
+
+def _generation_state(seeds: Path, store: Path) -> set[str]:
+    """Every seed view a checkout or store reader can take in one generation."""
+    values = set()
+    generation = bs.current_store_generation(store)
+    for name in STORE_SEEDS_FOR_GENERATION:
+        values.add((store / name).read_text(encoding="utf-8").replace("\r", ""))
+        values.add((seeds / name).read_text(encoding="utf-8").replace("\r", ""))
+        values.add((generation / name).read_text(encoding="utf-8").replace("\r", ""))
+    return values
+
+
+def _assert_no_temp_files(root: Path) -> None:
+    assert not [p for p in root.rglob("*") if p.name.endswith(".tmp")], list(root.rglob("*"))
+
+
+def _assert_no_store_symlinks(store: Path) -> None:
+    links = [p for p in store.rglob("*") if p.is_symlink()]
+    assert not links, links
+
+
+def test_a_rename_failure_at_any_point_leaves_one_complete_store_generation(tmp_path, monkeypatch):
+    real_replace = bs.os.replace
+    saw_failure = False
+    for fail_at in range(1, 30):
+        root = tmp_path / f"run-{fail_at}"
+        seeds, store = _generation_checkout(root, monkeypatch)
+        monkeypatch.setattr(bs, "build_all", _write_new_generation("new"))
+        calls = {"n": 0}
+
+        def flaky_replace(src, dst):
+            calls["n"] += 1
+            if calls["n"] == fail_at:
+                raise OSError(errno.EDEADLK, "deadlock injected")
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(bs.os, "replace", flaky_replace)
+        try:
+            bs.build_and_publish()
+        except OSError as exc:
+            assert exc.errno == errno.EDEADLK
+            saw_failure = True
+            expected = {"church_id\nold\n"}
+        else:
+            expected = {"church_id\nnew\n"}
+            assert calls["n"] < fail_at, "the successful run should not hit the injected failure"
+        assert _generation_state(seeds, store) == expected
+        _assert_no_temp_files(root)
+        _assert_no_store_symlinks(store)
+        assert (store / ".current").is_file() == (expected == {"church_id\nnew\n"})
+        assert not (store / ".current").is_symlink()
+        assert bs.STAGED is None
+        if expected == {"church_id\nnew\n"}:
+            break
+    else:
+        pytest.fail("publishing never completed its renames")
+    assert saw_failure, "the test must exercise an interrupted rename"
+
+
+def test_a_concurrent_reader_pins_one_complete_generation(tmp_path, monkeypatch):
+    seeds, store = _generation_checkout(tmp_path, monkeypatch)
+    monkeypatch.setattr(bs, "build_all", _write_new_generation("gen-0"))
+    bs.build_and_publish()
+
+    stop = threading.Event()
+    started = threading.Event()
+    mismatches = []
+    seen = set()
+
+    def reader():
+        while not stop.is_set() or not seen:
+            generation = bs.current_store_generation(store)
+            manifest = (generation / "muse_manifest.csv").read_text(encoding="utf-8")
+            results = (generation / "muse_results.csv").read_text(encoding="utf-8")
+            candidates = (generation / "muse_candidates.csv").read_text(encoding="utf-8")
+            if not (manifest == results == candidates):
+                mismatches.append((manifest, results, candidates))
+            seen.add(manifest)
+            started.set()
+            if len(seen) > 1 and stop.is_set():
+                break
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    assert started.wait(timeout=5), "the reader never read the first generation"
+    try:
+        for i in range(1, 25):
+            monkeypatch.setattr(bs, "build_all", _write_new_generation(f"gen-{i}"))
+            bs.build_and_publish()
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    assert not mismatches, mismatches[:3]
+    assert len(seen) > 1
+    assert _generation_state(seeds, store) == {f"church_id\ngen-24\n"}
+    _assert_no_store_symlinks(store)
+    _assert_no_temp_files(tmp_path)
+
+
+def test_store_publication_is_drive_safe_pointer_file(tmp_path, monkeypatch):
+    seeds, store = _generation_checkout(tmp_path, monkeypatch)
+    monkeypatch.setattr(bs, "build_all", _write_new_generation("new"))
+    bs.build_and_publish()
+
+    current = store / ".current"
+    assert current.is_file() and not current.is_symlink()
+    generation_id = current.read_text(encoding="utf-8").strip()
+    assert generation_id
+    generation = store / ".generations" / generation_id
+    assert generation.is_dir()
+    for name in STORE_SEEDS_FOR_GENERATION:
+        assert (generation / name).read_text(encoding="utf-8").replace("\r", "") == "church_id\nnew\n"
+        flat = store / name
+        assert flat.is_file() and not flat.is_symlink()
+        assert flat.read_text(encoding="utf-8").replace("\r", "") == "church_id\nnew\n"
+    _assert_no_store_symlinks(store)
+
+    # A Drive-style copy that cannot preserve symlinks still reads one generation.
+    copied = tmp_path / "drive-copy"
+    shutil.copytree(store, copied)
+    pinned = bs.current_store_generation(copied)
+    assert pinned == (copied / ".generations" / generation_id).resolve()
+    for name in STORE_SEEDS_FOR_GENERATION:
+        assert (pinned / name).read_text(encoding="utf-8").replace("\r", "") == "church_id\nnew\n"
+    _assert_no_temp_files(tmp_path)
