@@ -502,6 +502,64 @@ def test_a_failed_recheck_leaves_the_delivery_to_be_retried(queue, monkeypatch):
     assert status["WP-0001"].get("done_sha256", "") == ""
 
 
+def _pull_batch_args():
+    return type("A", (), dict(again=[], no_recheck=False, no_batch_recheck=False,
+                              no_build=False, no_geocode=True))
+
+
+def _recheck_and_build_driver(monkeypatch, failures):
+    """Stub subprocess.run for recheck_sources.py and record re-check/build calls."""
+    rechecks, builds = [], []
+    pending = list(failures)
+
+    def run(cmd, **kw):
+        cmd = [str(c) for c in cmd]
+        assert any(c.endswith("recheck_sources.py") for c in cmd), cmd
+        rechecks.append(cmd)
+        rc = pending.pop(0) if pending else 0
+        return type("P", (), dict(returncode=rc))()
+
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    monkeypatch.setattr(ds, "sync_reference", lambda: None)
+    monkeypatch.setattr(ds, "rebuild", lambda: builds.append(1) or "")
+    monkeypatch.setattr(ds.subprocess, "run", run)
+    return rechecks, builds
+
+
+def test_a_failed_batch_recheck_is_retried_before_marking_ingested(queue, monkeypatch):
+    drive, ret, wp = queue
+    rechecks, builds = _recheck_and_build_driver(monkeypatch, [1, 0])
+    _deliver(wp)
+    args = _pull_batch_args()
+    assert ds.cmd_pull(args) == 1
+    assert len(rechecks) == 1 and builds == []
+    assert ds.load_status()["WP-0001"]["state"] == "pending_build"
+    # The same delivery is still unverified: the next pull must re-check it before building.
+    assert ds.cmd_pull(args) == 0
+    assert len(rechecks) == 2 and len(builds) == 1
+    assert str(ret / "new_candidates_WP0001.csv") in rechecks[-1]
+    assert ds.load_status()["WP-0001"]["state"] == "ingested"
+
+
+def test_a_same_name_revision_is_rechecked_before_marking_ingested(queue, monkeypatch):
+    drive, ret, wp = queue
+    rechecks, builds = _recheck_and_build_driver(monkeypatch, [0, 1, 0])
+    args = _pull_batch_args()
+    _deliver(wp, body="candidate_ref,task\nWP0001-001,WP0001\n")
+    assert ds.cmd_pull(args) == 0
+    assert len(rechecks) == 1 and len(builds) == 1
+    # Same output file name, revised content and DONE.md fingerprint.
+    _deliver(wp, body="candidate_ref,task\nWP0001-001,WP0001\nWP0001-002,WP0001\n")
+    assert ds.cmd_pull(args) == 1
+    assert len(builds) == 1 and ds.load_status()["WP-0001"]["state"] == "pending_build"
+    assert len(rechecks) == 2
+    assert str(ret / "new_candidates_WP0001.csv") in rechecks[-1]
+    assert "WP0001-002" in (ret / "new_candidates_WP0001.csv").read_text()
+    assert ds.cmd_pull(args) == 0
+    assert len(rechecks) == 3 and len(builds) == 2
+    assert ds.load_status()["WP-0001"]["state"] == "ingested"
+
+
 # --- service-fix packages -------------------------------------------------------------
 
 vr = _load("validate_returns_for_drive", _ROOT / "muse_handoff" / "validate_returns.py")
