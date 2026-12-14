@@ -21,6 +21,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E402
+
+allow_dataless_materialization()
+
 SEEDS = Path(os.environ.get("CHURCHMAP_SEEDS_DIR", str(ROOT / "analytics/dbt/seeds")))
 PRIVATE = Path(os.environ.get("CHURCHMAP_PRIVATE_DIR", str(Path.home() / "churchmap-private")))
 EXACT = {"verified_address", "directory_address", "published_congregation"}

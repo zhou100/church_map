@@ -46,6 +46,15 @@ from urllib.parse import urlsplit, urlunsplit
 
 HANDOFF = Path(__file__).resolve().parent
 ROOT = HANDOFF.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E402
+
+# launchd starts pull with dataless-file materialization disabled; Google Drive
+# placeholders then fail with EDEADLK. Set the policy before touching DRIVE or
+# REGISTRY paths (children such as dbt inherit it).
+allow_dataless_materialization()
+
 DRIVE = Path(os.environ.get("CHURCHMAP_DRIVE", "/mnt/g/My Drive/churchmap-handoff"))
 OUTBOX = HANDOFF / "outbox"
 RET = HANDOFF / "returns"

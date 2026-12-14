@@ -13,7 +13,18 @@
 # does not take a second lock.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+_self="$REPO/muse_handoff/intake_incremental.sh"
 cd "$REPO"
+# launchd's default I/O policy blocks materializing Google Drive dataless
+# files (EDEADLK); re-exec through the policy helper so this process tree,
+# including the bash lock reader below and drive_sync.py, is allowed to.
+if [[ ${CHURCHMAP_DATALESS_IO_POLICY:-0} != 1 && $(uname -s) == Darwin ]]; then
+    _io_helper="$REPO/muse_handoff/mac/apply_io_policy.py"
+    _io_python="$(command -v python3 2>/dev/null || true)"
+    if [[ -r $_io_helper && -n $_io_python ]]; then
+        exec "$_io_python" "$_io_helper" --exec /bin/bash "$_self" "$@"
+    fi
+fi
 # shellcheck source=SCRIPTDIR/private_env.sh
 . "$REPO/muse_handoff/private_env.sh"
 # shellcheck source=SCRIPTDIR/intake_lock.sh

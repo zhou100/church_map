@@ -32,6 +32,10 @@ from geocode_census import STREET_DIRECTION, complete_street_key
 from muse_handoff.validate_returns import UNIT_WORDS, street_tokens
 from review_geocodes_census import EVIDENCE, census_table, competing_ranges
 
+from muse_handoff.dataless_io import allow_dataless_materialization
+
+allow_dataless_materialization()
+
 LEDGER = EXPORTS / "geocode_ledger.csv"
 DIRECTION_REVIEWS = EXPORTS / "geocode_direction_reviews.json"
 TIGER_YEAR = 2026

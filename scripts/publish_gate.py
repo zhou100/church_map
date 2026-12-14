@@ -11,6 +11,9 @@ import math
 from zoneinfo import ZoneInfo
 
 from scripts.publish_verified import COLUMNS, _blank
+from muse_handoff.dataless_io import allow_dataless_materialization
+
+allow_dataless_materialization()
 
 REASONS = frozenset({
     'replace', 'coordinate_move_gt_50m', 'invalid_change', 'possible_match',

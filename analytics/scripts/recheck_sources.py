@@ -45,6 +45,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fact_fingerprint import fact_fingerprint, source_of  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E402
+
+allow_dataless_materialization()
+
 OUT_DIR = ROOT / "muse_handoff" / "returns" / "recheck"
 
 USER_AGENT = "ChurchMapBot/1.0 (+https://churchmap.yujun.net)"
@@ -327,7 +333,10 @@ class Fetcher:
                 hop = urljoin(hop, r.headers["location"])
                 continue
             if r.status_code == 200:
-                rp.parse(r.text.splitlines())
+                # RFC 9309 robots.txt is UTF-8; a mislabelled charset header
+                # (e.g. utf-16 without a BOM) must not crash the whole batch.
+                robots_text = r.content.decode("utf-8-sig", errors="replace")
+                rp.parse(robots_text.splitlines())
             elif 400 <= r.status_code < 500:
                 rp.parse([])
             else:

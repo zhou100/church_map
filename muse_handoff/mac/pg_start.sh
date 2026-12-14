@@ -6,6 +6,14 @@
 
 set -uo pipefail
 
+# Postgres 16 refuses to start when the locale environment is unset (it aborts
+# with "postmaster became multithreaded during startup"); launchd agents have
+# no LANG/LC_ALL unless the plist or this script supplies them.
+if [[ $(uname -s) == Darwin ]]; then
+    export LC_ALL="${LC_ALL:-en_US.UTF-8}"
+    export LANG="${LANG:-en_US.UTF-8}"
+fi
+
 PGDATA="${CHURCHMAP_PG_DIR:-$HOME/churchmap-pg}"
 PGPORT="${ANALYTICS_PGPORT:-5433}"
 PGHOST="${ANALYTICS_PGHOST:-127.0.0.1}"

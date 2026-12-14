@@ -13,6 +13,10 @@
     <dict>
         <key>PATH</key>
         <string>__PATH__</string>
+        <key>LC_ALL</key>
+        <string>en_US.UTF-8</string>
+        <key>LANG</key>
+        <string>en_US.UTF-8</string>
         <key>CHURCHMAP_PG_DIR</key>
         <string>__PG_DATA__</string>
         <key>ANALYTICS_PGPORT</key>
@@ -28,9 +32,11 @@
     <integer>60</integer>
     <key>ProcessType</key>
     <string>Background</string>
+    <!-- launchd cannot open log files on /Volumes/data and fails to spawn with
+         EX_CONFIG 78; keep them on the boot volume like the intake agent. -->
     <key>StandardOutPath</key>
-    <string>__PG_DATA__/launchd.out.log</string>
+    <string>__HOME__/Library/Logs/churchmap-postgres.out.log</string>
     <key>StandardErrorPath</key>
-    <string>__PG_DATA__/launchd.err.log</string>
+    <string>__HOME__/Library/Logs/churchmap-postgres.err.log</string>
 </dict>
 </plist>

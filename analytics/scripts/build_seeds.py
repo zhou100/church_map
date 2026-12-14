@@ -61,6 +61,12 @@ REGISTRY = Path(os.environ["CHURCHMAP_REGISTRY_DIR"]) if os.environ.get("CHURCHM
 
 sys.path.insert(0, str(HANDOFF))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E402
+
+allow_dataless_materialization()
+
 from fact_fingerprint import FACT_FIELDS, fact_fingerprint  # noqa: E402
 from validate_returns import NEGATED_PERSONAL_RE, PERSONAL_PHONE_RE, STRICT_TS_RE  # noqa: E402
 from validate_returns import excerpt_supports_service, excerpt_supports_street  # noqa: E402

@@ -53,6 +53,9 @@ import tempfile
 from pathlib import Path
 
 from scripts import publish_verified as publisher
+from muse_handoff.dataless_io import allow_dataless_materialization
+
+allow_dataless_materialization()
 
 SECTION_REASONS = {"low_match_confidence", "shared_address"}
 # Run-level reasons an owner approval cannot override.
