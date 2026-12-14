@@ -22,6 +22,13 @@ export default function Privacy() {
         Google sign-in supplies your account identity so reviews can be attributed and protected from abuse.
         Reviews you submit are public. ChurchMap does not sell personal information.
       </p>
+      <h2>After-visit check-ins</h2>
+      <p>
+        The after-visit check-in needs no sign-in. ChurchMap stores only your yes/no answers, the details
+        they were about, the church and the time. It does not store your IP address, browser or account
+        with them. To limit spam, your connection&apos;s address is held in server memory for up to an hour
+        and never saved. Your browser remembers for 30 days that you checked in at that church.
+      </p>
       <h2>Church information</h2>
       <p>
         Directory data comes from public records and public websites. Website-derived summaries are labeled

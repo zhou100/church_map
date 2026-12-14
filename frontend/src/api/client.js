@@ -199,3 +199,18 @@ export function getSearchCenter(city, state, { signal } = {}) {
     errorMessage: 'No mapped churches to center on in this city', signal,
   })
 }
+
+// After-visit check-ins (#160 part 1): anonymous, no token. `facts` maps each
+// listed fact to { listed, yes, no, last_answered_at }.
+export function getCheckins(churchId) {
+  return request(`/api/churches/${churchId}/checkins`, { errorMessage: 'Failed to load visitor check-ins' })
+}
+
+export function submitCheckin(churchId, answers) {
+  return request(`/api/churches/${churchId}/checkins`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(answers),
+    errorMessage: 'Check-in failed',
+  })
+}

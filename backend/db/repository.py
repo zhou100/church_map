@@ -1882,3 +1882,96 @@ class StatsRepository:
             await cur.execute(window_sql, (window_days,))
             window = await cur.fetchall()
         return {"last_success": last, "window": window, "window_days": window_days}
+
+
+# ----- After-visit check-ins (migration 0012) -------------------------------
+
+# The facts a visitor can confirm, each as the profile lists it now. A fact
+# that is not listed is not asked about. Kids: the verified kids_program, else
+# the children's programs the church's own site states (church_programs).
+CHECKIN_FACTS = ("service_time", "address", "kids_program", "language")
+
+_CHECKIN_CLAIMS_SQL = f"""
+    SELECT
+        NULLIF(BTRIM(c.service_times), '') AS service_time,
+        -- A street address only: a city alone is not a place to meet.
+        CASE WHEN BTRIM(COALESCE(c.address, '')) <> '' THEN
+            CONCAT_WS(', ', BTRIM(c.address), NULLIF(BTRIM(c.city), ''), NULLIF(BTRIM(c.state), ''))
+        END AS address,
+        COALESCE(
+            NULLIF(BTRIM(c.kids_program), ''),
+            (SELECT string_agg(DISTINCT COALESCE(NULLIF(BTRIM(p.name_stated), ''),
+                                                 REPLACE(p.program_type, '_', ' ')), '; ')
+               FROM church_programs p
+              WHERE p.church_id = c.church_id
+                AND (p.age_bands && ARRAY['preschool', 'children']
+                     OR p.program_type = 'during_service'))
+        ) AS kids_program,
+        NULLIF(REPLACE(BTRIM(c.service_languages), ';', ', '), '') AS language
+      FROM churches c
+     WHERE c.church_id = %s AND {VISIBLE}
+"""
+
+
+class VisitCheckinRepository:
+    def __init__(self, con: AsyncConnection):
+        self.con = con
+
+    async def claims(self, church_id: int) -> dict | None:
+        """fact -> listed value (None when not listed); None for no visible church."""
+        async with self.con.cursor(row_factory=dict_row) as cur:
+            await cur.execute(_CHECKIN_CLAIMS_SQL, (church_id,))
+            return await cur.fetchone()
+
+    async def count_since(self, church_id: int, seconds: int) -> int:
+        sql = """
+            SELECT COUNT(*) FROM visit_checkins
+             WHERE church_id = %s AND created_at > now() - make_interval(secs => %s)
+        """
+        async with self.con.cursor() as cur:
+            await cur.execute(sql, (church_id, seconds))
+            return (await cur.fetchone())[0]
+
+    async def insert(self, church_id: int, answers: dict, claims: dict) -> int:
+        """answers: fact -> bool for answered, listed facts only."""
+        values = []
+        for fact in CHECKIN_FACTS:
+            ok = answers.get(fact)
+            values += [ok, claims[fact] if ok is not None else None]
+        sql = """
+            INSERT INTO visit_checkins (
+                church_id, service_time_ok, service_time_shown, address_ok, address_shown,
+                kids_program_ok, kids_program_shown, language_ok, language_shown
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+        """
+        async with self.con.cursor() as cur:
+            await cur.execute(sql, (church_id, *values))
+            return (await cur.fetchone())[0]
+
+    async def summary(self, church_id: int, claims: dict) -> dict:
+        """Per listed fact: visitors who said yes / no about exactly the value
+        listed now, and when the last of them answered."""
+        parts, params = [], []
+        for fact in CHECKIN_FACTS:
+            parts.append(f"""
+                COUNT(*) FILTER (WHERE {fact}_ok AND {fact}_shown = %s)          AS {fact}_yes,
+                COUNT(*) FILTER (WHERE NOT {fact}_ok AND {fact}_shown = %s)      AS {fact}_no,
+                MAX(created_at) FILTER (WHERE {fact}_ok IS NOT NULL AND {fact}_shown = %s) AS {fact}_last""")
+            params += [claims.get(fact)] * 3
+        sql = f"SELECT {','.join(parts)} FROM visit_checkins WHERE church_id = %s"
+        async with self.con.cursor(row_factory=dict_row) as cur:
+            await cur.execute(sql, (*params, church_id))
+            row = await cur.fetchone()
+        out = {}
+        for fact in CHECKIN_FACTS:
+            if claims.get(fact) is None:
+                continue
+            last = row[f"{fact}_last"]
+            out[fact] = {
+                "listed": claims[fact],
+                "yes": row[f"{fact}_yes"],
+                "no": row[f"{fact}_no"],
+                "last_answered_at": last.isoformat() if last else None,
+            }
+        return out

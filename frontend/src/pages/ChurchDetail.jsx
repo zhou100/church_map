@@ -8,6 +8,7 @@ import ReviewForm from '../components/ReviewForm'
 import ChurchCard from '../components/ChurchCard'
 import AboutSection from '../components/AboutSection'
 import ProgramsSection from '../components/ProgramsSection'
+import VisitCheckin from '../components/VisitCheckin'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
 import { churchMarkerIcon } from '../components/mapMarker'
@@ -257,6 +258,8 @@ export default function ChurchDetail() {
           </>
         )
       }
+
+      {!churchError && church && <VisitCheckin churchId={Number(id)} />}
 
       {enrichData?.reviews?.length > 0 && (
         <>
