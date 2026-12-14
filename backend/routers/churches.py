@@ -34,6 +34,17 @@ router = APIRouter()
 SCOPED_SORTS = ("nearest", "for_you")
 
 
+MIN_VISITORS_FOR_AVERAGE = 3
+
+
+def _visitor_rating(row: dict) -> dict:
+    count = row.get("review_count") or 0
+    if count >= MIN_VISITORS_FOR_AVERAGE:
+        return {"avg_rating": row.get("avg_rating"), "few_ratings": None}
+    few = [r for r in (row.get("few_ratings") or []) if r is not None]
+    return {"avg_rating": None, "few_ratings": few or None}
+
+
 def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
     dims = {
         "worship_energy": row.get("avg_worship_energy"),
@@ -59,7 +70,9 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         "service_times": row.get("service_times"),
         "latitude": row.get("latitude"),
         "longitude": row.get("longitude"),
-        "avg_rating": row.get("avg_rating"),
+        # Signed-in visitor ratings (#160): an average only from three visitors;
+        # below that each rating is shown instead (few_ratings, newest first).
+        **_visitor_rating(row),
         "review_count": row.get("review_count") or 0,
         "website": row.get("website") or None,
         "phone": row.get("phone") or None,
@@ -87,8 +100,9 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         "kids_programs": row.get("kids_programs") or [],
     }
     if include_dims:
+        few = (row.get("review_count") or 0) < MIN_VISITORS_FOR_AVERAGE
         church["dimensions"] = {
-            k: (round(v, 2) if v is not None else None) for k, v in dims.items()
+            k: (round(v, 2) if v is not None and not few else None) for k, v in dims.items()
         }
     return church
 

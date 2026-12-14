@@ -130,6 +130,7 @@ test('the homepage never fills empty ratings with example scores', async () => {
     const { default: DimensionBars } = await server.ssrLoadModule('/src/components/DimensionBars.jsx')
     const real = renderToStaticMarkup(React.createElement(DimensionBars, {
       dimensions: { worship_energy: 4.6, community_warmth: 4.8 },
+      counts: { worship_energy: 3, community_warmth: 4 },
     }))
     assert.match(real, /Worship energy/)
     assert.match(real, />4\.6</)
@@ -139,6 +140,15 @@ test('the homepage never fills empty ratings with example scores', async () => {
     }))
     assert.doesNotMatch(unknown, /4\.6/)
     assert.match(unknown, /No ratings yet/)
+    // #160: an average needs three visitors; with fewer, each rating shows instead.
+    const few = renderToStaticMarkup(React.createElement(DimensionBars, {
+      dimensions: { worship_energy: 4.6 },
+      counts: { worship_energy: 2 },
+      reviews: [{ worship_energy: 5 }, { worship_energy: 4 }],
+    }))
+    assert.doesNotMatch(few, /4\.6/)
+    assert.match(few, />5 · 4</)
+    assert.match(few, /2 visitors/)
   })
 })
 

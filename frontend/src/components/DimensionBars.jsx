@@ -1,12 +1,14 @@
-// DimensionBars renders 6 church-specific dimension bars.
-// Uses CSS keyframe animation (fillBar) so bars animate in on mount.
+// DimensionBars renders the six rating dimensions with how many signed-in
+// visitors rated each (#160). A bar and an average only from three visitors;
+// below that, each visitor's rating. Uses CSS keyframe animation (fillBar).
 // Pass `animKey` to force re-mount and re-trigger animation after new reviews.
+import { dimensionSummary, formatValues, visitorsLabel } from '../ratings'
 
 const DIMS = [
+  { key: 'community_warmth',     label: 'Welcome' },
   { key: 'worship_energy',       label: 'Worship energy' },
-  { key: 'community_warmth',     label: 'Community warmth' },
+  { key: 'childrens_programs',   label: 'Kids' },
   { key: 'sermon_depth',         label: 'Sermon depth' },
-  { key: 'childrens_programs',   label: "Children's programs" },
   {
     key: 'theological_openness',
     label: 'Theological stance',
@@ -15,29 +17,34 @@ const DIMS = [
   { key: 'facilities',           label: 'Facilities' },
 ]
 
-export default function DimensionBars({ dimensions, animKey }) {
+export default function DimensionBars({ dimensions, counts, reviews, animKey }) {
   if (!dimensions) return null
   return (
     <div className="dimension-bars" key={animKey}>
       {DIMS.map(({ key, label, sublabel }) => {
-        const val = dimensions[key]
-        const hasData = val != null
-        const pct = hasData ? `${(val / 5) * 100}%` : '100%'
+        const summary = dimensionSummary(key, { dimensions, counts, reviews })
+        const average = summary?.kind === 'average'
+        const pct = average ? `${(summary.value / 5) * 100}%` : '100%'
         return (
           <div key={key} className="dim-row">
             <div className="dim-label">
               {label}
               {sublabel && <span className="dim-sublabel">{sublabel}</span>}
             </div>
-            <div className="dim-track">
-              <div
-                className={`dim-fill${hasData ? '' : ' no-data'}`}
-                style={{ '--pct': pct }}
-                title={hasData ? undefined : 'No ratings yet'}
-              />
-            </div>
+            {summary?.kind === 'individual' ? (
+              <div className="dim-individual">{formatValues(summary.values)}</div>
+            ) : (
+              <div className="dim-track">
+                <div
+                  className={`dim-fill${average ? '' : ' no-data'}`}
+                  style={{ '--pct': pct }}
+                  title={average ? undefined : 'No ratings yet'}
+                />
+              </div>
+            )}
             <div className="dim-value">
-              {hasData ? val.toFixed(1) : '—'}
+              {average ? summary.value.toFixed(1) : summary ? '' : '—'}
+              {summary && <span className="dim-count">{visitorsLabel(summary.count)}</span>}
             </div>
           </div>
         )

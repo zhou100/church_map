@@ -4,12 +4,16 @@ import StarInput from './StarInput'
 import { useAuth } from '../context/AuthContext'
 import { submitReview } from '../api/client'
 
-const DIM_FIELDS = [
-  { key: 'worship_energy',       label: 'Worship energy' },
-  { key: 'community_warmth',     label: 'Community warmth' },
+// What one visit can show (#160): welcome and worship, plus kids only for a
+// visitor who brought them. The rest is optional, under "Add more".
+const VISIT_FIELDS = [
+  { key: 'community_warmth', label: 'Were you welcomed?' },
+  { key: 'worship_energy',   label: 'Worship energy' },
+]
+const KIDS_FIELD = { key: 'childrens_programs', label: 'Kids: how was it for them?' }
+const MORE_FIELDS = [
   { key: 'sermon_depth',         label: 'Sermon depth' },
-  { key: 'childrens_programs',   label: "Children's programs" },
-  { key: 'theological_openness', label: 'Theological stance' },
+  { key: 'theological_openness', label: 'Theological stance (1 traditional, 5 progressive)' },
   { key: 'facilities',           label: 'Facilities' },
 ]
 
@@ -22,11 +26,21 @@ const REVIEW_BUTTON = {
   logo_alignment: 'left',
 }
 
+function DimInput({ field, dims, setDim }) {
+  return (
+    <div className="form-row">
+      <label>{field.label} <span className="optional">(optional)</span></label>
+      <StarInput value={dims[field.key] ?? null} onChange={v => setDim(field.key, v)} name={field.label} />
+    </div>
+  )
+}
+
 export default function ReviewForm({ churchId, onSubmitted }) {
   const { user, token, handleGoogleCredential, logout } = useAuth()
   const [rating, setRating] = useState(null)
   const [comment, setComment] = useState('')
   const [dims, setDims] = useState({})
+  const [broughtKids, setBroughtKids] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState(null)
@@ -41,17 +55,20 @@ export default function ReviewForm({ churchId, onSubmitted }) {
     if (!token) { setError('Please sign in first.'); return }
     setSubmitting(true)
     setError(null)
+    const chosen = Object.entries(dims)
+      .filter(([key, v]) => v != null && (broughtKids || key !== KIDS_FIELD.key))
     try {
       await submitReview({
         church_id: churchId,
         rating,
         comment: comment.trim() || null,
-        ...Object.fromEntries(Object.entries(dims).filter(([, v]) => v != null)),
+        ...Object.fromEntries(chosen),
       }, token)
       setSuccess(true)
       setRating(null)
       setComment('')
       setDims({})
+      setBroughtKids(false)
       await onSubmitted()
     } catch (e) {
       setError(e.message)
@@ -63,10 +80,7 @@ export default function ReviewForm({ churchId, onSubmitted }) {
   if (success) {
     return (
       <div className="review-form">
-        <p className="submit-success">✓ Review submitted! Thank you, {user?.name}.</p>
-        <button type="button" className="submit-btn" onClick={() => setSuccess(false)} style={{ marginTop: '0.5rem' }}>
-          Write another review
-        </button>
+        <p className="submit-success" role="status">✓ Thanks for rating your visit, {user?.name}.</p>
       </div>
     )
   }
@@ -75,7 +89,7 @@ export default function ReviewForm({ churchId, onSubmitted }) {
   if (!user) {
     return (
       <div className="review-form review-signin-gate">
-        <p className="signin-prompt">Sign in to share your experience with this church.</p>
+        <p className="signin-prompt">Visited? Sign in with Google to rate your visit.</p>
         <GoogleSignInButton immediate onCredential={handleGoogleCredential} options={REVIEW_BUTTON} />
       </div>
     )
@@ -88,43 +102,42 @@ export default function ReviewForm({ churchId, onSubmitted }) {
         {user.avatar_url && (
           <img src={user.avatar_url} alt={user.name} className="reviewer-avatar" referrerPolicy="no-referrer" />
         )}
-        <span className="reviewer-name">Reviewing as <strong>{user.name}</strong></span>
+        <span className="reviewer-name">Rating as <strong>{user.name}</strong></span>
         <button type="button" className="signout-btn" onClick={logout}>Sign out</button>
       </div>
+      <p className="rating-form-intro">Rate only what your visit showed you. Your name and rating are public.</p>
 
       <div className="form-row">
-        <label>Overall rating <span style={{ color: '#e53e3e' }}>*</span></label>
+        <label>Overall <span style={{ color: '#e53e3e' }}>*</span></label>
         <StarInput value={rating} onChange={setRating} name="overall" />
       </div>
 
-      <div className="form-row">
-        <label>Comment <span className="optional">(optional)</span></label>
-        <textarea
-          value={comment}
-          onChange={e => setComment(e.target.value)}
-          placeholder="What was your experience like?"
-          maxLength={1000}
-        />
-      </div>
+      {VISIT_FIELDS.map(field => <DimInput key={field.key} field={field} dims={dims} setDim={setDim} />)}
 
-      <div className="form-row">
-        <label>Dimension ratings <span className="optional">(all optional)</span></label>
-        <div className="dim-inputs">
-          {DIM_FIELDS.map(({ key, label }) => (
-            <div key={key}>
-              <label style={{ fontSize: '0.78rem', marginBottom: '0.2rem', display: 'block', color: '#666' }}>
-                {label}
-              </label>
-              <StarInput value={dims[key] ?? null} onChange={v => setDim(key, v)} name={label} />
-            </div>
-          ))}
+      <label className="kids-toggle">
+        <input type="checkbox" checked={broughtKids} onChange={e => setBroughtKids(e.target.checked)} />
+        I brought kids
+      </label>
+      {broughtKids && <DimInput field={KIDS_FIELD} dims={dims} setDim={setDim} />}
+
+      <details className="rating-more">
+        <summary>Add more</summary>
+        {MORE_FIELDS.map(field => <DimInput key={field.key} field={field} dims={dims} setDim={setDim} />)}
+        <div className="form-row">
+          <label>Comment <span className="optional">(optional)</span></label>
+          <textarea
+            value={comment}
+            onChange={e => setComment(e.target.value)}
+            placeholder="What was your visit like?"
+            maxLength={1000}
+          />
         </div>
-      </div>
+      </details>
 
-      {error && <p className="submit-error">{error}</p>}
+      {error && <p className="submit-error" role="alert">{error}</p>}
 
       <button type="submit" className="submit-btn" disabled={submitting}>
-        {submitting ? 'Submitting…' : 'Submit review'}
+        {submitting ? 'Submitting…' : 'Submit rating'}
       </button>
     </form>
   )
