@@ -1,8 +1,10 @@
 """
 Wrong-info reports (#160): a visitor flags a listed fact or the listing
 itself. No login and no personal data; a report never edits a church and is
-not shown publicly. The owner reads the queue at GET /api/admin/reports with
-the crawl admin token (X-Crawl-Token), never a user token.
+not shown publicly. The owner reads the queue at GET /api/admin/reports and
+closes a report with PATCH /api/admin/reports/{id}, both with the crawl admin
+token (X-Crawl-Token), never a user token. Closing a report records the
+decision only; it does not edit the church either.
 """
 from __future__ import annotations
 
@@ -41,8 +43,30 @@ class ReportCreate(BaseModel):
     @field_validator("note")
     @classmethod
     def _strip(cls, value: Optional[str]) -> Optional[str]:
-        value = (value or "").strip()
-        return value or None
+        return _blank_to_none(value)
+
+
+def _blank_to_none(value: Optional[str]) -> Optional[str]:
+    value = (value or "").strip()
+    return value or None
+
+
+class ReportClose(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["resolved", "dismissed"]
+    note: Optional[str] = Field(None, max_length=280)
+
+    @field_validator("note")
+    @classmethod
+    def _strip(cls, value: Optional[str]) -> Optional[str]:
+        return _blank_to_none(value)
+
+
+def _report_json(row: dict) -> dict:
+    closed = row["closed_at"]
+    return {**row, "created_at": row["created_at"].isoformat(),
+            "closed_at": closed.isoformat() if closed else None}
 
 
 @router.post("/churches/{church_id}/reports", status_code=201)
@@ -79,5 +103,21 @@ async def list_reports(
     return {
         "status": status,
         "total": total,
-        "reports": [{**r, "created_at": r["created_at"].isoformat()} for r in rows],
+        "reports": [_report_json(r) for r in rows],
     }
+
+
+@router.patch("/admin/reports/{report_id}", dependencies=[Depends(require_crawl_token)])
+async def close_report(report_id: int, payload: ReportClose):
+    """Mark one open report resolved or dismissed, with an optional short
+    reviewer note. A report that is already closed keeps its first decision
+    (409) rather than being overwritten."""
+    async with pool.acquire() as con:
+        repo = ChurchReportRepository(con)
+        row = await repo.close(report_id, payload.status, payload.note)
+        if row is None:
+            current = await repo.status_of(report_id)
+            if current is None:
+                raise HTTPException(404, "Report not found")
+            raise HTTPException(409, f"Report is already {current}")
+    return _report_json(row)

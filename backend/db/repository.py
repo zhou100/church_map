@@ -2019,7 +2019,8 @@ class ChurchReportRepository:
         reviewer can find the profile without another lookup."""
         sql = """
             SELECT r.id, r.church_id, c.name AS church_name, c.city, c.state,
-                   r.field, r.reason, r.note, r.status, r.created_at
+                   r.field, r.reason, r.note, r.status, r.created_at,
+                   r.resolution_note, r.closed_at
               FROM church_reports r
               JOIN churches c ON c.church_id = r.church_id
              WHERE r.status = %s
@@ -2034,3 +2035,25 @@ class ChurchReportRepository:
         async with self.con.cursor() as cur:
             await cur.execute("SELECT COUNT(*) FROM church_reports WHERE status = %s", (status,))
             return (await cur.fetchone())[0]
+
+    async def close(self, report_id: int, status: str, resolution_note: str | None) -> dict | None:
+        """Close one open report (migration 0014). Returns the closed row, or
+        None when no open report has that id; `status_of` tells the caller
+        whether it is missing or already closed. Only an open report changes,
+        so a repeated or racing call never moves an earlier decision's time."""
+        sql = """
+            UPDATE church_reports
+               SET status = %s, resolution_note = %s, closed_at = now()
+             WHERE id = %s AND status = 'open'
+         RETURNING id, church_id, field, reason, note, status, created_at,
+                   resolution_note, closed_at
+        """
+        async with self.con.cursor(row_factory=dict_row) as cur:
+            await cur.execute(sql, (status, resolution_note, report_id))
+            return await cur.fetchone()
+
+    async def status_of(self, report_id: int) -> str | None:
+        async with self.con.cursor() as cur:
+            await cur.execute("SELECT status FROM church_reports WHERE id = %s", (report_id,))
+            row = await cur.fetchone()
+            return row[0] if row else None

@@ -61,7 +61,8 @@ def test_report_lands_in_the_admin_queue_without_client_data(env):
     assert body["total"] >= 1
     cols = {row[0] for row in con.execute(
         "SELECT column_name FROM information_schema.columns WHERE table_name = 'church_reports'")}
-    assert cols == {"id", "church_id", "field", "reason", "note", "status", "created_at"}
+    assert cols == {"id", "church_id", "field", "reason", "note", "status", "created_at",
+                    "resolution_note", "closed_at"}
     row = con.execute("SELECT row_to_json(r)::text FROM church_reports r WHERE church_id = %s", (cid,)).fetchone()[0]
     assert "203.0.113.7" not in row and "probe-agent" not in row
     # Reports never touch the church or the public profile.
@@ -83,6 +84,84 @@ def test_admin_queue_closed_when_no_token_configured(monkeypatch):
     from backend.main import app
     with TestClient(app) as client:
         assert client.get("/api/admin/reports", headers={"X-Crawl-Token": ""}).status_code == 503
+        assert client.patch("/api/admin/reports/1", json={"status": "resolved"},
+                            headers={"X-Crawl-Token": ""}).status_code == 503
+
+
+def close(client, rid, body, token=TOKEN):
+    return client.patch(f"/api/admin/reports/{rid}", json=body, headers={"X-Crawl-Token": token})
+
+
+def report(con, cid, field="phone"):
+    return con.execute("INSERT INTO church_reports (church_id, field, reason, note)"
+                       " VALUES (%s, %s, 'wrong', 'visitor words') RETURNING id", (cid, field)).fetchone()[0]
+
+
+def ids(client, **params):
+    return {x["id"] for x in admin(client, limit=200, **params).json()["reports"]}
+
+
+@pg
+def test_closing_a_report_moves_it_between_status_queues(env):
+    con, church, client = env
+    cid = church()
+    fixed, ignored, still_open = report(con, cid), report(con, cid), report(con, cid)
+    before = con.execute("SELECT row_to_json(c)::text FROM churches c WHERE church_id = %s", (cid,)).fetchone()[0]
+
+    r = close(client, fixed, {"status": "resolved", "note": "  Phone updated from site  "})
+    assert r.status_code == 200
+    body = r.json()
+    assert {k: body[k] for k in ("id", "status", "note", "resolution_note")} == \
+        {"id": fixed, "status": "resolved", "note": "visitor words",
+         "resolution_note": "Phone updated from site"}
+    assert body["closed_at"] is not None
+    r = close(client, ignored, {"status": "dismissed", "note": "   "})
+    assert r.status_code == 200 and r.json()["resolution_note"] is None
+
+    # Default list is open only; each closed report appears under its status.
+    assert still_open in ids(client) and not {fixed, ignored} & ids(client)
+    assert fixed in ids(client, status="resolved") and ignored not in ids(client, status="resolved")
+    assert ignored in ids(client, status="dismissed") and fixed not in ids(client, status="dismissed")
+    listed = next(x for x in admin(client, status="resolved", limit=200).json()["reports"] if x["id"] == fixed)
+    assert listed["resolution_note"] == "Phone updated from site" and listed["closed_at"] == body["closed_at"]
+    assert next(x for x in admin(client, limit=200).json()["reports"]
+                if x["id"] == still_open)["closed_at"] is None
+
+    # Closing a report never edits the church.
+    assert con.execute("SELECT row_to_json(c)::text FROM churches c WHERE church_id = %s",
+                       (cid,)).fetchone()[0] == before
+
+
+@pg
+def test_a_closed_report_keeps_its_first_decision(env):
+    con, church, client = env
+    rid = report(con, church())
+    first = close(client, rid, {"status": "resolved", "note": "done"}).json()
+    r = close(client, rid, {"status": "dismissed", "note": "changed my mind"})
+    assert r.status_code == 409 and "resolved" in r.json()["detail"]
+    row = con.execute("SELECT status, resolution_note, closed_at FROM church_reports WHERE id = %s",
+                      (rid,)).fetchone()
+    assert (row[0], row[1], row[2].isoformat()) == ("resolved", "done", first["closed_at"])
+
+
+@pg
+def test_close_report_auth_and_validation(env):
+    con, church, client = env
+    rid = report(con, church())
+    assert client.patch(f"/api/admin/reports/{rid}", json={"status": "resolved"}).status_code == 403
+    assert close(client, rid, {"status": "resolved"}, token="nope").status_code == 403
+    assert client.patch(f"/api/admin/reports/{rid}", json={"status": "resolved"},
+                        headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 403
+    assert close(client, rid, {"status": "open"}).status_code == 422
+    assert close(client, rid, {"status": "bogus"}).status_code == 422
+    assert close(client, rid, {}).status_code == 422
+    assert close(client, rid, {"status": "resolved", "note": "x" * 281}).status_code == 422
+    assert close(client, rid, {"status": "resolved", "church_id": 1}).status_code == 422
+    assert close(client, 999999999999, {"status": "resolved"}).status_code == 404
+    assert con.execute("SELECT status FROM church_reports WHERE id = %s", (rid,)).fetchone()[0] == "open"
+    # The database refuses a closed status without its time, whatever the writer.
+    with pytest.raises(psycopg.errors.CheckViolation):
+        con.execute("UPDATE church_reports SET status = 'resolved' WHERE id = %s", (rid,))
 
 
 @pg
