@@ -135,6 +135,34 @@ def test_checked_at_reliability(stamp, reliable, monkeypatch):
     assert r["checked_at_reliable"] == reliable
 
 
+def test_received_at_reads_received_csv_only_once(tmp_path, monkeypatch):
+    """received.csv lives on Drive; a build asks for it per row and must load it once."""
+    ret = tmp_path / "returns"
+    ret.mkdir()
+    _write(ret / "received.csv", ["file", "wp_id", "received_at", "done_sha256"], [
+        {"file": "results_WP0001.csv", "wp_id": "WP-0001", "received_at": "2026-12-13T01:02:03Z", "done_sha256": "a"},
+        {"file": "results_WP0002.csv", "wp_id": "WP-0002", "received_at": "2026-12-13T04:05:06Z", "done_sha256": "b"},
+        {"file": "results_WP0002.csv", "wp_id": "WP-0002", "received_at": "2027-01-01T00:00:00Z", "done_sha256": "c"},
+    ])
+    monkeypatch.setattr(bs, "RET", ret)
+    monkeypatch.setattr(bs, "REGISTRY", None)
+    bs._RECEIVED_CACHE.clear()
+    opens = []
+    real_open = Path.open
+
+    def counting_open(self, *args, **kwargs):
+        if self.name == "received.csv":
+            opens.append(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    assert bs.received_at("results_WP0001.csv") == "2026-12-13T01:02:03Z"
+    assert bs.received_at("results_WP0002.csv") == "2026-12-13T04:05:06Z"  # first row wins
+    for i in range(20):
+        assert bs.received_at(f"results_WP{i + 3:04d}.csv") == ""
+    assert len(opens) == 1
+
+
 def test_stamp_shared_by_many_rows_is_unreliable():
     rows = [{"checked_at": "2026-10-19T23:39:05Z"}] * 11 + [{"checked_at": "2026-10-19T21:30:00Z"}]
     bulk = frozenset(bs.bulk_stamps(rows))

@@ -97,16 +97,29 @@ def package_files(kind: str) -> list[tuple[str, str]]:
     return out
 
 
+# received.csv is read through a symlink into the private Drive store, and a build
+# asks for it once per result row. Load it once per path: re-reading it per row made
+# a build issue ~500k Drive opens / 7 GiB of reads and let one transient Drive I/O
+# error abort the rebuild.
+_RECEIVED_CACHE: dict[Path, dict[str, str]] = {}
+
+
+def _received_map(path: Path) -> dict[str, str]:
+    if path not in _RECEIVED_CACHE:
+        times: dict[str, str] = {}
+        if path.exists():
+            with path.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    times.setdefault(r["file"], r["received_at"])
+        _RECEIVED_CACHE[path] = times
+    return _RECEIVED_CACHE[path]
+
+
 def received_at(fname: str) -> str:
     if fname in RECEIVED_AT:
         return RECEIVED_AT[fname]
     path = (REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv")
-    if path.exists():
-        with path.open(encoding="utf-8") as f:
-            for r in csv.DictReader(f):
-                if r["file"] == fname:
-                    return r["received_at"]
-    return ""
+    return _received_map(path).get(fname, "")
 
 
 MANIFESTS = [  # (file, batch for rows whose manifest has no batch column)
@@ -926,6 +939,7 @@ def build_and_publish() -> None:
     """Build every seed, then publish them all; a failure publishes none."""
     global STAGED
     STAGED = []
+    _RECEIVED_CACHE.clear()
     try:
         build_all()
     except BaseException:
