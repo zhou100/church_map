@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { MapContainer, TileLayer, Marker } from 'react-leaflet'
 import AccountButton from '../components/AccountButton'
@@ -40,6 +40,12 @@ function ReviewCard({ review }) {
 
 export default function ChurchDetail() {
   const { id } = useParams()
+  // A route change starts a fresh detail view, so old state, forms and
+  // in-flight responses cannot leak into the newly shown church (#189).
+  return <ChurchDetailView key={id} id={id} />
+}
+
+function ChurchDetailView({ id }) {
   const navigate = useNavigate()
   const [church, setChurch] = useState(null)
   const [reviewData, setReviewData] = useState(null)
@@ -52,58 +58,89 @@ export default function ChurchDetail() {
   const [enrichData, setEnrichData] = useState(null)
   const [photoIdx, setPhotoIdx] = useState(0)
   const [prefs, setPrefs] = useState(EMPTY_PREFERENCES)
+  const loadRef = useRef(null)
 
   useEffect(() => {
     setPrefs(loadPreferences())
   }, [])
 
-  async function fetchChurch() {
+  async function fetchChurch(isLive) {
     try {
-      setChurch(await getChurch(id))
+      const data = await getChurch(id)
+      if (!isLive()) return
+      setChurch(data)
+      setChurchError(null)
     } catch (e) {
+      if (!isLive()) return
       setChurchError(e.status === 404 ? 'Church not found' : e.message)
     }
   }
 
-  async function fetchSimilar() {
+  async function fetchSimilar(isLive) {
     try {
-      setSimilarChurches(await getSimilarChurches(id))
+      const data = await getSimilarChurches(id)
+      if (!isLive()) return
+      setSimilarChurches(data)
+      setSimilarError(null)
     } catch (e) {
+      if (!isLive()) return
       setSimilarError(e.message)
     }
   }
 
-  async function fetchEnrich() {
+  async function fetchEnrich(isLive) {
     try {
       const data = await enrichChurch(id)
+      if (!isLive()) return
       if (data.photos?.length || data.hours?.length) setEnrichData(data)
     } catch {
       // enrichment is best-effort, never blocks the page
     }
   }
 
-  async function fetchReviews() {
+  async function fetchReviews(isLive) {
     try {
       const data = await getReviews(id)
+      if (!isLive()) return
       setReviewData(data)
       setReviewCount(data.reviews.length)
+      setReviewsError(null)
     } catch (e) {
+      if (!isLive()) return
       setReviewsError(e.message)
     }
   }
 
   useEffect(() => {
+    const token = { active: true }
+    loadRef.current = token
+    const isLive = () => token.active
     setLoading(true)
+    setChurch(null)
+    setReviewData(null)
+    setReviewCount(0)
+    setChurchError(null)
+    setReviewsError(null)
+    setSimilarChurches(null)
+    setSimilarError(null)
     setEnrichData(null)
     setPhotoIdx(0)
-    Promise.allSettled([fetchChurch(), fetchReviews(), fetchSimilar()]).then(() => {
+    Promise.allSettled([fetchChurch(isLive), fetchReviews(isLive), fetchSimilar(isLive)]).then(() => {
+      if (!isLive()) return
       setLoading(false)
-      fetchEnrich()
+      fetchEnrich(isLive)
     })
+    return () => {
+      token.active = false
+      if (loadRef.current === token) loadRef.current = null
+    }
   }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleReviewSubmitted() {
-    await Promise.allSettled([fetchChurch(), fetchReviews()])
+    const token = loadRef.current
+    if (!token) return
+    const isLive = () => token.active
+    await Promise.allSettled([fetchChurch(isLive), fetchReviews(isLive)])
   }
 
   if (loading) {
@@ -232,7 +269,7 @@ export default function ChurchDetail() {
 
               <OsmDataNotice className="detail-osm-notice" />
 
-              <ReportWrongInfo churchId={Number(id)} />
+              <ReportWrongInfo churchId={church.id} />
             </div>
 
             <ProgramsSection church={church} prefs={prefs} />
@@ -262,7 +299,7 @@ export default function ChurchDetail() {
         )
       }
 
-      {!churchError && church && <VisitCheckin churchId={Number(id)} />}
+      {!churchError && church && <VisitCheckin churchId={church.id} />}
 
       {enrichData?.reviews?.length > 0 && (
         <>
@@ -319,7 +356,7 @@ export default function ChurchDetail() {
       {!churchError && church && (
         <>
           <h2 className="section-title">Rate your visit</h2>
-          <ReviewForm churchId={Number(id)} onSubmitted={handleReviewSubmitted} />
+          <ReviewForm churchId={church.id} onSubmitted={handleReviewSubmitted} />
         </>
       )}
     </div>
