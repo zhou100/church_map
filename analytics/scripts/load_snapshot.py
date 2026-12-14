@@ -56,17 +56,24 @@ def main() -> None:
         cur = con.cursor()
         cur.execute("CREATE SCHEMA IF NOT EXISTS raw")
         # dbt materializes a view layer over both raw tables (stg_churches and
-        # mart_coverage_snapshot, plus their dependents). A plain DROP TABLE
-        # raises DependentObjectsStillExist when this script reloads a sidecar
-        # that already carries that layer, so drop the dependents with the raw
-        # tables: the dbt build that follows the load recreates them.
-        cur.execute("DROP TABLE IF EXISTS raw.churches CASCADE")
-        cur.execute("CREATE TABLE raw.churches (" + ", ".join(f"{c} {t}" for c, t in COLUMNS) + ")")
+        # mart_coverage_snapshot, plus their dependents). Refresh the rows in
+        # place instead of dropping the tables: CASCADE would remove that view
+        # layer, and a dbt build that later failed would leave the dependents
+        # missing. One transaction also keeps the old rows visible on other
+        # connections until the new snapshot is complete.
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS raw.churches ("
+            + ", ".join(f"{c} {t}" for c, t in COLUMNS)
+            + ")"
+        )
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS raw.snapshot_meta ("
+            "snapshot_source text, snapshot_taken_at timestamptz, loaded_at timestamptz)"
+        )
+        cur.execute("TRUNCATE raw.churches, raw.snapshot_meta")
         with cur.copy("COPY raw.churches (" + ", ".join(c for c, _ in COLUMNS) + ") FROM STDIN") as cp:
             for r in rows:
                 cp.write_row(list(r[:-1]) + [bool(r[-1])])
-        cur.execute("DROP TABLE IF EXISTS raw.snapshot_meta CASCADE")
-        cur.execute("CREATE TABLE raw.snapshot_meta (snapshot_source text, snapshot_taken_at timestamptz, loaded_at timestamptz)")
         cur.execute("INSERT INTO raw.snapshot_meta VALUES (%s, %s, now())", (f"sqlite:{path.name}", taken_at))
         con.commit()
     print(f"loaded {len(rows)} churches from {path} (snapshot {taken_at:%Y-%m-%d})")
