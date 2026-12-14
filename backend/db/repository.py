@@ -73,11 +73,45 @@ CITY_ORDERINGS = {
         c.name ASC, c.church_id ASC""", 2),
 }
 
+
+def _visitor_reviews_sql(where: str) -> str:
+    """One row per visitor for a church scope, for rating aggregates.
+
+    A signed-in visitor (``user_id``) counts once even after rating the same
+    church on several days. Each field keeps their newest non-null answer,
+    while ``review_id`` and ``created_at`` identify their newest review.
+    Legacy reviews with no ``user_id`` cannot be linked to each other, so each
+    stays its own visitor rather than being dropped or collapsed.
+    """
+    order = "rv.created_at DESC NULLS LAST, rv.review_id DESC"
+
+    def latest(column: str, *, non_null: bool = False) -> str:
+        filt = f" FILTER (WHERE rv.{column} IS NOT NULL)" if non_null else ""
+        return f"(array_agg(rv.{column} ORDER BY {order}){filt})[1]"
+
+    return f"""(
+        SELECT
+            {latest('review_id')}                    AS review_id,
+            {latest('rating', non_null=True)}        AS rating,
+            {latest('worship_energy', non_null=True)} AS worship_energy,
+            {latest('community_warmth', non_null=True)} AS community_warmth,
+            {latest('sermon_depth', non_null=True)}  AS sermon_depth,
+            {latest('childrens_programs', non_null=True)} AS childrens_programs,
+            {latest('theological_openness', non_null=True)} AS theological_openness,
+            {latest('facilities', non_null=True)}    AS facilities,
+            MAX(rv.created_at)                       AS created_at
+        FROM reviews rv
+        WHERE {where}
+        GROUP BY COALESCE('u:' || rv.user_id::text, 'r:' || rv.review_id::text)
+    )"""
+
+
+_VISITOR_REVIEWS_SQL = _visitor_reviews_sql("rv.church_id = c.church_id")
+
 # `_DIM_QUERY` produces the fields routers expect, including review aggregates.
-# LEFT JOIN keeps churches with zero reviews; AVG returns NULL when no rows
-# exist on the right side, matching the SQLite behavior the routers already
-# handle.
-_DIM_SELECT = """
+# The visitor subquery keeps churches with zero reviews and yields at most one
+# rating row per visitor; AVG returns NULL when no rows exist on the right side.
+_DIM_SELECT = f"""
     SELECT
         c.church_id                                AS id,
         c.name,
@@ -115,16 +149,22 @@ _DIM_SELECT = """
         COUNT(r.review_id)                         AS review_count,
         -- Under three visitors the API shows each rating instead of an average (#160).
         CASE WHEN COUNT(r.review_id) BETWEEN 1 AND 2 THEN
-            array_agg(r.rating ORDER BY r.created_at DESC) FILTER (WHERE r.rating IS NOT NULL)
+            array_agg(r.rating ORDER BY r.created_at DESC NULLS LAST) FILTER (WHERE r.rating IS NOT NULL)
         END                                        AS few_ratings,
         AVG(r.worship_energy)                      AS avg_worship_energy,
         AVG(r.community_warmth)                    AS avg_community_warmth,
         AVG(r.sermon_depth)                        AS avg_sermon_depth,
         AVG(r.childrens_programs)                  AS avg_childrens_programs,
         AVG(r.theological_openness)                AS avg_theological_openness,
-        AVG(r.facilities)                          AS avg_facilities
+        AVG(r.facilities)                          AS avg_facilities,
+        COUNT(r.worship_energy)                    AS worship_energy_count,
+        COUNT(r.community_warmth)                  AS community_warmth_count,
+        COUNT(r.sermon_depth)                      AS sermon_depth_count,
+        COUNT(r.childrens_programs)                AS childrens_programs_count,
+        COUNT(r.theological_openness)              AS theological_openness_count,
+        COUNT(r.facilities)                        AS facilities_count
     FROM churches c
-    LEFT JOIN reviews r ON c.church_id = r.church_id
+    LEFT JOIN LATERAL {_VISITOR_REVIEWS_SQL} r ON TRUE
 """
 
 # Decision D-1: churches found out of scope (non-Christian places, convents,
@@ -334,7 +374,7 @@ def fit_parts_sql(prefs: dict) -> tuple[dict[str, str], list, list[str]]:
             f"   OR (jsonb_typeof(c.extracted_tags->'programs') = 'array' AND EXISTS ("
             f"    SELECT 1 FROM jsonb_array_elements(c.extracted_tags->'programs') program"
             f"     WHERE jsonb_typeof(program) = 'string' AND program #>> '{{}}' ~* %s))"
-            f"   OR (COUNT(r.review_id) >= 3 AND AVG(r.childrens_programs) > 4.0))"
+            f"   OR (COUNT(r.childrens_programs) >= 3 AND AVG(r.childrens_programs) > 4.0))"
             f" THEN 0.5 ELSE 0 END"
         )
         params.append(_KIDS_PROGRAM)
@@ -721,7 +761,7 @@ class ChurchRepository:
                     COALESCE(AVG(childrens_programs),   0) AS cp,
                     COALESCE(AVG(theological_openness), 0) AS to_,
                     COALESCE(AVG(facilities),           0) AS fac
-                FROM reviews WHERE church_id = %s
+                FROM {_visitor_reviews_sql("rv.church_id = %s")} r
             )
             SELECT
                 c.church_id AS id, c.name, c.address, c.city, c.state,
@@ -731,7 +771,7 @@ class ChurchRepository:
                 ROUND(AVG(r.rating)::numeric, 1)::float8 AS avg_rating,
                 COUNT(r.review_id)                       AS review_count,
                 CASE WHEN COUNT(r.review_id) BETWEEN 1 AND 2 THEN
-                    array_agg(r.rating ORDER BY r.created_at DESC) FILTER (WHERE r.rating IS NOT NULL)
+                    array_agg(r.rating ORDER BY r.created_at DESC NULLS LAST) FILTER (WHERE r.rating IS NOT NULL)
                 END                                      AS few_ratings,
                 AVG(r.worship_energy)                    AS avg_worship_energy,
                 AVG(r.community_warmth)                  AS avg_community_warmth,
@@ -739,6 +779,12 @@ class ChurchRepository:
                 AVG(r.childrens_programs)                AS avg_childrens_programs,
                 AVG(r.theological_openness)              AS avg_theological_openness,
                 AVG(r.facilities)                        AS avg_facilities,
+                COUNT(r.worship_energy)                  AS worship_energy_count,
+                COUNT(r.community_warmth)                AS community_warmth_count,
+                COUNT(r.sermon_depth)                    AS sermon_depth_count,
+                COUNT(r.childrens_programs)              AS childrens_programs_count,
+                COUNT(r.theological_openness)            AS theological_openness_count,
+                COUNT(r.facilities)                      AS facilities_count,
                 (
                   POWER(COALESCE(AVG(r.worship_energy),       0) - t.we,  2) +
                   POWER(COALESCE(AVG(r.community_warmth),     0) - t.cw,  2) +
@@ -748,7 +794,7 @@ class ChurchRepository:
                   POWER(COALESCE(AVG(r.facilities),           0) - t.fac, 2)
                 ) AS dist_sq
             FROM churches c
-            JOIN reviews r ON c.church_id = r.church_id
+            JOIN LATERAL {_VISITOR_REVIEWS_SQL} r ON TRUE
             CROSS JOIN t
             WHERE c.church_id <> %s AND {VISIBLE}
             GROUP BY c.church_id, t.we, t.cw, t.sd, t.cp, t.to_, t.fac
@@ -827,10 +873,10 @@ class ReviewRepository:
             SELECT review_id, church_id, rating, comment,
                    worship_energy, community_warmth, sermon_depth,
                    childrens_programs, theological_openness, facilities,
-                   created_at, reviewer_name, reviewer_avatar
+                   created_at, reviewer_name, reviewer_avatar, user_id
             FROM reviews
             WHERE church_id = %s
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC NULLS LAST, review_id DESC
         """
         async with self.con.cursor(row_factory=dict_row) as cur:
             await cur.execute(sql, (church_id,))
@@ -838,6 +884,9 @@ class ReviewRepository:
         return [
             {
                 "id": r["review_id"],
+                # Internal visitor binding for summarize; the router strips it
+                # before returning the public review list.
+                "user_id": r["user_id"],
                 "rating": r["rating"],
                 "comment": r["comment"],
                 "worship_energy": r["worship_energy"],

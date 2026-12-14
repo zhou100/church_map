@@ -103,7 +103,7 @@ function ChurchDetailView({ id }) {
       const data = await getReviews(id)
       if (!isLive()) return
       setReviewData(data)
-      setReviewCount(data.reviews.length)
+      setReviewCount(data.visitor_count ?? data.reviews.length)
       setReviewsError(null)
     } catch (e) {
       if (!isLive()) return
@@ -323,6 +323,7 @@ function ChurchDetailView({ id }) {
           <DimensionBars
             dimensions={reviewData?.dimensions}
             counts={reviewData?.dimension_counts}
+            dimensionValues={reviewData?.dimension_values}
             reviews={reviewData?.reviews}
             animKey={reviewCount}
           />

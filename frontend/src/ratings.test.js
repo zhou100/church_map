@@ -32,6 +32,17 @@ test('dimension rows count visitors per dimension', () => {
   assert.equal(dimensionSummary('facilities'), null)
 })
 
+test('individual dimension values use one answer per visitor from the API', () => {
+  const data = {
+    dimensions: { worship_energy: null },
+    counts: { worship_energy: 1 },
+    dimensionValues: { worship_energy: [4] },
+    reviews: [{ worship_energy: 5 }, { worship_energy: 4 }],
+  }
+  assert.deepEqual(dimensionSummary('worship_energy', data),
+    { kind: 'individual', values: [4], count: 1 })
+})
+
 test('labels', () => {
   assert.equal(visitorsLabel(1), '1 visitor')
   assert.equal(visitorsLabel(4), '4 visitors')

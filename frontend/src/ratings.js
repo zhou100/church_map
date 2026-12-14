@@ -35,14 +35,18 @@ export function ratingSummary(church) {
 
 // One dimension row: { kind: 'average', value, count } when three visitors
 // rated it, { kind: 'individual', values, count } below that, or null.
-export function dimensionSummary(key, { dimensions, counts, reviews } = {}) {
+// `dimensionValues` carries one newest-non-null value per visitor from the
+// API; fall back to the review list for older responses.
+export function dimensionSummary(key, { dimensions, counts, dimensionValues, reviews } = {}) {
   const count = counts?.[key] || 0
   if (!count) return null
   const average = dimensions?.[key]
   if (count >= MIN_VISITORS_FOR_AVERAGE && average != null) {
     return { kind: 'average', value: average, count }
   }
-  const values = (reviews || []).map(r => r?.[key]).filter(v => typeof v === 'number')
+  const values = Array.isArray(dimensionValues?.[key])
+    ? dimensionValues[key].filter(v => typeof v === 'number')
+    : (reviews || []).map(r => r?.[key]).filter(v => typeof v === 'number')
   return { kind: 'individual', values, count }
 }
 

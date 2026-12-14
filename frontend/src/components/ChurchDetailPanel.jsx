@@ -80,7 +80,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
       const data = await getReviews(churchId)
       if (!isLive()) return
       setReviewData(data)
-      setReviewCount(data.reviews.length)
+      setReviewCount(data.visitor_count ?? data.reviews.length)
       setReviewsError(null)
     } catch (e) {
       if (!isLive()) return
@@ -259,7 +259,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
       <h2 className="section-title">Ratings from signed-in visitors</h2>
       {reviewsError
         ? <p className="error-msg">{reviewsError}</p>
-        : <DimensionBars dimensions={reviewData?.dimensions} counts={reviewData?.dimension_counts} reviews={reviewData?.reviews} animKey={reviewCount} />
+        : <DimensionBars dimensions={reviewData?.dimensions} counts={reviewData?.dimension_counts} dimensionValues={reviewData?.dimension_values} reviews={reviewData?.reviews} animKey={reviewCount} />
       }
 
       <h2 className="section-title">Visitor ratings ({reviewCount})</h2>
