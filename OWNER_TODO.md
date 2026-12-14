@@ -142,6 +142,11 @@ printf 'version=1\nstate=released\nhost=manual\nepoch=%s\n' "$(date -u +%s)" \
   | rclone rcat gdrive:churchmap-handoff/.churchmap-intake.lock
 ```
 
+On the filesystem path, `muse_handoff/intake_lock.sh` serializes acquire and
+release decisions through a short-lived sibling `.mutex` directory and records
+a per-acquisition `token=`. Release only overwrites the file while that token
+still matches, so an old owner cannot release a lock another writer reclaimed.
+
 ### Alternative: Google Drive for desktop
 
 Use this only when a GUI login session is available on the Mac. Install it from
