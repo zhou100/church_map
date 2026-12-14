@@ -127,6 +127,16 @@ for label in "${LABELS[@]}"; do
         }
     fi
 
+    # Aqua applies only to the GUI LaunchAgent, never the headless daemon.
+    if [[ $label == com.churchmap.intake ]] && "$PLIST_BUDDY" -c "Print :LimitLoadToSessionType" "$tmp" >/dev/null 2>&1; then
+        "$PLIST_BUDDY" -c "Delete :LimitLoadToSessionType" "$tmp" || {
+            err "$label: could not remove the GUI session restriction"
+            rm -f "$tmp"
+            failed=1
+            continue
+        }
+    fi
+
     if ! plutil -lint "$tmp" >/dev/null 2>&1; then
         err "$label: the converted plist is not valid"
         rm -f "$tmp"

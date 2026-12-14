@@ -23,9 +23,11 @@
     <key>ThrottleInterval</key>
     <integer>600</integer>
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>Standard</string>
     <key>LowPriorityIO</key>
-    <true/>
+    <false/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
     <key>StandardOutPath</key>
     <string>__HOME__/Library/Logs/churchmap-intake.out.log</string>
     <key>StandardErrorPath</key>
