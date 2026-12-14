@@ -218,6 +218,18 @@ green for 24 hours.
 | `com.churchmap.intake` | `~/Library/LaunchAgents/com.churchmap.intake.plist` | `StartInterval 7200` (every 2 hours) and at login |
 | `com.churchmap.caffeinate` | `~/Library/LaunchAgents/com.churchmap.caffeinate.plist` | `/usr/bin/caffeinate -s`, kept alive; prevents idle system sleep without `pmset` (no admin) |
 
+To refresh one agent without reloading the others (reloading intake runs a
+cycle immediately because it has `RunAtLoad`):
+
+```bash
+APP_HOME=/Volumes/data/code/churchmap-intake
+CHURCHMAP_HOME=$APP_HOME \
+  CHURCHMAP_PG_DIR=/Volumes/data/code/churchmap-pg \
+  CHURCHMAP_PG_BIN=/opt/homebrew/opt/postgresql@16/bin \
+  bash "$APP_HOME/muse_handoff/mac/setup_mac_intake.sh" --postgres-only
+CHURCHMAP_HOME=$APP_HOME bash "$APP_HOME/muse_handoff/mac/setup_mac_intake.sh" --intake-only
+```
+
 Logs: `~/churchmap-private/intake.log`, `~/churchmap-private/intake_log.csv`,
 `~/Library/Logs/churchmap-intake.out.log` (and `.err.log`),
 `~/Library/Logs/churchmap-postgres.out.log` (and `.err.log`), and

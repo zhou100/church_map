@@ -2,6 +2,8 @@
 # Agent-run, no-sudo setup for the always-on Mac mini Muse intake.
 #
 #   bash /Users/agent/churchmap-intake/muse_handoff/mac/setup_mac_intake.sh
+#   bash .../setup_mac_intake.sh --intake-only    # refresh only the intake agent
+#   bash .../setup_mac_intake.sh --postgres-only  # refresh only the Postgres agent
 #
 # It is idempotent and safe to re-run. It:
 #   * clones church_map to /Users/agent/churchmap-intake (branch main);
@@ -78,6 +80,23 @@ if [[ ${1:-} == --intake-only ]]; then
     launchctl print "gui/$UID" >/dev/null 2>&1 || die "Log in to the Mac GUI first"
     mkdir -p "$LAUNCH_DIR" "$LOG_DIR" || die "Cannot create LaunchAgent directories"
     install_intake || die "Cannot install the intake LaunchAgent"
+    exit 0
+fi
+
+# Refresh just the Postgres agent without reloading the intake job (which
+# would run a cycle immediately because the intake plist has RunAtLoad).
+if [[ ${1:-} == --postgres-only ]]; then
+    launchctl print "gui/$UID" >/dev/null 2>&1 || die "Log in to the Mac GUI first"
+    mkdir -p "$LAUNCH_DIR" "$LOG_DIR" || die "Cannot create LaunchAgent directories"
+    PG_BIN="${CHURCHMAP_PG_BIN:-}"
+    if [[ -z $PG_BIN ]] && prefix="$(brew --prefix postgresql@16 2>/dev/null)"; then
+        PG_BIN="$prefix/bin"
+    fi
+    render "$APP_HOME/muse_handoff/mac/launchd/com.churchmap.postgres.plist.template" \
+        "$LAUNCH_DIR/com.churchmap.postgres.plist" \
+        || die "Cannot render the Postgres LaunchAgent"
+    load_agent "com.churchmap.postgres" "$LAUNCH_DIR/com.churchmap.postgres.plist" \
+        || die "Cannot install the Postgres LaunchAgent"
     exit 0
 fi
 
