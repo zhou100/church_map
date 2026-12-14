@@ -288,6 +288,9 @@ if ! pg_ready; then
 fi
 
 if [[ -n $PG_SOCKET ]]; then
+    # Every client child (including drive_sync's dbt and geocode) reads
+    # ANALYTICS_PGHOST from profiles.yml; do not fall back to launchd TCP here.
+    export ANALYTICS_PGHOST="$PG_SOCKET"
     if [[ -z ${ANALYTICS_DATABASE_URL:-} ]]; then
         ANALYTICS_DATABASE_URL="$(churchmap_pg_url "$PG_SOCKET" \
             "${ANALYTICS_PGUSER:-analytics}" "${ANALYTICS_PGDATABASE:-churchmap_analytics}" \
