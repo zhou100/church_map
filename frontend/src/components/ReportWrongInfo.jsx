@@ -34,11 +34,11 @@ export default function ReportWrongInfo({ churchId }) {
     <details className="report-wrong">
       <summary>Something wrong here? Report it</summary>
       {sent ? (
-        <p className="submit-success" role="status">Thanks. We'll check it before changing anything.</p>
+        <p className="submit-success" role="status">Thanks. We&apos;ll check it before changing anything.</p>
       ) : (
         <form className="report-form" onSubmit={handleSubmit} noValidate>
           <p className="report-intro">
-            Anonymous. We review each report against the church's own sources; nothing changes until then.
+            Anonymous. We review each report against the church&apos;s own sources; nothing changes until then.
           </p>
           <div className="report-row">
             <label htmlFor={`report-field-${churchId}`}>What is wrong?</label>

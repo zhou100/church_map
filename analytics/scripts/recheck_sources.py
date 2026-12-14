@@ -47,7 +47,7 @@ from fact_fingerprint import fact_fingerprint, source_of  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = ROOT / "muse_handoff" / "returns" / "recheck"
 
-USER_AGENT = "ChurchMapBot/1.0 (+https://churchmap.vercel.app)"
+USER_AGENT = "ChurchMapBot/1.0 (+https://churchmap.yujun.net)"
 PER_HOST_DELAY_S = 2.0
 TIMEOUT_S = 20.0
 MAX_BYTES = 15 * 1024 * 1024

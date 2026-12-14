@@ -135,7 +135,7 @@ def _post(payload: dict, api_key: str, timeout: float) -> tuple[int, dict | None
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://churchmap.vercel.app",
+            "HTTP-Referer": "https://churchmap.yujun.net",
             "X-Title": "ChurchMap PR auto-merge review",
         },
         method="POST",

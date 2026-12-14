@@ -251,7 +251,7 @@ Limits / not run:
 
 The earlier statement that production size was unknown was too broad: the public
 aggregate is observable, although it is not an exact source-transaction baseline.
-Read-only GET https://churchmap.vercel.app/api/stats at
+Read-only GET https://churchmap.yujun.net/api/stats at
 2026-11-04T22:05:11Z returned churches.total=134377, generated_at
 2026-11-04T22:04:18.669547Z. Its cache lifetime is 300 seconds. The source view is
 unfiltered public.churches, so the previous 100,000-row cap was inadequate.

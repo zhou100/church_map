@@ -34,6 +34,9 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 READONLY_EXEMPT_PATHS = {"/api/health", "/api/auth/verify"}
 
 ALLOWED_ORIGINS = [
+    "https://churchmap.yujun.net",
+    # Kept so clients with the old origin (tabs, cached links) keep working
+    # while the domain move settles.
     "https://churchmap.vercel.app",
 ]
 ALLOWED_ORIGIN_REGEX = r"https://churchmap-[a-z0-9-]+\.vercel\.app"
