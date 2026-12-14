@@ -3,6 +3,7 @@ import csv
 import errno
 import hashlib
 import importlib.util
+import plistlib
 import sqlite3
 from pathlib import Path
 
@@ -337,13 +338,63 @@ def test_pull_retries_a_transient_edeadlk_on_stat(queue, monkeypatch):
     assert ds.load_status()["WP-0001"]["state"] == "ingested"
 
 
+def test_intake_launchagent_uses_standard_gui_io():
+    template = _ROOT / "muse_handoff/mac/launchd/com.churchmap.intake.plist.template"
+    job = plistlib.loads(template.read_bytes())
+    assert job["ProcessType"] == "Standard"
+    assert job["LowPriorityIO"] is False
+    assert job["LimitLoadToSessionType"] == "Aqua"
+    assert job["RunAtLoad"] is True
+
+
+@pytest.mark.parametrize("relative", ["README_FOR_MUSE.md", "reference/BRIEF_v3.md"])
+def test_pull_ingests_despite_reference_deadlock(queue, monkeypatch, capsys, relative):
+    drive, ret, wp = queue
+    _deliver(wp)
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    monkeypatch.setattr(ds, "rebuild", lambda: "")
+    target = drive / relative
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(b"old")
+    read = Path.read_bytes
+    sleeps = []
+
+    def blocked(path):
+        if path == target:
+            raise OSError(errno.EDEADLK, "private diagnostic", str(path))
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", blocked)
+    monkeypatch.setattr(ds.time, "sleep", sleeps.append)
+    assert ds.cmd_pull(_pull_args()) == 0
+    assert sleeps == [2, 4, 6, 8, 10]
+    warning = capsys.readouterr().err
+    assert "warning: reference sync deferred" in warning
+    assert "private diagnostic" not in warning and str(target) not in warning
+    assert ds.load_status()["WP-0001"]["state"] == "ingested"
+    assert (ret / "new_candidates_WP0001.csv").exists()
+
+
+def test_pull_propagates_reference_permission_error(queue, monkeypatch):
+    def denied(src, dst):
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(ds, "copy_if_changed", denied)
+    with pytest.raises(PermissionError):
+        ds.cmd_pull(_pull_args())
+
+
 def test_pull_fails_after_a_persistent_drive_edeadlk(queue, monkeypatch):
     drive, ret, wp = queue
     monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
     _deliver(wp)
     attempts = []
 
+    real_copy = ds.shutil.copyfile
+
     def dead_copy(src, dst, *args, **kwargs):
+        if Path(src).parent != wp:
+            return real_copy(src, dst, *args, **kwargs)
         attempts.append(Path(dst))
         raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(dst))
 

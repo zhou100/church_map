@@ -1299,7 +1299,13 @@ def _new_delivery(wp_dir: Path, status: dict[str, dict]) -> bool:
 def cmd_pull(args) -> int:
     if not _retry_fs(DRIVE.exists):
         raise SystemExit(f"Drive folder {DRIVE} not mounted")
-    sync_reference()  # README/brief changes reach Muse without a new package
+    # Only pull can defer outbound docs. Publish and all intake data stay strict.
+    try:
+        sync_reference()
+    except OSError as exc:
+        if exc.errno not in TRANSIENT_FS_ERRNOS:
+            raise
+        print(f"warning: reference sync deferred until next pull (errno {exc.errno})", file=sys.stderr)
     status = load_status()
     for wp in args.again:  # forget the handled DONE.md so the same delivery is processed again
         if wp in status:

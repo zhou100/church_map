@@ -42,6 +42,45 @@ say() { printf '%s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+render() {
+    local template=$1 output=$2
+    sed -e "s|__APP_HOME__|$APP_HOME|g" \
+        -e "s|__HOME__|$HOME|g" \
+        -e "s|__PATH__|$PATH_VALUE|g" \
+        -e "s|__PG_DATA__|$PG_DIR|g" \
+        -e "s|__PG_BIN__|${PG_BIN:-}|g" \
+        -e "s|__PG_PORT__|$PG_PORT|g" \
+        "$template" >"$output" || return 1
+    plutil -lint "$output" >/dev/null 2>&1 || return 1
+}
+
+load_agent() {
+    local label=$1 plist=$2
+    launchctl bootout "gui/$UID/$label" >/dev/null 2>&1 || true
+    if launchctl bootstrap "gui/$UID" "$plist" >/dev/null 2>&1; then
+        say "Loaded $label"
+    elif [[ $label != com.churchmap.intake ]] && launchctl load -w "$plist" >/dev/null 2>&1; then
+        say "Loaded $label (legacy launchctl load)"
+    else
+        warn "could not load $label; run: launchctl bootstrap gui/$UID $plist"
+        return 1
+    fi
+}
+
+install_intake() {
+    local label=com.churchmap.intake
+    render "$APP_HOME/muse_handoff/mac/launchd/$label.plist.template" "$LAUNCH_DIR/$label.plist" &&
+        load_agent "$label" "$LAUNCH_DIR/$label.plist"
+}
+
+# Refresh just the logged-in Drive user's agent without restarting Postgres.
+if [[ ${1:-} == --intake-only ]]; then
+    launchctl print "gui/$UID" >/dev/null 2>&1 || die "Log in to the Mac GUI first"
+    mkdir -p "$LAUNCH_DIR" "$LOG_DIR" || die "Cannot create LaunchAgent directories"
+    install_intake || die "Cannot install the intake LaunchAgent"
+    exit 0
+fi
+
 if [[ ! $PG_USER =~ ^[a-z_][a-z0-9_]*$ || ! $PG_DB =~ ^[a-z_][a-z0-9_]*$ ]]; then
     die "ANALYTICS_PGUSER/ANALYTICS_PGDATABASE must be simple lower-case identifiers"
 fi
@@ -189,30 +228,6 @@ else
 fi
 
 # --- 5. LaunchAgents -------------------------------------------------------
-render() {
-    local template=$1 output=$2
-    sed -e "s|__APP_HOME__|$APP_HOME|g" \
-        -e "s|__HOME__|$HOME|g" \
-        -e "s|__PATH__|$PATH_VALUE|g" \
-        -e "s|__PG_DATA__|$PG_DIR|g" \
-        -e "s|__PG_BIN__|$PG_BIN|g" \
-        -e "s|__PG_PORT__|$PG_PORT|g" \
-        "$template" >"$output" || return 1
-    plutil -lint "$output" >/dev/null 2>&1 || return 1
-}
-
-load_agent() {
-    local label=$1 plist=$2
-    launchctl bootout "gui/$UID/$label" >/dev/null 2>&1 || true
-    if launchctl bootstrap "gui/$UID" "$plist" >/dev/null 2>&1; then
-        say "Loaded $label"
-    elif launchctl load -w "$plist" >/dev/null 2>&1; then
-        say "Loaded $label (legacy launchctl load)"
-    else
-        warn "could not load $label; run: launchctl bootstrap gui/$UID $plist"
-    fi
-}
-
 if render "$APP_HOME/muse_handoff/mac/launchd/com.churchmap.postgres.plist.template" \
         "$LAUNCH_DIR/com.churchmap.postgres.plist"; then
     load_agent "com.churchmap.postgres" "$LAUNCH_DIR/com.churchmap.postgres.plist"
@@ -220,12 +235,7 @@ else
     missing+=("com.churchmap.postgres.plist (template render or plutil failed)")
 fi
 
-if render "$APP_HOME/muse_handoff/mac/launchd/com.churchmap.intake.plist.template" \
-        "$LAUNCH_DIR/com.churchmap.intake.plist"; then
-    load_agent "com.churchmap.intake" "$LAUNCH_DIR/com.churchmap.intake.plist"
-else
-    missing+=("com.churchmap.intake.plist (template render or plutil failed)")
-fi
+install_intake || missing+=("com.churchmap.intake (render or GUI bootstrap failed)")
 
 if render "$APP_HOME/muse_handoff/mac/launchd/com.churchmap.caffeinate.plist.template" \
         "$LAUNCH_DIR/com.churchmap.caffeinate.plist"; then
