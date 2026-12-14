@@ -29,6 +29,13 @@ export default function Privacy() {
         with them. To limit spam, your connection&apos;s address is held in server memory for up to an hour
         and never saved. Your browser remembers for 30 days that you checked in at that church.
       </p>
+      <h2>Reports of wrong information</h2>
+      <p>
+        A report needs no sign-in. ChurchMap stores only the church, what you said was wrong, why, your
+        optional short note and the time. It does not store your IP address, browser or account with it.
+        To limit spam, your connection&apos;s address is held in server memory for up to an hour and never
+        saved. Reports are read by the site owner and are not shown publicly.
+      </p>
       <h2>Church information</h2>
       <p>
         Directory data comes from public records and public websites. Website-derived summaries are labeled
