@@ -2124,3 +2124,34 @@ a.verified-badge:focus-visible { outline: 2px solid var(--sienna); outline-offse
 .rating-more summary:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .kids-toggle { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--text-2); min-height: 44px; }
 .kids-toggle input { width: 18px; height: 18px; accent-color: var(--sienna); }
+/* ── After-visit check-in (#160) ─────────── */
+.visit-checkin .checkin-intro { margin: 0 0 0.75rem; font-size: 0.88rem; color: var(--text-2); }
+.checkin-form {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem 1.25rem 1.25rem;
+}
+.checkin-fact { border: 0; border-bottom: 1px solid var(--border); margin: 0; padding: 0.75rem 0; min-width: 0; }
+.checkin-fact:first-child { padding-top: 0.25rem; }
+.checkin-question { font-weight: 600; font-size: 0.92rem; color: var(--text); padding: 0; }
+.checkin-listed { margin: 0.25rem 0 0.5rem; font-size: 0.85rem; color: var(--text-2); overflow-wrap: anywhere; }
+.checkin-listed span { color: var(--text); }
+.checkin-choices { display: flex; gap: 0.5rem; }
+.checkin-choice {
+  min-width: 4.5rem;
+  min-height: 44px;
+  padding: 0.45rem 1rem;
+  border: 1.5px solid var(--border);
+  border-radius: 9999px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.checkin-choice:hover { border-color: var(--sienna-light); }
+.checkin-choice.active { background: var(--sienna); border-color: var(--sienna); color: white; }
+.checkin-tally { margin: 0.45rem 0 0; font-size: 0.78rem; color: var(--text-3); }
+.checkin-note { margin: 0.75rem 0 0.5rem; font-size: 0.8rem; color: var(--text-3); }
+.checkin-loading { font-size: 0.85rem; color: var(--text-3); }
+.checkin-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
