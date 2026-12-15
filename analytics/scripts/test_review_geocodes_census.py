@@ -35,6 +35,16 @@ class CensusReviewTests(unittest.TestCase):
         found=competing_ranges("1870 S Winchester Blvd","95008",names,ranges)
         self.assertEqual({r["range"]["TLID"] for r in found},{"selected","competitor"})
 
+    def test_range_proof_handles_intercardinal_directions_and_direction_named_streets(self):
+        names = {"nw": ["NW Main St"], "se": ["SE Main St"], "plain": ["Main St"]}
+        ranges = [dict(TLID=id, ZIP="97209", FROMHN="100", TOHN="198", SIDE="L") for id in names]
+        found = competing_ranges("100 NW Main St", "97209", names, ranges)
+        self.assertEqual({r["range"]["TLID"] for r in found}, {"nw", "se", "plain"})
+        # Direction-named streets ("West St") return no direction-stripped matches.
+        west_names = {"w": ["West St"], "e": ["East St"]}
+        west_ranges = [dict(TLID=id, ZIP="10006", FROMHN="100", TOHN="198", SIDE="L") for id in west_names]
+        self.assertEqual(competing_ranges("100 West St", "10006", west_names, west_ranges), [])
+
     def test_range_check_respects_zip_suffix_and_parity(self):
         names={"right":["Winchester Blvd"],"other_zip":["N Winchester Blvd"],
                "other_suffix":["S Winchester Ave"],"odd":["N Winchester Blvd"]}

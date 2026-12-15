@@ -28,8 +28,7 @@ import time
 import urllib.request
 
 from geocode_census import EXPORTS, FIELDS, classify, fetch, validate_clusters
-from geocode_census import STREET_DIRECTION, complete_street_key
-from muse_handoff.validate_returns import UNIT_WORDS, street_tokens
+from geocode_census import INTERCARDINAL, STREET_DIRECTION, complete_street_key, stated_directions
 from review_geocodes_census import EVIDENCE, census_table, competing_ranges
 
 from muse_handoff.dataless_io import allow_dataless_materialization
@@ -178,43 +177,19 @@ def county_tables(state_fips: str, county_fips: str, fetch_allowed: bool, cache:
     return cache[cache_key]
 
 
-# Intercardinal directions as street_tokens leaves them ("SW", "Southwest", "N.E." -> "ne").
-INTERCARDINAL = {"ne": "NE", "nw": "NW", "se": "SE", "sw": "SW",
-                 "northeast": "NE", "northwest": "NW", "southeast": "SE", "southwest": "SW"}
-
-
-def stated_directions(street: str) -> set[str]:
-    """Every direction the street states, before the name ("N Main St") or after the
-    suffix ("Main St S"), up to a unit word, intercardinals included ("Main St SW",
-    "North East Main St" = NE). street_key stops at the suffix, so it can't see a
-    post-direction."""
-    cardinal = set(STREET_DIRECTION.values())
-    toks, out, i = street_tokens(street)[1:], set(), 0
-    while i < len(toks) and toks[i] not in UNIT_WORDS:
-        tok, nxt = toks[i], toks[i + 1] if i + 1 < len(toks) else ""
-        if tok in INTERCARDINAL:
-            out.add(INTERCARDINAL[tok])
-        elif tok in ("n", "s") and nxt in ("e", "w"):  # "North East" tokenizes as n, e
-            out.add((tok + nxt).upper())
-            i += 1
-        elif tok in cardinal:
-            out.add(tok.upper())
-        i += 1
-    return out
-
-
 def prove_direction(entry: dict, raw: list[str], tables: tuple) -> tuple[bool, dict]:
     """The direction-only rule (assess_street, first applied in review_geocodes_census):
     Census's ZIP equals the input ZIP, and in the county's complete ranges the matched
     segment is the only one in that ZIP covering this house number for this street name
     in any direction. Then no competing N/S (E/W) segment exists."""
-    census_zip = raw[4].rsplit(",", 1)[-1].strip()
+    census_zip = raw[4].rsplit(",", 1)[-1].strip()[:5]
     input_zip = (entry["zip"] or "").strip()[:5]
+    zip_match = bool(input_zip) and census_zip == input_zip
     # competing_ranges compares numeric house numbers with TIGER's numeric ranges; a
     # "306A" can't be placed in a range that way, so it stays needs_review.
     house = (complete_street_key(entry["street"]) or ("",))[0]
     numeric = house.isdigit()
-    found = competing_ranges(entry["street"], input_zip, *tables[:2]) if census_zip == input_zip and numeric else []
+    found = competing_ranges(entry["street"], input_zip, *tables[:2]) if zip_match and numeric else []
     tlids = sorted({f["range"]["TLID"] for f in found})
     # Only a direction one side leaves out is settled here. "271 W Edmundson" against
     # "271 E EDMUNDSON" (or "100 N Main St" against "100 MAIN ST S") is two stated
@@ -222,7 +197,7 @@ def prove_direction(entry: dict, raw: list[str], tables: tuple) -> tuple[bool, d
     # doesn't say which. That stays a person's call.
     said, census = stated_directions(entry["street"]), stated_directions(raw[4].split(",")[0])
     contradicts = bool(said and census and said != census)
-    proven = census_zip == input_zip and numeric and tlids == [raw[6]] and not contradicts
+    proven = zip_match and numeric and tlids == [raw[6]] and not contradicts
     return proven, {"county": f"{raw[8]}{raw[9]}", "census_zip": census_zip, "input_zip": input_zip,
                     "house_number": house, "house_number_supported": numeric,
                     "input_direction": sorted(said), "census_direction": sorted(census), "contradicts": contradicts,

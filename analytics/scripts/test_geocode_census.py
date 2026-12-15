@@ -54,6 +54,50 @@ class CensusSafetyTests(unittest.TestCase):
         self.assertEqual(assess_street(matched, "1870 S Winchester Blvd")[0], "needs_review")
         self.assertEqual(assess_street(matched, "1870 S Winchester Blvd", direction_proven=True)[0], "ok")
 
+    def test_post_direction_contradiction_is_withheld(self):
+        # street_key stops at the suffix, so NW vs SE or N vs S after Ave/St must not slip through.
+        for matched, street in (
+            ("1600 PENNSYLVANIA AVE SE, WASHINGTON, DC, 20003", "1600 Pennsylvania Ave NW"),
+            ("100 MAIN ST S, MINNEAPOLIS, MN, 55401", "100 Main St N"),
+            ("100 MAIN ST S, TRACY, CA, 95376", "100 N Main St"),
+        ):
+            with self.subTest(matched=matched, street=street):
+                status, note = assess_street(matched, street)
+                self.assertEqual(status, "needs_review")
+                self.assertIn("Direction contradiction", note)
+
+    def test_post_direction_omission_requires_range_proof(self):
+        for matched, street in (
+            ("100 MAIN ST, WASHINGTON, DC, 20001", "100 Main St NW"),
+            ("100 MAIN ST NW, WASHINGTON, DC, 20001", "100 Main St"),
+            ("100 MAIN ST, PORTLAND, OR, 97201", "100 NW Main St"),
+            ("100 NW MAIN ST, PORTLAND, OR, 97201", "100 Main St"),
+        ):
+            with self.subTest(matched=matched, street=street):
+                status, note = assess_street(matched, street)
+                self.assertEqual(status, "needs_review")
+                self.assertIn("Direction-only difference", note)
+                self.assertEqual(assess_street(matched, street, direction_proven=True)[0], "ok")
+
+    def test_matching_post_direction_and_direction_named_streets(self):
+        self.assertEqual(
+            assess_street("1600 PENNSYLVANIA AVE NW, WASHINGTON, DC, 20006", "1600 Pennsylvania Ave NW")[0],
+            "ok",
+        )
+        self.assertEqual(assess_street("100 WEST ST, NEW YORK, NY, 10006", "100 West St")[0], "ok")
+        # Direction word IS the street name: West St vs East St is a different street, not direction-only.
+        self.assertEqual(assess_street("100 EAST ST, NEW YORK, NY, 10006", "100 West St")[0], "failed")
+
+    def test_blank_city_and_whitespace_zip_fail_closed(self):
+        row = source(city="", zip="   ")
+        out = accepted(row, response(address="137 DEMPSEY RD, MILPITAS, CA, 95035"))
+        self.assertEqual(out["status"], "needs_review")
+        self.assertIn("city is missing", out["notes"])
+        # Malformed matched address with no city must not match a blank input city.
+        out_malformed = accepted(source(city="", zip=""), response(address="137 DEMPSEY RD"))
+        self.assertEqual(out_malformed["status"], "needs_review")
+        self.assertIn("city is missing", out_malformed["notes"])
+
     def test_shared_validator_handles_name_abbreviations(self):
         self.assertEqual(assess_street("10 ST LAWRENCE AVE, TEST CITY, CA", "10 Saint Lawrence Avenue")[0], "ok")
 
