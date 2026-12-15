@@ -147,3 +147,11 @@ def test_host_and_facebook_normalisation():
     assert q.host_of("") == ""
     assert q.is_facebook("https://m.facebook.com/x")
     assert not q.is_facebook("https://notfacebook.com/x")
+
+
+def test_find_note_uses_the_v39_discovery_sources():
+    note = q.FIND_NOTE
+    assert "web search" in note and "denomination locators" in note and "IRS EO BMF" in note
+    assert "churchfinder.com" in note and "church.oursweb.net" in note
+    assert "must not be used" in note
+    assert "directory sweep" not in note

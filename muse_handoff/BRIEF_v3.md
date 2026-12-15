@@ -2,6 +2,11 @@
 
 **This file replaces `BRIEF_v2.md` and `BRIEF_FB_pass.md`.** It holds every rule in one place. Rules that are new in v3 are marked **[v3]**.
 
+> **v3.9 (2026-12-15). Discovery sources.** Marked **[v3.9]**:
+> - **churchfinder.com and church.oursweb.net must not be used.** Do not open them to find congregations, and never cite them as a source.
+> - Discovery uses **web search**, **denomination locators** (S3), and **IRS EO BMF leads** (the public Exempt Organizations Business Master File; a filing address is a lead only, never the church's address unless the church's own source states it).
+> - D12 records the sources searched and counts per city in `run_log.md`; the old directory-sweep lines and `U` requirement no longer apply.
+>
 > **v3.8 (2026-12-12, owner decisions from Muse's capacity answer in issue #145 §2 and §4).** Marked **[v3.8]**:
 > - **Facebook is optional in pass one, and now it has its own queue.** A row whose only remaining evidence would be its Facebook Page is **not** unresolved-final: write `facebook lead` in `notes` and keep `status = unresolved`. We route those rows to a targeted second pass. Any Page fact you do report still follows F1–F6 (A2 stays optional).
 > - **A search extract of the exact URL can be cited.** Text your search tool read from the **exact cited page** is accepted when our re-check finds the excerpt on that URL, because the checker is the gate (`recheck_sources.py`). Disclose it per row in `notes`: `excerpt read from search extract of <url>`. We count those rows on intake. A search-results title, another site's snippet, a paraphrase, or a page you did not fetch is still not a source (N9 applies).
@@ -13,10 +18,10 @@
 > - Facebook facts you do report follow F1–F6 as before; Facebook activity we already have expires 12 months after its post date.
 > - Church directories stay locate-only (S5).
 >
-> **v3.6 (2026-10-28, after WP-0042). Finish the directory sweep; applies to WP-0042's fix and from WP-0043.** Marked **[v3.6]**:
-> - In WP-0042, the churchfinder pages of 18 cities listed about 250 congregations. 2 were already known, and 23 were reported: about one per city. The other listings were never researched. **A6 is about the quality of each row. It is never a reason to leave directory listings unresearched.** Below a city's cap, research every new listing (D12) and report it, as `unresolved` if nothing dated turns up.
-> - Read **every page** of a directory's results. A count of exactly 20 is usually only the first page.
-> - Each sweep line now ends with `unresearched U` for each directory (D12). Our intake rejects a package with `U` above 0 unless that line also says `cap reached`, or `DONE.md` says `partial: yes` because you were rate-limited or out of time (README step 4); then we queue the rest.
+> **v3.6 (2026-10-28, after WP-0042). Finish research on every lead; applies from WP-0043.** Marked **[v3.6]**:
+> - In WP-0042, the locator pages of 18 cities listed about 250 congregations. 2 were already known, and 23 were reported: about one per city. The other leads were never researched. **A6 is about the quality of each row. It is never a reason to leave leads unresearched.** Below a city's cap, research every new lead (D12) and report it, as `unresolved` if nothing dated turns up.
+> - Read **every page** of a locator's results. A count of exactly 20 is usually only the first page. (The multi-church directory sites later banned in v3.9 are not an exception.)
+> - Report per city the sources searched and what remains unresearched; if you were rate-limited or out of time, deliver what is finished with `partial: yes` in `DONE.md` (README step 4) and list the rest: we queue it.
 >
 > **v3.5 (2026-10-25, after WP-0033). Cite what our checker can read; applies from WP-0034.** Marked **[v3.5]**:
 > - In WP-0031–0033, 111 of 213 `active` rows still failed our re-check. The quote must be **text a reader sees on the page**: not a metadata timestamp (`Published: 2026-09-18T19:18:23+00:00` is JSON-LD, not page text), and not a homepage item that will rotate off by the time we check. Cite the event, post, sermon or bulletin page itself (A3).
@@ -24,10 +29,7 @@
 > - Facebook evidence (F6): the excerpt is the date as Facebook shows it plus **the post's own words**; never a date joined to the Page's Intro. A post whose own text contradicts the year (e.g. "Friday, October 31st" in 2026, when Oct 31 is a Saturday) does not establish the year.
 > - A fact stated only in a source older than 12 months (e.g. a 2022 post announcing classes) is not current: leave it blank and say so in `notes`.
 >
-> **v3.4 (2026-10-22, after WP-0019). Sweep the church directories; applies from WP-0020.** Marked **[v3.4]**:
-> - Discovery now starts from the multi-church directories (S5): the churchfinder.com city page and the church.oursweb.net search for every city in the package. Web search alone missed many congregations in big cities.
-> - A congregation found there has `found_via = church_directory`, with the listing URL in `notes` as `lead: <url>`. Directories are locate-only: every fact still comes from S1–S3, and section A still applies.
-> - `run_log.md` reports the sweep per city (D12). Our intake rejects a discovery package whose run log has no sweep.
+> **v3.4 (2026-10-22, after WP-0019).** Marked **[v3.4]**. Superseded by v3.9: discovery no longer starts from multi-church directories; see D12 for the current sources.
 >
 > **v3.3 (2026-10-21, after WP-0010). Search deeper; applies from WP-0011.** Marked **[v3.3]**:
 > - Reading the homepage is not enough. Before a row may be `unresolved`, or a fact left blank, you must search the pages where churches put dates and details: events, news, sermons, bulletins, and the church's Facebook Page (A1–A6).
@@ -92,13 +94,9 @@ Rules for this task:
 
 - **S1.** The congregation's own website.
 - **S2.** The congregation's own Facebook Page (rules F1–F5).
-- **S3.** Denomination or diocese directory page, including the directory pages of Chinese church associations and networks.
+- **S3.** Denomination or diocese directory page, including the directory pages of Chinese church associations and networks. A denomination locator is a discovery source as well as a fact source for the facts it states.
 - **S4.** Another official listing (government, nonprofit registry).
-- **[v3.4] S5. Church directories** list many congregations at once. They are **locate-only**, like map sites: use them to find congregations, never cite them as `<group>_source_url` or quote them in an excerpt. A detail seen there (an address, a time) goes in `notes` as a lead until the church's own source states it.
-  - **churchfinder.com:** one page per city, `https://www.churchfinder.com/churches/ca/<city>` (for example `/churches/ca/sacramento`; multi-word cities use hyphens, `/churches/ca/san-jose`). Open every page of the city's list. Its `/search/` path is closed to robots (N4): use the city pages.
-  - **church.oursweb.net (華人教會名錄):** search by city or address, and by the city's Chinese name if it has one (for example 洛杉磯, 舊金山, 聖荷西). Its `/html/` path is closed to robots.
-  - **church.org "Find a Church"** (`app.church.org/find-a-church`) works only with JavaScript. Use it if you can render pages; otherwise say so once in `run_log.md`.
-  - Other directories you meet (a denomination's finder is S3, not S5) may be used the same way.
+- **[v3.9] S5. Locator sites** (web search results, maps/places sites, and any other directory you meet) are **locate-only**, like map sites: use them only to find S1–S4, never cite them as `<group>_source_url` or quote them in an excerpt. A detail seen there (an address, a time) goes in `notes` as a lead until the church's own source states it. **Do not use churchfinder.com or church.oursweb.net for any purpose; these two sites must not be used.** IRS EO BMF records (S4) are also leads only: treat the filing address as a lead, never as where the congregation meets unless an S1–S3 source says so.
 
 **Using the sources:**
 - **Locate-only.** The following may be used to find S1–S4, but never as a fact source or excerpt:
@@ -131,7 +129,7 @@ Every row, discovery or verification, goes through this search. It is required, 
   `activity checked: events=<url|none>; news=<url|none>; sermons=<url|none>; bulletin=<url|none>; newest date seen=<date|none>`
   **[v3.7]** Add `facebook=<url|none>` when you opened Facebook. The validator rejects an `unresolved` row without the line, or with any of the four site keys missing.
 - **A5. The same pages fill missing facts.** Before leaving the address, service times, or children's program blank, look on the visit/contact page, the bulletin masthead, the Facebook About section and pinned posts, and the kids/family ministry page. An address seen only on a map or directory site is a lead (S rules): use it to find the church's own statement of it.
-- **A6. Depth over count.** The per-city caps are maximums, not targets. One row with dated activity, an address, and service times is worth more than three rows with only a name and a homepage. Budget about 8 minutes per discovered congregation. **[v3.6]** Depth applies to each row you research. It does not let you stop below the cap: every new directory listing is researched (D12).
+- **A6. Depth over count.** The per-city caps are maximums, not targets. One row with dated activity, an address, and service times is worth more than three rows with only a name and a homepage. Budget about 8 minutes per discovered congregation. **[v3.6]** Depth applies to each row you research. It does not let you stop below the cap: every new lead is researched (D12).
 
 ## Facebook (F)
 
@@ -162,14 +160,13 @@ Every row, discovery or verification, goes through this search. It is required, 
 - **D8.** Time box: about 10 minutes per verification row. For discovery, stop at the per-city cap. **[v3.3]** About 8 minutes per discovered congregation (A6); the caps are maximums.
 - **D9.** Before reporting done, re-open each output file from disk. List each file's path, row count, and sha256 in the run log.
 - **[v3.2] D11.** A `candidate_ref` is permanent once delivered. If a row is merged or removed, leave its ref unused and say so in the run log. In round 4, CN-038 to CN-040 were renumbered after a merge, which breaks every reference to them.
-- **[v3.4] D12. Directory sweep (discovery packages).** For every city in the package, before web search:
-  1. go through the churchfinder.com city list and the church.oursweb.net results for that city, **every page of them [v3.6]**;
-  2. compare each listed congregation with `known_congregations.csv` and your own rows (D4); skip the known ones;
-  3. research every new one as section A requires, until the city's cap is reached. A listing is not evidence that the church meets today: closed and moved churches stay listed for years.
+- **[v3.9] D12. Discovery sources (discovery packages).** For every city in the package:
+  1. Use **web search**, **denomination locators** (S3), and **IRS EO BMF leads** (S4) to find Christian congregations that meet there. These are leads: a listing, a map pin, or an IRS filing address is not evidence that the church meets today.
+  2. Compare each lead with `known_congregations.csv` and your own rows (D4); skip the known ones.
+  3. Research every new lead as section A requires, until the city's cap is reached. Closed and moved churches stay listed for years, so check the church's own source.
+  4. **Do not use churchfinder.com or church.oursweb.net. These two sites must not be used to find churches, and their listings must not be cited as sources.**
 
-  Then search the web for what the directories missed. In `run_log.md`, report per city one line per directory: `<city> — churchfinder: listed N, already known K, reported R, unresearched U; oursweb: listed N, already known K, reported R, unresearched U` (and `cap reached` when it stopped you).
-
-  **[v3.6]** `U` counts the new listings you did not research. Some listings are researched and then left out, because they are a duplicate listing, in another city, not a congregation, or closed. Those don't count in `U`; name them in the prose under the sweep. `U` must be 0 unless the line says `cap reached`, and our intake rejects the package otherwise. If you were rate-limited or ran out of time, deliver what is finished with `partial: yes` in `DONE.md` (README step 4) and keep the true `U`: we queue the rest.
+  In `run_log.md`, report per city the sources you searched (web search, denomination locators, IRS EO BMF leads), the counts of new leads found and reported, blocked sites, and hard rows. If you were rate-limited or ran out of time, deliver what is finished with `partial: yes` in `DONE.md` (README step 4) and list the rest in `run_log.md`: we queue it.
 - **[v3] D10.** Use the **USPS city name** that matches the ZIP (e.g. "Los Altos" for a Loyola address in 94024). The ZIP must belong to that city.
 
 ## Do not (N)
@@ -235,7 +232,7 @@ Definitions unchanged from v2:
 | `service_times_verbatim`, `service_languages` + service companions | **[v3.2]** `service_excerpt` must contain the times. If the languages are stated in a different place on the same page, join both verbatim pieces with ` … ` (for example `Sunday Worship 10:00 AM … English · 中文 · 한국어`). Times without a time in the excerpt are not published. Languages only as stated. **[v3.1]** Use English names joined by `;` with no spaces, e.g. `Mandarin;Cantonese;English` (`Chinese` only when the source doesn't say which). |
 | `kids_program_verbatim` + kids companions | As in results |
 | `possible_match_id`, `match_note` | `known_id` from the known list if it may be the same congregation, and why |
-| `found_via` | `fb_page_search`, `fb_group_lead`, `web_search`, `denomination_directory`, `host_church_site`, **[v3.4]** `church_directory` (S5; listing URL in `notes`) |
+| `found_via` | `fb_page_search`, `fb_group_lead`, `web_search`, `denomination_directory`, `host_church_site`, **[v3.9]** `irs_bmf_lead` (IRS EO BMF lead; filing address is only a lead) |
 | `match_confidence` | Identity confidence, defined as in results |
 | `notes`, `checked_at`, `minutes_spent` | As in results |
 

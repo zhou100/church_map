@@ -57,6 +57,10 @@ def test_national_candidates_accept_valid_usps_states_and_reject_invalid():
     assert errors({"state": "", "zip": "60601", "city": "Chicago"}, state="ANY") == []
 
 
+def test_irs_bmf_lead_is_an_allowed_found_via():
+    assert "irs_bmf_lead" in vr.ENUMS["found_via"]
+
+
 def test_main_accepts_non_ca_candidates_in_all_batch_and_enforces_state_flag(tmp_path):
     cand = tmp_path / "new_candidates.csv"
     cols = [

@@ -35,7 +35,8 @@ ACTIVITY_LINE_RE = re.compile(r"activity checked:(.*)", re.I)
 DATE_RE = re.compile(r"(?<!\d)20\d\d(?!\d)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?!\d)"
                      r"|(?<!\d)\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)|(?<!\d)\d{1,2}/\d{1,2}(?!\d)"
                      r"|\d{1,2}\s*月\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}", re.I)
-# Brief v3.4 S5: multi-church directories are locate-only, never a fact's source.
+# Brief v3.9 S5: locator sites (including the two forbidden multi-church directories)
+# are locate-only, never a fact's source.
 DIRECTORY_HOSTS = ("churchfinder.com", "oursweb.net", "church.org")
 LEAD_URL_RE = re.compile(r"lead:\s*https?://", re.I)
 
@@ -98,7 +99,7 @@ ENUMS = {
     "pin_check": {"matches", "off", "unknown"},
     "match_confidence": {"high", "medium", "low"},
     "found_via": {"fb_page_search", "fb_group_lead", "web_search", "denomination_directory", "host_church_site",
-                  "church_directory"},
+                  "church_directory", "irs_bmf_lead"},
 }
 
 # ZIPs -> USPS city names for San Mateo County and the South Bay (a ZIP may serve several).

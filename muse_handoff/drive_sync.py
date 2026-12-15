@@ -337,13 +337,13 @@ def known_congregations(state: str, cities: list[str], db: Path, seeds: Path) ->
 
 DISCOVERY_TASK = """# {wp_id} — find congregations: {title}
 
-**Rules:** `reference/BRIEF_v3.md` (v3.8) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
+**Rules:** `reference/BRIEF_v3.md` (v3.9) applies in full. How to pick up and deliver: `README_FOR_MUSE.md`.
 
 ## What
 
 Find Christian congregations that meet in the cities below and are **not** in `known_congregations.csv`. **A row we can use has dated activity within 12 months, an address, and a way to reach the church.** Search each one as brief section A requires (events, news, sermons, bulletin; Facebook when it helps) before marking it `unresolved` or leaving a fact blank. The caps are maximums, not targets.
 
-- **Start from the church directories (S5, D12):** for every city, go through the churchfinder.com city page and the church.oursweb.net results (**every page**), skip the congregations already known, and research **every** new one (section A) until the city's cap is reached; depth (A6) never means stopping below it. Then search the web for what they missed. Directory finds have `found_via = church_directory` and `lead: <listing URL>` in `notes`; never cite a directory as a source.
+- **Find candidates from web search, denomination locators, and IRS EO BMF leads (S3, S4, D12):** for every city, search the web and its denomination locators, and check IRS Exempt Organizations Business Master File (EO BMF) leads (**every page** of a locator you use). Skip the congregations already known, and research **every** new lead (section A) until the city's cap is reached; depth (A6) never means stopping below it. IRS filing addresses are leads only, never the church's address unless the church's own source says so. Use `found_via = web_search`, `denomination_directory`, or `irs_bmf_lead`, with the listing URL in `notes` as `lead: <url>`; never cite a directory or IRS filing as a source. **Do not use churchfinder.com or church.oursweb.net. These two sites must not be used.**
 - Report every language the church states (N5).
 - De-duplicate by name **and** by address (D4), against `known_congregations.csv` and against your own rows. A known congregation is worth a row only if you add language, service, or children's facts; then set `possible_match_id` to its `known_id`.
 - Facts come from the congregation's own site or Page (S1/S2) or its denomination (S3); never from another congregation's site.
@@ -365,7 +365,7 @@ Find Christian congregations that meet in the cities below and are **not** in `k
 | File | Contents |
 |---|---|
 | `new_candidates.csv` | `new_candidates_TEMPLATE_v3.csv` columns; `task = {task}`; `candidate_ref` `{task}-001`, `{task}-002`, … |
-| `run_log.md` | D9 manifest; **the directory sweep per city (D12): `<city> — churchfinder: listed N, already known K, reported R, unresearched U; oursweb: listed N, already known K, reported R, unresearched U`**, with `U` = 0 unless the line says `cap reached`; other sources searched per city; counts per city (found, already known, with kids program, by stated language, Facebook-only); blocked sites; hard rows |
+| `run_log.md` | D9 manifest; **per city, the discovery sources searched (web search, denomination locators, IRS EO BMF leads), new leads found and reported, and what remains unresearched (D12)**; counts per city (found, already known, with kids program, by stated language, Facebook-only); blocked sites; hard rows |
 | `DONE.md` | written last; see `README_FOR_MUSE.md` |
 
 ## Check before delivering
@@ -887,9 +887,7 @@ def cmd_new_recheck(args) -> int:
     return 0
 
 
-SWEEP_FROM = 20  # brief v3.4 D12 (directory sweep) applies to discovery packages from WP-0020
-SWEEP_LINE = ("<city> — churchfinder: listed N, already known K, reported R, unresearched U; "
-              "oursweb: listed N, already known K, reported R, unresearched U")
+SWEEP_FROM = 20  # brief D12 discovery run log applies to discovery packages from WP-0020
 
 
 def is_discovery(wp_id: str) -> bool:
@@ -899,133 +897,11 @@ def is_discovery(wp_id: str) -> bool:
 
 
 def check_sweep(run_log: Path) -> str:
-    """What the run log is missing of the D12 sweep report ("" when complete)."""
+    """Whether a discovery package has its D12 run log ("" when present)."""
     if not _retry_fs(run_log.exists):
         return "run_log.md is missing"
-    text = _retry_fs(run_log.read_text, encoding="utf-8", errors="replace").lower()
-    gone = [d for d in DIRECTORIES if d not in text]
-    return f"no '{' / '.join(gone)}' sweep report" if gone else ""
-
-
-# Owner decisions to take a package whose rows pass but whose run log reports the D12 sweep
-# in its own format (tables, slashes) or leaves listings owed: we read the sweep ourselves
-# instead of sending it back. Rows are still validated and re-checked as usual.
-SWEEP_ACCEPTED = HANDOFF / "sweep_accepted.csv"
-
-
-def sweep_accepted() -> dict[str, dict]:
-    return {r["wp_id"]: r for r in read_csv(SWEEP_ACCEPTED)} if SWEEP_ACCEPTED.exists() else {}
-
-
-UNRESEARCHED_FROM = 42  # brief v3.6: WP-0042 left ~230 listings unresearched under its caps
-# The sweep is read in whatever layout Muse writes it (owner, 2026-11-03): only the counts
-# can send a package back. WP-0044–0048 wrapped bullets, wrote "churchfinder 20 / known 3 /
-# reported 5", or used tables with a "listed / known / reported / U" cell per directory.
-DIRECTORIES = ("churchfinder", "oursweb")
-DIRECTORY_RE = re.compile(r"churchfinder|oursweb", re.I)
-CAPPED_RE = re.compile(r"\bcap\s+(?:reached|met)\b", re.I)
-FIELD_RES = {"unique": re.compile(r"(\d+)\s+unique", re.I),
-             "listed": re.compile(r"(?:listed|^\W*(?:churchfinder|oursweb)(?:\.\w+)?\W*)\s*(\d+)", re.I),
-             "known": re.compile(r"known\s+(\d+)", re.I),
-             "reported": re.compile(r"reported\S*\s+(\d+)", re.I),
-             "unresearched": re.compile(r"unresearched\s+(\d+)", re.I)}
-
-
-def _split_outside_parens(s: str, sep: str) -> list[str]:
-    parts, depth, cur = [], 0, ""
-    for ch in s:
-        depth += (ch == "(") - (ch == ")")
-        if ch == sep and depth <= 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += ch
-    return parts + [cur]
-
-
-def _sweep_items(text: str) -> list[str]:
-    """One string per entry: a line plus its indented continuation lines, or a table row."""
-    items: list[str] = []
-    for line in text.splitlines():
-        if items and line[:1].isspace() and line.strip() and not line.lstrip().startswith(("-", "*", "|")) \
-                and not items[-1].startswith("|"):
-            items[-1] += " " + line.strip()
-        else:
-            items.append(line.strip())
-    return [i for i in items if i]
-
-
-def _counts(cells: list[str], fields: list[str]) -> dict[str, int]:
-    out = {}
-    for cell, field in zip(cells, fields):
-        m = re.match(r"\s*(\d+)", cell)
-        if m and field:
-            out[field] = int(m.group(1))
-    return out
-
-
-def read_sweep(run_log: Path) -> list[tuple[str, str, dict[str, int], bool]]:
-    """(entry, directory, counts, capped) for every directory segment that reports a count;
-    counts is empty where the segment names the directory but no count could be read."""
-    out, header = [], None
-    for item in _sweep_items(_retry_fs(run_log.read_text, encoding="utf-8", errors="replace")):
-        capped = bool(CAPPED_RE.search(item))
-        if item.startswith("|"):
-            cells = _split_outside_parens(item.strip("|"), "|")
-            if any(DIRECTORY_RE.search(c) for c in cells) and not any(re.search(r"\d", c) for c in cells):
-                header, d = [], None
-                for c in cells:
-                    fields = [next((f for f in ("listed", "known", "reported") if f in p.lower()),
-                                   "unresearched" if p.strip().lower() in ("u", "unresearched") else None)
-                              for p in _split_outside_parens(c, "/")]
-                    m = DIRECTORY_RE.search(c)
-                    # A column like "already known" after "churchfinder listed" belongs to churchfinder.
-                    d = m.group(0).lower() if m else (d if any(fields) else None)
-                    header.append((d, fields))
-            elif header and len(cells) == len(header) and not set(item) <= set("|-: "):
-                per_dir: dict[str, dict[str, int]] = {}
-                for cell, (d, fields) in zip(cells, header):
-                    if d:
-                        parts = _split_outside_parens(cell, "/")
-                        per_dir.setdefault(d, {}).update(_counts(parts, fields) if len(parts) == len(fields) else {})
-                out += [(item, d, c, capped) for d, c in per_dir.items()]
-            continue
-        header = None
-        marks = list(DIRECTORY_RE.finditer(item))
-        for i, m in enumerate(marks):
-            seg = item[m.start(): marks[i + 1].start() if i + 1 < len(marks) else len(item)]
-            counts = {f: int(x.group(1)) for f, r in FIELD_RES.items() if (x := r.search(seg))}
-            if "unique" in counts:
-                counts["listed"] = counts.pop("unique")
-            # Prose that names a directory in passing ("1846 Logan Ave per churchfinder") is not a count.
-            if counts.keys() & {"listed", "unresearched"}:
-                out.append((item, m.group(0).lower(), counts, capped))
-    return out
-
-
-def unread_sweep(run_log: Path) -> list[str]:
-    """Directory segments with no stated U, for us to read: listed − known − reported is shown
-    where it can be computed, but it never sends a package back (WP-0044's supplement table
-    stated U = 0 where its earlier lines, without reported-new, computed 12)."""
-    out = []
-    for item, d, c, capped in read_sweep(run_log):
-        if "unresearched" in c or capped:
-            continue
-        if {"listed", "known", "reported"} <= c.keys():
-            u = c["listed"] - c["known"] - c["reported"]
-            if u > 0:
-                out.append(f"{d} ~{u} unresearched (listed − known − reported): `{item}`")
-        else:
-            out.append(f"{d} counts not readable: `{item}`")
-    return out
-
-
-def check_unresearched(run_log: Path) -> list[str]:
-    """One problem per directory segment that states `unresearched U` > 0 on an entry that
-    doesn't say `cap reached` (brief D12, v3.6). Content, not layout: an entry without a
-    stated U is noted for us (unread_sweep), not sent back."""
-    return [f"- `{item}`: {d} unresearched {c['unresearched']}, cap not reached"
-            for item, d, c, capped in read_sweep(run_log) if c.get("unresearched") and not capped]
+    text = _retry_fs(run_log.read_text, encoding="utf-8", errors="replace").strip()
+    return "" if text else "run_log.md is empty"
 
 
 def page_key(url: str | None) -> str:
@@ -1252,25 +1128,12 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
         errs = check_leads(wp_id, stage / f"lead_outcomes_{tag}.csv", cands if cands.exists() else None)
         if errs:
             problems.append("## `lead_outcomes.csv`\n\n```\n" + "\n".join(errs) + "\n```\n")
-    accepted = sweep_accepted().get(wp_id)
-    if accepted and is_discovery(wp_id):
-        notes.append(f"D12 sweep report accepted in-house {accepted['decided_at']}; owed listings stay in run_log")
-    elif is_discovery(wp_id) and int(wp_id[3:]) >= SWEEP_FROM:
+    if is_discovery(wp_id) and int(wp_id[3:]) >= SWEEP_FROM:
         missing = check_sweep(wp_dir / "run_log.md")
         if missing:
-            problems.append(f"## `run_log.md`\n\nNo directory sweep (brief D12): {missing}. Report, per city, "
-                            f"`{SWEEP_LINE}`.\n")
-        elif int(wp_id[3:]) >= UNRESEARCHED_FROM:
-            left = check_unresearched(wp_dir / "run_log.md")
-            unread = unread_sweep(wp_dir / "run_log.md")
-            if unread:
-                notes.append(f"{len(unread)} sweep segment(s) without a stated U; read run_log in-house")
-            if left and partial:  # README step 4: deliver what is finished; we queue the rest
-                notes.append(f"{len(left)} sweep segment(s) with listings unresearched; queue them")
-            elif left:
-                problems.append("## `run_log.md`\n\nDirectory listings left unresearched below the cap (brief D12, "
-                                "A6, v3.6). Research them and report each one (as `unresolved` if nothing dated "
-                                "turns up), or end the line with `cap reached`:\n\n" + "\n".join(left) + "\n")
+            problems.append(f"## `run_log.md`\n\nMissing discovery run log (brief D12): {missing}. Report, per "
+                            "city, the sources searched (web search, denomination locators, IRS EO BMF leads), "
+                            "new leads found and reported, and what remains unresearched.\n")
     if (OUTBOX / wp_id / "recheck_input.csv").exists() and "new_candidates.csv" not in outputs:
         problems.append("## `new_candidates.csv`\n\nMissing: this package asks for one row per input `candidate_ref`.\n")
     elif (OUTBOX / wp_id / "recheck_input.csv").exists():
