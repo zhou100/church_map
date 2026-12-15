@@ -231,6 +231,28 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   color: var(--text-3);
 }
 .empty-state p { margin: 0.4rem 0; font-size: 0.85rem; }
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+}
+.empty-reset-btn {
+  min-height: 40px;
+  padding: 0.45rem 1rem;
+  border: 1.5px solid var(--sienna);
+  border-radius: 9999px;
+  background: var(--sienna);
+  color: #fff;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.empty-reset-btn:hover { background: var(--sienna-dark); border-color: var(--sienna-dark); }
+.empty-reset-btn:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 
 /* ── ChurchCard ──────────────────────────── */
 .church-card {
@@ -409,9 +431,38 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   color: var(--text);
 }
 .detail-header .denom { color: var(--text-2); font-size: 0.9rem; margin: 0 0 0.3rem; }
-.detail-header .address { color: var(--text-3); font-size: 0.85rem; margin: 0 0 0.3rem; }
-.detail-header .service-times { color: var(--text-3); font-size: 0.85rem; margin: 0 0 0.75rem; }
-.detail-header .service-times { display: flex; align-items: center; gap: 0.3rem; }
+.detail-header .address { color: var(--text-2); font-size: 0.88rem; margin: 0; }
+.detail-header .service-times { color: var(--text-2); font-size: 0.88rem; margin: 0; display: flex; align-items: center; gap: 0.3rem; }
+.visit-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin: 0.35rem 0 0.75rem;
+}
+.visit-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+.visit-detail-unknown {
+  color: var(--text-3) !important;
+  font-style: italic;
+}
+.visit-detail-unmapped {
+  margin: 0;
+  font-size: 0.82rem;
+}
+.visit-fact-source {
+  font-size: 0.76rem;
+  color: var(--text-3);
+}
+.visit-fact-source a {
+  color: var(--sienna);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.visit-fact-source a:hover { color: var(--sienna-dark); }
 .detail-header .meta { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .detail-header .meta-empty { gap: 0.5rem; }
 

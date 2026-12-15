@@ -252,7 +252,7 @@ export default function Search() {
       const you = Number.isFinite(location.lat) && Number.isFinite(location.lon) ? { lat: location.lat, lon: location.lon } : null
       startQuery({ scope: { kind: 'city', city: location.city, state: location.state, centerSource: you ? 'you' : 'city' }, sort: null, you })
     } catch (err) {
-      if (op === scopeOp.current) setScopeError(err.message)
+      if (op === scopeOp.current) setScopeError(`${err.message}. Type a city instead.`)
     } finally {
       setLocating(false)
     }
@@ -285,6 +285,23 @@ export default function Search() {
 
   function chooseSort(next) {
     if (next !== sort) startQuery({ ...query, sort: next })
+  }
+
+  function resetFilters() {
+    if (hasPreferences(prefs)) updatePrefs(EMPTY_PREFERENCES)
+    if (!query) return
+    if (query.scope.kind === 'nearby') {
+      startQuery({
+        ...query,
+        scope: {
+          kind: 'city', city: query.scope.city, state: query.scope.state,
+          centerSource: query.you ? 'you' : 'city',
+        },
+        sort: null,
+      })
+    } else if (query.sort != null) {
+      startQuery({ ...query, sort: null })
+    }
   }
 
   // Stable for the memoized cards; the ref tells it whether the list (not
@@ -322,10 +339,12 @@ export default function Search() {
         + (unmappedCount ? ` · ${unmappedCount} in ${scope.city} without a location` : '')
       : scope ? `churches listed in ${scope.city}, ${scope.state}` : ''
   const otherSort = scope?.kind === 'name' ? { key: 'relevance', label: 'Best match' } : { key: 'distance', label: 'Nearest' }
+  const hasActiveFilters = hasPreferences(prefs) || scope?.kind === 'nearby' || query?.sort != null
   // "For you": the server ranked the whole scope, so if the first rows hold
   // no match, nothing later does either. Nearest first: until the last page,
-  // the sentence speaks only of the churches nearest the origin.
-  const zeroMatch = settled && isLocation && (forYou || scope.kind === 'city')
+  // the sentence speaks only of the churches nearest the origin. Never show
+  // "good places to start" when there are zero results at all.
+  const zeroMatch = settled && rows.length > 0 && isLocation && (forYou || scope.kind === 'city')
     ? zeroMatchSentence(rows, prefs, {
       city: radiusMiles != null ? `this ${radiusMiles}-mile area` : scope.city,
       limit: results.hasMore ? rows.length : rows.length + 1,
@@ -458,7 +477,7 @@ export default function Search() {
             </div>
           </div>
         )}
-        {scopeError && <p className="error-msg">{scopeError}</p>}
+        {scopeError && <p className="error-msg" role="alert">{scopeError}</p>}
         {results.status === 'error' && (
           <p className="error-msg">{results.error} <button type="button" className="retry-btn" onClick={() => setAttempt(n => n + 1)}>Try again</button></p>
         )}
@@ -532,7 +551,14 @@ export default function Search() {
                   languageChips={cityLanguageChips(rows, prefs.languages)}
                   phoneMediaQuery="(max-width: 839px)"
                 />
-                {zeroMatch && <p className="search-fit-nomatch">{zeroMatch}</p>}
+                {zeroMatch && (
+                  <p className="search-fit-nomatch">
+                    {zeroMatch}{' '}
+                    <button type="button" className="link-btn" onClick={() => updatePrefs(EMPTY_PREFERENCES)}>
+                      Reset filters
+                    </button>
+                  </p>
+                )}
                 {/* Above the list, fixed height: credits the OSM-derived cards
                     without depending on reaching the end of an infinite list. */}
                 <OsmDataNotice />
@@ -544,6 +570,18 @@ export default function Search() {
                       : radiusMiles != null
                         ? <><p>No mapped churches within {radiusMiles} miles of {originLabel(query)}.</p><p>Choose a larger distance. Churches without coordinates cannot appear in a distance search.</p></>
                         : <><p>No churches are listed in {scope.city}, {scope.state}.</p><p>Check the spelling, or search a nearby city.</p></>}
+                    <div className="empty-state-actions">
+                      {hasActiveFilters && (
+                        <button type="button" className="empty-reset-btn" onClick={resetFilters}>
+                          Reset filters
+                        </button>
+                      )}
+                      {scope.kind !== 'nearby' && (
+                        <button type="button" className="link-btn" onClick={tryDemo}>
+                          Try Brooklyn, NY
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <>
