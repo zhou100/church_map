@@ -2,8 +2,11 @@
 
 Every result is kept in a ledger keyed by (geo_id, street, city, state, zip). A row
 whose exact address already has a result reuses it (Census runs, reviews); a new row
-or a corrected address is submitted in one Census batch. Never changes addresses or
-writes a database other than reading the analytics sidecar.
+or a corrected address is submitted in Census batches of at most 10,000 rows. A
+failed batch is recorded row by row with a retry count and never aborts the run;
+finished batches stay in the ledger. Rows whose batch fails repeatedly are set aside
+after three attempts. A separate high safety cap refuses a runaway pending set.
+Never changes addresses or writes a database other than reading the analytics sidecar.
 
   python analytics/scripts/geocode_incremental.py            # report what is pending
   python analytics/scripts/geocode_incremental.py --fetch    # submit pending rows, write output
@@ -27,7 +30,7 @@ import time
 
 import urllib.request
 
-from geocode_census import EXPORTS, FIELDS, classify, fetch, validate_clusters
+from geocode_census import BENCHMARK, BATCH_LIMIT, EXPORTS, FIELDS, classify, fetch, validate_clusters
 from geocode_census import INTERCARDINAL, STREET_DIRECTION, complete_street_key, stated_directions
 from review_geocodes_census import EVIDENCE, census_table, competing_ranges
 
@@ -44,7 +47,12 @@ OUTPUT = EXPORTS / "geocode_output.csv"
 ADDRESS = ("street", "city", "state", "zip")
 INPUT_COLS = ["geo_id", "name", "street", "city", "state", "zip",
               "current_lat", "current_lon", "reason", "profile_ready"]
-LEDGER_COLS = ["geo_id", *ADDRESS, *FIELDS[1:], "source"]
+BATCH_ROWS = BATCH_LIMIT
+MAX_PENDING_ROWS = 50_000
+MAX_BATCH_RETRIES = 3
+BATCH_ERROR_SOURCE = "batch_error"
+BATCH_ERROR_MATCH_TYPE = "Batch_Error"
+LEDGER_COLS = ["geo_id", *ADDRESS, *FIELDS[1:], "source", "retry_count"]
 DEFAULT_URL = "postgresql://analytics@localhost:5433/churchmap_analytics"
 # docs/plans/geocode_and_publish_plan.md, appendix: every verified address that needs a pin.
 INPUT_SQL = """
@@ -114,6 +122,46 @@ def bound_input() -> Path | None:
     return next((p for p in sorted(EXPORTS.glob("geocode_input*.csv")) if digest and sha256(p) == digest), None)
 
 
+def normalize_ledger(rows: list[dict]) -> list[dict]:
+    """Old ledgers predate retry_count; read a missing count as zero."""
+    out = []
+    for row in rows:
+        entry = dict(row)
+        entry["retry_count"] = str(entry.get("retry_count") or "0")
+        out.append(entry)
+    return out
+
+
+def retry_count(entry: dict | None) -> int:
+    try:
+        return int((entry or {}).get("retry_count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def retryable(entry: dict | None) -> bool:
+    """A failed batch row that has not reached its retry ceiling."""
+    return (bool(entry) and entry.get("status") == "failed"
+            and entry.get("match_type") == BATCH_ERROR_MATCH_TYPE
+            and retry_count(entry) < MAX_BATCH_RETRIES)
+
+
+def failure_entry(row: dict, error: str, attempt: int, source: str = BATCH_ERROR_SOURCE) -> dict:
+    note = " ".join(str(error).split())
+    if len(note) > 400:
+        note = note[:397] + "..."
+    suffix = "; set aside" if attempt >= MAX_BATCH_RETRIES else ""
+    entry = {k: "" for k in FIELDS}
+    entry.update({
+        "geo_id": row["geo_id"], "status": "failed", "match_type": BATCH_ERROR_MATCH_TYPE,
+        "geocoder": "census", "benchmark": BENCHMARK, "geocoded_at": "",
+        "notes": f"Census batch failed: {note} (attempt {attempt}/{MAX_BATCH_RETRIES}{suffix}).",
+    })
+    entry.update({k: row[k] for k in ADDRESS})
+    entry.update({"source": source, "retry_count": str(attempt)})
+    return entry
+
+
 def publish(output: list[dict], receipt: dict) -> None:
     """Write output and receipt as one step: both go to temp files first, then replace.
     An interruption between the two replaces leaves a receipt that names another
@@ -132,7 +180,8 @@ def seed_ledger() -> list[dict]:
     if source is None:
         raise SystemExit("geocode_output.csv has no input with its recorded sha256; can't seed the ledger")
     asked = {r["geo_id"]: r for r in read_csv(source)}
-    return [{**{k: asked[r["geo_id"]][k] for k in ADDRESS}, **r, "source": f"seed:{source.name}"}
+    return [{**{k: asked[r["geo_id"]][k] for k in ADDRESS}, **r, "source": f"seed:{source.name}",
+             "retry_count": "0"}
             for r in read_csv(OUTPUT) if r["geo_id"] in asked]
 
 
@@ -280,7 +329,7 @@ def main() -> int:
     rows = read_csv(input_path)
     ids = [r["geo_id"] for r in rows]
     assert len(ids) == len(set(ids)), "Duplicate input IDs"
-    ledger = read_csv(LEDGER) if LEDGER.exists() else seed_ledger()
+    ledger = normalize_ledger(read_csv(LEDGER) if LEDGER.exists() else seed_ledger())
     if args.reclassify:
         raw_path = HISTORY / args.reclassify
         meta = json.loads(raw_path.with_name(raw_path.name.replace("_raw.csv", "_meta.json")).read_text(encoding="utf-8"))
@@ -299,28 +348,91 @@ def main() -> int:
         # longer show in the ledger: forget their reviews and let review_directions redo them.
         forget_reviews(raw_path.name)
     known = {key(r): r for r in ledger}
-    pending = [r for r in rows if key(r) not in known]
+    pending = []
+    for row in rows:
+        entry = known.get(key(row))
+        if entry is None or retryable(entry):
+            pending.append(row)
     print(f"{input_path.name}: {len(rows)} rows, {len(rows) - len(pending)} with a result, {len(pending)} pending")
+    max_pending = int(os.environ.get("CHURCHMAP_GEOCODE_MAX_PENDING") or MAX_PENDING_ROWS)
+    if len(pending) > max_pending:
+        raise SystemExit(
+            f"geocode: {len(pending)} pending rows exceeds the safety cap of {max_pending}; "
+            "refusing to submit. Check the input export before raising CHURCHMAP_GEOCODE_MAX_PENDING.")
     if pending and not args.fetch:
         print("run with --fetch to submit them to Census")
         return 1
 
     batch = None
+    batches = []
+    new_ids = set()
+    failed_batch_ids = set()
+    failed_batches = 0
+    failed_rows = 0
+    retry_rows = sum(1 for row in pending if key(row) in known)
     if pending:
         HISTORY.mkdir(exist_ok=True)
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        raw_path, meta_path = HISTORY / f"census_{stamp}_raw.csv", HISTORY / f"census_{stamp}_meta.json"
-        fetch(pending, digest, raw_path=raw_path, metadata_path=meta_path)
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        raw = {r[0]: r for r in csv.reader(io.StringIO(raw_path.read_text(encoding="utf-8-sig")))}
-        for row in pending:
-            assert raw[row["geo_id"]][1].rstrip() == echo(row), f"Census echoed a different address: {row['geo_id']}"
-            out = classify(row, raw[row["geo_id"]], meta["geocoded_at"])
-            entry = {**{k: row[k] for k in ADDRESS}, **out, "source": raw_path.name}
-            ledger.append(entry)
-            known[key(row)] = entry
-        write_csv(LEDGER, LEDGER_COLS, ledger)  # results are kept before anything else can fail
-        batch = {"raw_file": raw_path.name, "metadata": meta, "ids": sorted(r["geo_id"] for r in pending)}
+        chunks = [pending[i:i + BATCH_ROWS] for i in range(0, len(pending), BATCH_ROWS)]
+        index_by_key = {key(r): i for i, r in enumerate(ledger)}
+
+        def upsert(entry: dict) -> None:
+            k = key(entry)
+            if k in index_by_key:
+                ledger[index_by_key[k]] = entry
+            else:
+                index_by_key[k] = len(ledger)
+                ledger.append(entry)
+            known[k] = entry
+
+        for number, chunk in enumerate(chunks, 1):
+            suffix = "" if len(chunks) == 1 else f"_b{number:02d}"
+            raw_path = HISTORY / f"census_{stamp}{suffix}_raw.csv"
+            meta_path = HISTORY / f"census_{stamp}{suffix}_meta.json"
+            try:
+                fetch(chunk, digest, raw_path=raw_path, metadata_path=meta_path)
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                raw = {r[0]: r for r in csv.reader(io.StringIO(raw_path.read_text(encoding="utf-8-sig")))}
+                batch_failed_rows = 0
+                for row in chunk:
+                    try:
+                        assert raw[row["geo_id"]][1].rstrip() == echo(row), \
+                            f"Census echoed a different address: {row['geo_id']}"
+                        out = classify(row, raw[row["geo_id"]], meta["geocoded_at"])
+                        entry = {**{k: row[k] for k in ADDRESS}, **out, "source": raw_path.name,
+                                 "retry_count": "0"}
+                    except Exception as exc:
+                        previous = known.get(key(row))
+                        attempt = min((retry_count(previous) if previous else 0) + 1, MAX_BATCH_RETRIES)
+                        entry = failure_entry(row, f"{type(exc).__name__}: {exc}", attempt,
+                                              source=raw_path.name)
+                        failed_rows += 1
+                        batch_failed_rows += 1
+                    upsert(entry)
+                    new_ids.add(row["geo_id"])
+                write_csv(LEDGER, LEDGER_COLS, ledger)  # keep each finished batch before the next can fail
+                batches.append({"number": number, "status": "ok", "rows": len(chunk),
+                                "raw_file": raw_path.name, "metadata": meta,
+                                "ids": sorted(r["geo_id"] for r in chunk),
+                                "failed_rows": batch_failed_rows})
+            except Exception as exc:
+                failed_batches += 1
+                error = f"{type(exc).__name__}: {exc}"
+                ids = []
+                for row in chunk:
+                    previous = known.get(key(row))
+                    attempt = min((retry_count(previous) if previous else 0) + 1, MAX_BATCH_RETRIES)
+                    upsert(failure_entry(row, error, attempt))
+                    failed_rows += 1
+                    ids.append(row["geo_id"])
+                    failed_batch_ids.add(row["geo_id"])
+                write_csv(LEDGER, LEDGER_COLS, ledger)
+                batches.append({"number": number, "status": "failed", "rows": len(chunk),
+                                "error": " ".join(error.split())[:400], "ids": sorted(ids)})
+        successful = [b for b in batches if b["status"] == "ok"]
+        if len(batches) == 1 and successful:
+            b = successful[0]
+            batch = {"raw_file": b["raw_file"], "metadata": b["metadata"], "ids": b["ids"]}
     elif not LEDGER.exists():
         write_csv(LEDGER, LEDGER_COLS, ledger)
     directions = review_directions(rows, ledger, args.fetch)
@@ -332,17 +444,28 @@ def main() -> int:
     assert sha256(input_path) == digest
     publish(output, {"input_sha256": digest, "input_file": input_path.name, "rows": len(rows),
                      "ledger_sha256": sha256(LEDGER),
-                     "new_request_ids": batch["ids"] if batch else [], "batch": batch,
+                     "new_request_ids": sorted(r["geo_id"] for r in pending),
+                     "batch": batch, "batches": batches,
                      "sources": dict(collections.Counter(known[key(r)]["source"] for r in rows))})
 
     by_id = {r["geo_id"]: r for r in rows}
     counts = collections.Counter(o["status"] for o in output)
-    new = [o for o in output if batch and o["geo_id"] in batch["ids"]]
+    new = [o for o in output if o["geo_id"] in new_ids]
+    if batches:
+        if len(batches) == 1 and batch:
+            detail = (f" (`{batch['raw_file']}`, HTTP {batch['metadata']['http_status']}, "
+                      f"{batch['metadata']['request_seconds']} s).")
+        else:
+            detail = (f" ({len(batches)} Census batches: {len(batches) - failed_batches} ok, "
+                      f"{failed_batches} failed; {failed_rows} rows set aside with retry count).")
+        batch_line = (f"- Reused from the ledger: {len(rows) - len(new) - len(failed_batch_ids)}. "
+                      f"New Census results: {len(new)} rows{detail}")
+    else:
+        batch_line = f"- Reused from the ledger: {len(rows)}. No new Census batch."
     log = [f"# Census geocoding: incremental run over a {len(rows)}-row input", "",
            f"- Input `{input_path.name}`, SHA-256 `{digest}`. Addresses are submitted unchanged.",
            f"- Status: {dict(sorted(counts.items()))}. Same-address shared pins: {len(shared)}.",
-           f"- Reused from the ledger: {len(rows) - len(new)}. New Census batch: {len(new)} rows"
-           + (f" (`{batch['raw_file']}`, HTTP {batch['metadata']['http_status']}, {batch['metadata']['request_seconds']} s)." if batch else "."),
+           batch_line,
            f"- Command: {time.monotonic() - started:.2f} s. Census only; no database writes or address edits.",
            "", "## New results", "", "| ID | Status | Census matched address | Note |", "|---|---|---|---|"]
     log += [f"| {o['geo_id']} | {o['status']} | {o['matched_address']} | {o['notes']} |" for o in new]
@@ -356,7 +479,9 @@ def main() -> int:
     log += ["", "Offline reproduction: `python analytics/scripts/geocode_incremental.py --input "
             f"analytics/exports/{input_path.name}` rebuilds this output from the ledger.", ""]
     (EXPORTS / "geocode_run_log.md").write_text("\n".join(log), encoding="utf-8")
-    print(json.dumps({"rows": len(rows), "status": dict(counts), "new_requests": len(new),
+    print(json.dumps({"rows": len(rows), "status": dict(counts), "new_requests": len(pending),
+                      "failed_batches": failed_batches, "failed_rows": failed_rows,
+                      "retry_rows": retry_rows,
                       "directions_reviewed": len(directions),
                       "directions_proven": sum(d["status"] == "ok" for d in directions)}))
     return 0
