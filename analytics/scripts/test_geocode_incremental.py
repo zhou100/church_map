@@ -169,6 +169,30 @@ class DirectionProofTests(unittest.TestCase):
         _, evidence = gi.prove_direction(self.ENTRY, raw, self.tables())
         self.assertEqual(evidence["county"], "32031")
 
+    def test_intercardinal_prefix_direction_can_be_proven_and_blocks_competitors(self):
+        raw = ["candidate:X-1", "100 NW Main St, Portland, OR, 97209", "Match", "Exact",
+               "100 MAIN ST, PORTLAND, OR, 97209", "-122.68,45.52", "111", "L", "41", "051", "1", "1"]
+        names = {"111": ["Main St"], "222": ["SE Main St"]}
+        only = [{"TLID": "111", "FROMHN": "100", "TOHN": "198", "ZIP": "97209"}]
+        proven, ev = gi.prove_direction({"street": "100 NW Main St", "zip": "97209"}, raw, (names, only))
+        self.assertTrue(proven)
+        self.assertEqual(ev["segments_covering_house"], ["111"])
+        # A competing SE Main St segment in the same ZIP blocks the proof.
+        both = only + [{"TLID": "222", "FROMHN": "100", "TOHN": "198", "ZIP": "97209"}]
+        proven2, ev2 = gi.prove_direction({"street": "100 NW Main St", "zip": "97209"}, raw, (names, both))
+        self.assertFalse(proven2)
+        self.assertEqual(ev2["segments_covering_house"], ["111", "222"])
+
+    def test_blank_zip_never_proves_direction_and_zip_plus_4_is_normalized(self):
+        raw_blank = list(self.RAW)
+        raw_blank[4] = "306 EATON AVE, TRACY, CA, "
+        proven, _ = gi.prove_direction({"street": "306 W Eaton Ave", "zip": ""}, raw_blank, self.tables())
+        self.assertFalse(proven)
+        raw_plus4 = list(self.RAW)
+        raw_plus4[4] = "306 EATON AVE, TRACY, CA, 95376-1234"
+        proven_plus4, _ = gi.prove_direction(self.ENTRY, raw_plus4, self.tables())
+        self.assertTrue(proven_plus4)
+
 
 class TigerFetchTests(unittest.TestCase):
     """Direction review fetches any county's TIGER files on demand, not just California's."""

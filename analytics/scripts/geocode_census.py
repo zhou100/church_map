@@ -26,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from muse_handoff.validate_returns import (
-    excerpt_supports_street, street_key as complete_street_key, STREET_DIRECTION,
+    excerpt_supports_street, street_key as complete_street_key,
+    STREET_DIRECTION, STREET_SUFFIX, UNIT_WORDS, street_tokens,
 )
 from state_boundaries import STATE_FIPS, BoundaryError, default_boundaries, state_code
 EXPORTS = ROOT / "analytics" / "exports"
@@ -97,6 +98,48 @@ def expected_county(state, city):
     return (STATE_FIPS[state], county) if county is not None else None
 
 
+# Intercardinal directions as street_tokens leaves them ("SW", "Southwest", "N.E." -> "ne").
+INTERCARDINAL = {"ne": "NE", "nw": "NW", "se": "SE", "sw": "SW",
+                 "northeast": "NE", "northwest": "NW", "southeast": "SE", "southwest": "SW"}
+ALL_DIRECTIONS = set(STREET_DIRECTION.values()) | set(INTERCARDINAL)
+STREET_SUFFIXES = set(STREET_SUFFIX.values())
+
+
+def stated_directions(street: str) -> set[str]:
+    """Every direction the street states, before the name ("N Main St") or after the
+    suffix ("Main St S"), up to a unit word, intercardinals included ("Main St SW",
+    "North East Main St" = NE). street_key stops at the suffix, so it can't see a
+    post-direction."""
+    cardinal = set(STREET_DIRECTION.values())
+    toks, out, i = street_tokens(street)[1:], set(), 0
+    while i < len(toks) and toks[i] not in UNIT_WORDS:
+        tok, nxt = toks[i], toks[i + 1] if i + 1 < len(toks) else ""
+        if tok in INTERCARDINAL:
+            out.add(INTERCARDINAL[tok])
+        elif tok in ("n", "s") and nxt in ("e", "w"):  # "North East" tokenizes as n, e
+            out.add((tok + nxt).upper())
+            i += 1
+        elif tok in cardinal:
+            out.add(tok.upper())
+        i += 1
+    return out
+
+
+def strip_directions(key):
+    """Remove cardinal and intercardinal direction tokens from a street_key tuple.
+
+    Returns None if no non-suffix street-name token remains (e.g. "100 West St"),
+    so direction-named streets ("West St" vs "East St") are never treated as a
+    direction-only difference.
+    """
+    if not key:
+        return None
+    base = tuple(t for t in key[1] if t not in ALL_DIRECTIONS)
+    if not any(t not in STREET_SUFFIXES for t in base):
+        return None
+    return (key[0], base)
+
+
 def assess_street(matched_address, input_street, direction_proven=False):
     """The shared complete-address rule, with an explicit direction-only gate.
 
@@ -104,13 +147,32 @@ def assess_street(matched_address, input_street, direction_proven=False):
     check found no competing segment for this house number. Callers must retain
     that evidence; merely getting one geocoder candidate is insufficient.
     """
-    if excerpt_supports_street(matched_address, input_street):
-        return "ok", "Shared excerpt_supports_street complete-address rule passes."
+    matched_street = matched_address.split(",")[0]
+    said = stated_directions(input_street)
+    census = stated_directions(matched_street)
+    if excerpt_supports_street(matched_street, input_street):
+        # street_key stops at the street suffix, so post-directions (NW, SE, N, S
+        # after Ave/St/Blvd) must be compared explicitly here.
+        if said == census:
+            return "ok", "Shared excerpt_supports_street complete-address rule passes."
+        if said and census and not direction_proven:
+            return "needs_review", (
+                f"Direction contradiction ({'/'.join(sorted(said))} vs "
+                f"{'/'.join(sorted(census))}); manual review required."
+            )
+        if direction_proven:
+            return "ok", "Direction-only difference: house/name/suffix and ZIP agree; complete Census ZIP/range check establishes no competing directional segment."
+        return "needs_review", "Direction-only difference; required same-ZIP/no-competing-segment proof is missing."
     original = complete_street_key(input_street)
-    matched = complete_street_key(matched_address.split(",")[0])
-    directions = set(STREET_DIRECTION.values())
-    without_direction = lambda key: (key[0], tuple(t for t in key[1] if t not in directions)) if key else None
-    if original and matched and without_direction(original) == without_direction(matched):
+    matched = complete_street_key(matched_street)
+    stripped_orig = strip_directions(original)
+    stripped_matched = strip_directions(matched)
+    if stripped_orig and stripped_matched and stripped_orig == stripped_matched:
+        if said and census and said != census and not direction_proven:
+            return "needs_review", (
+                f"Direction contradiction ({'/'.join(sorted(said))} vs "
+                f"{'/'.join(sorted(census))}); manual review required."
+            )
         if direction_proven:
             return "ok", "Direction-only difference: house/name/suffix and ZIP agree; complete Census ZIP/range check establishes no competing N/S segment."
         return "needs_review", "Direction-only difference; required same-ZIP/no-competing-segment proof is missing."
@@ -225,12 +287,18 @@ def classify(row, raw, timestamp, direction_proven=False, boundaries=None):
     parts = [p.strip() for p in raw[4].split(",")]
     matched_city, matched_zip = (parts[-3], parts[-1]) if len(parts) >= 4 else ("", "")
     matched_zip = matched_zip[:5]
-    if row["zip"]:
-        if matched_zip != str(row["zip"]).strip()[:5]:
+    input_zip = str(row.get("zip") or "").strip()[:5]
+    input_city = " ".join(str(row.get("city") or "").upper().split())
+    if input_zip:
+        if matched_zip != input_zip:
             problems.append(f"Census ZIP {matched_zip} differs from input ZIP {row['zip']}")
         locality = f"Census ZIP {matched_zip} equals input ZIP"
     else:
-        if " ".join(matched_city.upper().split()) != " ".join(str(row["city"]).upper().split()):
+        if not input_city or not matched_city:
+            problems.append(
+                f"No input ZIP, and city is missing (Census city {matched_city!r}, input city {row.get('city')!r})"
+            )
+        elif " ".join(matched_city.upper().split()) != input_city:
             problems.append(f"No input ZIP, and Census city {matched_city!r} differs from input city {row['city']!r}")
         locality = f"no input ZIP; Census city {matched_city} equals input city"
     county = expected_county(state, row["city"])

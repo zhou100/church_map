@@ -16,7 +16,7 @@ import urllib.request
 import zipfile
 
 from geocode_census import (FIELDS, distance_m, street_key, validate_clusters,
-                           assess_street, complete_street_key, STREET_DIRECTION)
+                           assess_street, complete_street_key, STREET_DIRECTION, strip_directions)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = ROOT / "analytics" / "exports"
@@ -151,21 +151,24 @@ def census_table(path):
 
 def competing_ranges(input_street, zip_code, names, ranges):
     """All same-house/name/suffix Census ranges in the ZIP; keep directions."""
-    key=complete_street_key(input_street)
-    directions=set(STREET_DIRECTION.values())
-    base=tuple(t for t in key[1] if t not in directions)
-    house=int(key[0])
-    found=[]
+    base_key = strip_directions(complete_street_key(input_street))
+    if not base_key:
+        return []
+    house, base = int(base_key[0]), base_key[1]
+    found = []
     for record in ranges:
-        if record["ZIP"]!=zip_code or not record["FROMHN"].isdigit() or not record["TOHN"].isdigit(): continue
-        start,end=int(record["FROMHN"]),int(record["TOHN"])
-        if not (min(start,end)<=house<=max(start,end) and house%2==start%2==end%2): continue
-        matching=[]
-        for name in names.get(record["TLID"],[]):
-            candidate=complete_street_key("0 "+name)
-            if candidate and tuple(t for t in candidate[1] if t not in directions)==base:
+        if record["ZIP"] != zip_code or not record["FROMHN"].isdigit() or not record["TOHN"].isdigit():
+            continue
+        start, end = int(record["FROMHN"]), int(record["TOHN"])
+        if not (min(start, end) <= house <= max(start, end) and house % 2 == start % 2 == end % 2):
+            continue
+        matching = []
+        for name in names.get(record["TLID"], []):
+            candidate = strip_directions(complete_street_key("0 " + name))
+            if candidate and candidate[1] == base:
                 matching.append(name)
-        if matching: found.append({"range":record,"names":matching})
+        if matching:
+            found.append({"range": record, "names": matching})
     return found
 
 
