@@ -126,6 +126,15 @@ def test_read_subjects_skips_comments_and_refuses_repeats(tmp_path):
         pa.read_subjects(f)
 
 
+def test_an_address_with_city_update_remains_full_review():
+    row = {
+        "kind": "update", "church_id": 7, "subject": "7", "reasons": ["replace"],
+        "changes": [["address", "replace", "1 Old St", "2 New St"],
+                    ["city", "replace", "Old Town", "New Town"]],
+    }
+    assert pa.section(row, set()) is None
+
+
 # ── Real SQL: the full path from a gate dry run to production rows ─────────────
 
 def _url():

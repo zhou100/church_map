@@ -18,6 +18,8 @@ select
     r.muse_status,
     r.verified_active,
     case when r.address_displayable then m.street_address end    as display_street_address,
+    case when r.address_displayable then m.city end              as display_city,
+    case when r.address_displayable then m.state end             as display_state,
     case when r.address_displayable then m.zip end               as display_zip,
     case when r.address_displayable then m.address_source_type end as address_source_type,
     case when r.phone_displayable then m.phone end               as display_phone,

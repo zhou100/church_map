@@ -79,6 +79,8 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
             if action == 'replace' or not _blank(old):
                 reasons.add('replace')
         row = p['row']
+        if any(field == 'address' for field, *_ in changes) and _blank(row.get('city')):
+            reasons.add('invalid_change')  # hold: never publish a street without its city
         if p['kind'] == 'insert':
             keys = ('possible_match_church_id', 'possible_match_candidate_id', 'match_confidence')
             if any(k not in row for k in keys):

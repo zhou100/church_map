@@ -19,6 +19,9 @@ Write rules:
   * fill a blank freely; replace a different value only with a verified one (every
     mart value is), logging the old value in publish_log;
   * never blank a field: a NULL in the mart means "write nothing";
+  * a changed address carries its city and state from the same source; if the
+    source has no city, hold the row rather than show the new street beside the old
+    city, and never publish a city or state change without an address change;
   * never write a Facebook URL into `website` (the crawler reads it);
   * one transaction per 50 churches; church_fact_sources gets the source of each
     written fact (no excerpts).
@@ -59,8 +62,9 @@ COLUMNS = {
     "scope_status": "text", "display_tradition": "text",
     "verified_at": "timestamptz", "verified_by": "text",
 }
-CHURCH_FIELDS = ["scope_status", "display_tradition", "address", "zip_code", "phone", "service_times",
-                 "service_languages", "kids_program", "website", "facebook_url", "latitude", "longitude"]
+CHURCH_FIELDS = ["scope_status", "display_tradition", "address", "city", "state", "zip_code", "phone",
+                 "service_times", "service_languages", "kids_program", "website", "facebook_url",
+                 "latitude", "longitude"]
 NEW_FIELDS = ["name", "denomination", "address", "city", "state", "zip_code", "phone", "service_times",
               "service_languages", "kids_program", "website", "facebook_url", "latitude", "longitude"]
 # A written fact -> the mart columns holding where it was stated.
@@ -94,11 +98,31 @@ def _same(old, new, field: str = "") -> bool:
     return norm(old) == norm(new)
 
 
+def _address_changes(current: dict | None, desired: dict, fields: list[str]) -> bool:
+    if "address" not in fields:
+        return False
+    new = desired.get("address")
+    if _blank(new):
+        return False
+    old = (current or {}).get("address")
+    return _blank(old) or not _same(old, new, "address")
+
+
 def plan_fields(current: dict | None, desired: dict, fields: list[str]) -> list[tuple[str, str, object, object]]:
     """(field, action, old, new) for every field this run would write: 'fill' a blank,
-    'replace' a different value. Unchanged, empty and unsafe values are skipped."""
+    'replace' a different value. Unchanged, empty and unsafe values are skipped.
+
+    A new address is written together with the source's city and (when different)
+    state. If the source has no city, the whole row is held (no changes) rather than
+    guessing it; city/state are not written without an address change.
+    """
+    address_changes = _address_changes(current, desired, fields)
+    if address_changes and ("city" not in fields or _blank(desired.get("city"))):
+        return []
     out = []
     for field in fields:
+        if field in ("city", "state") and not address_changes:
+            continue
         new = desired.get(field)
         if _blank(new):
             continue  # never blank a field
@@ -202,7 +226,8 @@ def build_plan(prod, churches: list[dict], new: list[dict]) -> list[dict]:
         existing = muse.get(n["external_id"])
         changes = plan_fields(existing, n, NEW_FIELDS)
         if existing is None:
-            plan.append({"kind": "insert", "church_id": None, "subject": n["external_id"], "changes": changes, "row": n, "current": existing or {}})
+            if changes:
+                plan.append({"kind": "insert", "church_id": None, "subject": n["external_id"], "changes": changes, "row": n, "current": existing or {}})
         elif changes:
             plan.append({"kind": "update", "church_id": existing["church_id"], "subject": n["external_id"],
                          "changes": changes, "row": n, "current": existing or {}})

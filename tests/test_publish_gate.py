@@ -82,6 +82,17 @@ def test_shared_address_blocks_both():
     assert all('shared_address' in r['reasons'] for r in result['rows'][:2])
 
 
+def test_an_address_change_without_a_city_is_held_pending():
+    p = entry()
+    p['kind'] = 'update'
+    p['church_id'] = 1
+    p['subject'] = '1'
+    p['row'] = {**p['row'], 'city': '', 'address': '2 New St'}
+    p['changes'] = [('address', 'replace', '1 Old St', '2 New St')]
+    row = gate([p])['rows'][0]
+    assert row['decision'] == 'pending' and 'invalid_change' in row['reasons']
+
+
 @pytest.mark.parametrize('meters', [50, 51])
 def test_coordinate_boundary(meters):
     lat = math.degrees(meters / 6371000)

@@ -14,6 +14,7 @@ select
     fb_last_post_date,
     nullif(street_address, '')                               as street_address,
     nullif(city, '')                                         as city,
+    nullif(state, '')                                        as state,
     nullif(zip, '')                                          as zip,
     nullif(address_source_url, '')                           as address_source_url,
     nullif(address_source_type, '')                          as address_source_type,
