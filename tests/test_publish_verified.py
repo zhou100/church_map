@@ -1,15 +1,17 @@
-"""scripts/publish_verified.py write rules (no database)."""
-from scripts.publish_verified import plan_fields, summarize
+"""scripts/publish_verified.py write rules (synthetic rows)."""
+from scripts.publish_verified import CHURCH_FIELDS, plan_fields, summarize
 
-FIELDS = ["address", "phone", "website", "latitude", "kids_program"]
+FIELDS = ["address", "city", "state", "phone", "website", "latitude", "kids_program"]
 
 
 def test_fill_blanks_and_replace_differences_only():
     current = {"address": "", "phone": "(650) 555-0100", "website": "https://old.example.org", "latitude": 37.5}
-    desired = {"address": "100 Main St", "phone": "(650)  555-0100", "website": "https://grace.example.org",
+    desired = {"address": "100 Main St", "city": "San Mateo", "state": "CA",
+               "phone": "(650)  555-0100", "website": "https://grace.example.org",
                "latitude": 37.5000001, "kids_program": "Sunday school"}
     plan = {f: (a, o, n) for f, a, o, n in plan_fields(current, desired, FIELDS)}
     assert plan["address"][0] == "fill" and plan["kids_program"][0] == "fill"
+    assert plan["city"][0] == "fill" and plan["state"][0] == "fill"
     assert plan["website"] == ("replace", "https://old.example.org", "https://grace.example.org")
     assert "phone" not in plan  # same value, spacing aside
     assert "latitude" not in plan  # same point within 1e-6
@@ -25,8 +27,37 @@ def test_never_writes_facebook_into_website():
 
 
 def test_a_new_congregation_fills_every_field():
-    plan = plan_fields(None, {"address": "1 A St", "phone": "x"}, ["address", "phone"])
-    assert [(f, a) for f, a, _, _ in plan] == [("address", "fill"), ("phone", "fill")]
+    plan = plan_fields(None, {"address": "1 A St", "city": "Town", "state": "CA", "phone": "x"},
+                       ["address", "city", "state", "phone"])
+    assert [(f, a) for f, a, _, _ in plan] == [
+        ("address", "fill"), ("city", "fill"), ("state", "fill"), ("phone", "fill")]
+
+
+def test_an_address_change_carries_a_different_city_and_state_together():
+    current = {"address": "1 Old St", "city": "Old Town", "state": "CA", "zip_code": "94000"}
+    desired = {"address": "2 New St", "city": "New Town", "state": "NV", "zip_code": "89000"}
+    changes = plan_fields(current, desired, CHURCH_FIELDS)
+    assert changes == [
+        ("address", "replace", "1 Old St", "2 New St"),
+        ("city", "replace", "Old Town", "New Town"),
+        ("state", "replace", "CA", "NV"),
+        ("zip_code", "replace", "94000", "89000"),
+    ]
+
+
+def test_an_address_change_without_a_source_city_holds_the_whole_row():
+    current = {"address": "1 Old St", "city": "Old Town", "state": "CA",
+               "phone": "(650) 555-0100"}
+    desired = {"address": "2 New St", "city": None, "state": "NV", "phone": "(650) 555-0199"}
+    assert plan_fields(current, desired, CHURCH_FIELDS) == []
+    desired["city"] = "  "
+    assert plan_fields(current, desired, CHURCH_FIELDS) == []
+
+
+def test_city_and_state_do_not_change_without_an_address_change():
+    current = {"address": "1 Old St", "city": "Old Town", "state": "CA"}
+    desired = {"address": "1 Old St", "city": "New Town", "state": "NV"}
+    assert plan_fields(current, desired, CHURCH_FIELDS) == []
 
 
 def test_summary_counts_by_kind_field_and_action():
@@ -54,6 +85,57 @@ def test_private_diff_directory(tmp_path, monkeypatch):
     assert 'PRIVATE' in path.read_text()
     assert path.stat().st_mode & 0o777 == 0o600
     assert not publisher.EXPORTS.exists()
+
+
+def test_diff_shows_city_and_state_with_the_address_change(tmp_path):
+    from scripts import publish_verified as publisher
+    plan = [{'kind': 'update', 'subject': '1', 'church_id': 1,
+             'changes': [('address', 'replace', '1 Old St', '2 New St'),
+                         ('city', 'replace', 'Old Town', 'New Town'),
+                         ('state', 'replace', 'CA', 'NV')]}]
+    path = publisher.write_diff(plan, 'fixture-city', tmp_path / 'private')
+    text = path.read_text(encoding='utf-8')
+    for field, old, new in (('address', '1 Old St', '2 New St'),
+                            ('city', 'Old Town', 'New Town'),
+                            ('state', 'CA', 'NV')):
+        assert f',{field},replace,{old},{new}' in text
+
+
+def test_apply_and_revert_restore_address_city_and_state_together():
+    import os
+    import uuid
+    import pytest
+    import psycopg
+    from scripts import publish_verified as publisher
+    if not os.environ.get('DATABASE_URL'):
+        pytest.skip('isolated Postgres DATABASE_URL required')
+    url = os.environ['DATABASE_URL']
+    assert 'test' in url
+    run_id = f"city-fixture-{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(url, autocommit=True, prepare_threshold=None) as prod:
+        church_id = prod.execute(
+            "INSERT INTO churches (name, address, city, state, source) "
+            "VALUES ('City fixture', '1 Old St', 'Old Town', 'CA', 'osm') RETURNING church_id"
+        ).fetchone()[0]
+        try:
+            plan = [{'kind': 'update', 'church_id': church_id, 'subject': str(church_id),
+                     'row': {'address_source_url': None, 'checked_at': None},
+                     'current': {},
+                     'changes': [('address', 'replace', '1 Old St', '2 New St'),
+                                 ('city', 'replace', 'Old Town', 'New Town'),
+                                 ('state', 'replace', 'CA', 'NV')]}]
+            assert publisher.apply(prod, plan, run_id)['updated'] == 1
+            assert prod.execute("SELECT address, city, state FROM churches WHERE church_id = %s",
+                                (church_id,)).fetchone() == ('2 New St', 'New Town', 'NV')
+            logged = prod.execute("SELECT field FROM publish_log WHERE run_id = %s AND action = 'update' "
+                                  "ORDER BY id", (run_id,)).fetchall()
+            assert [r[0] for r in logged] == ['address', 'city', 'state']
+            assert publisher.revert(prod, run_id)['restored'] == 3
+            assert prod.execute("SELECT address, city, state FROM churches WHERE church_id = %s",
+                                (church_id,)).fetchone() == ('1 Old St', 'Old Town', 'CA')
+        finally:
+            prod.execute("DELETE FROM publish_log WHERE run_id = %s", (run_id,))
+            prod.execute("DELETE FROM churches WHERE church_id = %s", (church_id,))
 
 
 def test_schema_same_name_view_cannot_mask_missing_column():

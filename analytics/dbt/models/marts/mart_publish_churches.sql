@@ -26,6 +26,8 @@ facts as (
         d.display_tradition,
         d.scope_status in ('in_scope', 'in_scope_labeled')                  as in_scope,
         d.display_street_address                                            as address,
+        d.display_city                                                      as city,
+        d.display_state                                                     as state,
         d.display_zip                                                       as zip_code,
         m.address_source_url,
         d.address_source_type,
@@ -53,6 +55,8 @@ facts as (
 select
     church_id, scope_status, display_tradition,
     case when in_scope then address end              as address,
+    case when in_scope and address is not null then city end   as city,
+    case when in_scope and address is not null then state end  as state,
     case when in_scope then zip_code end             as zip_code,
     case when in_scope and address is not null then address_source_url end  as address_source_url,
     case when in_scope and address is not null then address_source_type end as address_source_type,

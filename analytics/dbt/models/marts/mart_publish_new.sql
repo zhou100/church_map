@@ -8,7 +8,7 @@ select
     c.denomination_stated                                            as denomination,
     n.display_street_address                                         as address,
     n.city,
-    'CA'                                                             as state,
+    n.state,
     n.display_zip                                                    as zip_code,
     n.latitude,
     n.longitude,

@@ -170,6 +170,7 @@ Render runs the migration on deploy (`scripts/docker-entrypoint.sh`). It is addi
 - **`--apply --scope pilot`** writes only the approved scope, in one transaction per 50 churches. It logs every old value to `publish_log`, writes `church_fact_sources`, and sets `verified_at`.
 - **Write rules:**
   - **An address is written only if its excerpt states that exact street address:** house number + every street word, normalized (`excerpt_supports_street`). A repaired or re-sourced excerpt proves only that the passage is on the page; it is not a publish decision by itself (review of PR #41: "107 San Mateo Avenue" had counted as evidence for "107 San Pedro Road").
+  - **A changed address carries its city and state:** when the source gives a different city or state, write them in the same transaction, show them in the publish diff, and `--revert` restores them together. If the source has no city, hold the row rather than guess.
   - Fill blanks freely.
   - Replace a non-blank value only if ours is verified and different (logged).
   - Never write a field whose fact failed re-check, is `stale`, or is on hold.
