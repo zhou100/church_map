@@ -336,6 +336,14 @@ runner-cancelled run opens or comments on one `analytics-alert` issue; the next
 successful run closes it. Archiving the private run directory to R2 is not
 automated yet.
 
+The owner paused the weekly analytics job on 2026-12-15 (#212) so the public
+visit-ready count stays as it is. `keepalive.yml` leaves `analytics.yml` off
+only while its GitHub state is `disabled_manually` (an
+`disabled_inactivity` workflow is still re-enabled). To resume analytics,
+remove `analytics.yml` from `PAUSED_WORKFLOWS` in
+`.github/scripts/keepalive_workflows.py` and run
+`gh workflow enable analytics.yml`.
+
 First accepted run, once the reader login works:
 
 ```

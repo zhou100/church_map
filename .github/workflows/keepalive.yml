@@ -17,6 +17,9 @@ name: keepalive
 # 2. Recover if something got disabled anyway (a manual disable, or the
 #    clock running out because this workflow itself was broken). Re-enabling
 #    an already-active workflow is a no-op, so this is safe to run always.
+#    Deliberately paused workflows are listed in
+#    .github/scripts/keepalive_workflows.py; they are left off only while
+#    GitHub reports their state as disabled_manually.
 #
 # The one failure this cannot fix by itself is *this* workflow being
 # disabled at the same time as the others — hence the failure alerting in
@@ -59,16 +62,8 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows" \
-            --jq '.workflows[] | select(.state | startswith("disabled_")) | "\(.path)\t\(.state)"' \
-            > disabled.txt || true
-          if [ ! -s disabled.txt ]; then
-            echo "all workflows active"
-            exit 0
-          fi
-          while IFS=$'\t' read -r path state; do
-            echo "::warning::$path was $state — re-enabling"
-            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$(basename "$path")/enable"
-          done < disabled.txt
+            > "$RUNNER_TEMP/workflows.json" || true
+          python3 .github/scripts/keepalive_workflows.py "$RUNNER_TEMP/workflows.json"
 
       - name: Push an empty commit if the repo has gone quiet
         env:
