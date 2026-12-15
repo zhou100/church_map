@@ -788,15 +788,15 @@ def test_an_interrupted_publication_then_a_delivery_still_ends_with_the_pins(que
     assert ds.cmd_pull(args) == 0 and seed_builds == [0, 1]  # nothing changed since: no rebuild
 
 
-# --- v3.4 D12: discovery packages report their directory sweep -------------------------
+# --- v3.9 D12: discovery packages report their sources, not the old directory sweep ----
 
-def test_check_sweep_needs_both_directories(tmp_path):
+def test_check_sweep_needs_a_discovery_run_log(tmp_path):
     log = tmp_path / "run_log.md"
     assert ds.check_sweep(log) == "run_log.md is missing"
-    log.write_text("Sacramento — churchfinder: listed 212, already known 140, reported 25\n")
-    assert "oursweb" in ds.check_sweep(log)
-    log.write_text("Sacramento — Churchfinder: listed 212, already known 140, reported 25; "
-                   "oursweb: listed 9, already known 6, reported 2\n")
+    log.write_text("  \n", encoding="utf-8")
+    assert ds.check_sweep(log) == "run_log.md is empty"
+    log.write_text("- Riverside — web search: 5 new leads, 5 reported; denomination locators: 0; "
+                   "IRS EO BMF leads: 0\n", encoding="utf-8")
     assert ds.check_sweep(log) == ""
 
 
@@ -810,12 +810,29 @@ def test_only_discovery_packages_from_wp0020_are_held_to_the_sweep(tmp_path, mon
     assert ds.is_discovery("WP-0020") and not ds.is_discovery("WP-0021") and not ds.is_discovery("WP-0022")
 
 
-def test_the_discovery_template_asks_for_the_sweep():
+def test_the_discovery_template_names_the_allowed_sources_and_forbids_the_old_sites():
     text = ds.DISCOVERY_TASK.format(wp_id="WP-0099", task="WP0099", title="t", city_rows="| A | 1 |", known_n=1,
                                     known_sha="x", note="")
-    assert "(v3.8)" in text and "churchfinder.com" in text and "church.oursweb.net" in text
-    assert "churchfinder: listed N" in text and "church_directory" in text
-    assert "unresearched U" in text and "every page" in text
+    assert "(v3.9)" in text
+    assert "web search" in text and "denomination locators" in text and "IRS EO BMF" in text
+    assert "churchfinder.com" in text and "church.oursweb.net" in text
+    assert "must not be used" in text
+    assert "Start from the church directories" not in text
+    assert "church_directory" not in text
+    assert "churchfinder: listed N" not in text
+
+
+def test_muse_docs_state_the_forbidden_sites_and_the_replacement_sources():
+    root = Path(__file__).resolve().parents[1]
+    docs = [(root / "muse_handoff" / "BRIEF_v3.md").read_text(encoding="utf-8"),
+            (root / "muse_handoff" / "drive" / "README_FOR_MUSE.md").read_text(encoding="utf-8"),
+            ds.DISCOVERY_TASK.format(wp_id="WP-0099", task="WP0099", title="t",
+                                     city_rows="| A | 1 |", known_n=1, known_sha="x", note="")]
+    for text in docs:
+        assert "must not be used" in text
+        assert "web search" in text and "denomination locators" in text and "IRS EO BMF" in text
+        assert "Start from the church directories" not in text
+        assert "go through the churchfinder.com city" not in text
 
 
 def test_search_extract_rows_are_counted(tmp_path):
@@ -827,53 +844,15 @@ def test_search_extract_rows_are_counted(tmp_path):
     assert ds.count_search_extract_rows(f) == 2
 
 
-# --- v3.6 D12: no directory listing left unresearched below the cap ----------------------
-
-def test_check_unresearched_holds_each_directory_line(tmp_path):
-    log = tmp_path / "run_log.md"
-    # WP-0042 as delivered: no unresearched count at all. A missing U is layout, not content
-    # (owner, 2026-11-03): it is noted for us with the computed gap, not sent back.
-    log.write_text("- Irvine — churchfinder: listed 20, already known 0, reported 4; "
-                   "oursweb: listed 29, already known 1, reported 0\n", encoding="utf-8")
-    assert ds.check_unresearched(log) == []
-    unread = ds.unread_sweep(log)
-    assert len(unread) == 2 and unread[0].startswith("churchfinder ~16") and unread[1].startswith("oursweb ~28")
-    log.write_text("- Irvine — churchfinder: listed 20, already known 0, reported 4, unresearched 16; "
-                   "oursweb: listed 29, already known 1, reported 19, unresearched 0\n"
-                   "- Brea — churchfinder: listed 19, already known 2, reported 4, unresearched 9, cap reached; "
-                   "oursweb: listed 367, already known 0, reported 1, unresearched 0\n"
-                   "- Stanton — Churchfinder: listed 9, already known 0, reported 3, Unresearched 0; "
-                   "oursweb: listed 0, already known 0, reported 0, unresearched 0\n"
-                   "Prose that mentions churchfinder without a count is ignored.\n", encoding="utf-8")
-    errs = ds.check_unresearched(log)
-    assert errs == ["- `- Irvine — churchfinder: listed 20, already known 0, reported 4, unresearched 16; oursweb: "
-                    "listed 29, already known 1, reported 19, unresearched 0`: churchfinder unresearched 16, "
-                    "cap not reached"]
-
-
-
-def test_check_unresearched_reads_past_a_semicolon_in_parentheses(tmp_path):
-    # WP-0042 / WP-0043 as delivered: a note in parentheses holds a `;`.
-    log = tmp_path / "run_log.md"
-    log.write_text("- Laguna Beach — churchfinder: listed 14, known 3 (corrected by recount — 22660, 22662; "
-                   "the v3.5 line said 1), reported-new 2, unresearched 0; oursweb: listed 0, unresearched 0\n"
-                   "- Colton — churchfinder: listed 20, known 1 (KNOWN FLAG: no address to cross-confirm; "
-                   "if required, U becomes 14), reported-old 4, unresearched 13 — CAP REACHED (reported 4/4); "
-                   "oursweb: listed 0, known 0, reported 0, unresearched 0\n"
-                   "- Chino — churchfinder: listed 9 (note; more), reported 2, unresearched 3; "
-                   "oursweb: listed 0, unresearched 0\n", encoding="utf-8")
-    errs = ds.check_unresearched(log)
-    assert len(errs) == 1 and "Chino" in errs[0] and "churchfinder unresearched 3, cap not reached" in errs[0]
-
 def test_the_activity_template_took_every_edit():
     # str.replace is silent when its target drifts; each edit must have landed.
     t = ds.ACTIVITY_TASK
     assert t.startswith("# {wp_id} — re-check congregations:") and "as `active`" in t and "page that failed" in t
 
 
-def test_a_discovery_delivery_with_unresearched_listings_goes_back_to_muse(queue, monkeypatch):
+def test_a_discovery_delivery_without_a_run_log_goes_back_to_muse(queue, monkeypatch):
     drive, ret, _ = queue
-    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))  # only the sweep is under test
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))  # only the D12 log is under test
     (ds.OUTBOX / "WP-0042").mkdir()
     (ds.OUTBOX / "WP-0042" / "known_congregations.csv").write_text("known_id\n", encoding="utf-8")
     ds.save_status({"WP-0042": dict(wp_id="WP-0042", title="south OC", state="queued", published_at="x")})
@@ -887,91 +866,16 @@ def test_a_discovery_delivery_with_unresearched_listings_goes_back_to_muse(queue
                                     f"run_log.md sha256={_sha(wp / 'run_log.md')}\npartial: {partial}\n",
                                     encoding="utf-8")
 
-    deliver("- Irvine — churchfinder: listed 20, already known 0, reported 1, unresearched 19; "
-            "oursweb: listed 0, already known 0, reported 0, unresearched 0\n")
+    deliver("  \n")
     status = ds.load_status()
     assert ds.pull_package(wp, status, recheck=False) == "needs_fix"
-    assert "unresearched 19, cap not reached" in (drive / "feedback" / "WP-0042.md").read_text(encoding="utf-8")
-    deliver("- Irvine — churchfinder: listed 20, already known 0, reported 1, unresearched 19, cap reached; "
-            "oursweb: listed 0, already known 0, reported 0, unresearched 0\n")
+    feedback = (drive / "feedback" / "WP-0042.md").read_text(encoding="utf-8")
+    assert "web search, denomination locators, IRS EO BMF leads" in feedback
+    deliver("- Irvine — web search: 5 new leads, 4 reported; denomination locators: 1 new lead, "
+            "1 reported; IRS EO BMF leads: 0 (v3.9)\n", partial="yes")
     assert ds.pull_package(wp, status, recheck=False) == "pending_build"
-    # A declared partial delivery (README step 4) is accepted with the rest noted for us (PR #59 review).
-    deliver("- Irvine — churchfinder: listed 20, already known 0, reported 1, unresearched 19; "
-            "oursweb: listed 0, already known 0, reported 0, unresearched 0\n", partial="yes")
-    assert ds.pull_package(wp, status, recheck=False) == "pending_build"
-    assert "1 sweep segment(s) with listings unresearched; queue them" in status["WP-0042"]["note"]
     assert "partial delivery; queue the rest" in status["WP-0042"]["note"]
     assert (ret / "new_candidates_WP0042.csv").exists()
-
-
-def test_an_owner_accepted_sweep_is_ingested_with_a_note(queue, monkeypatch, tmp_path):
-    drive, ret, _ = queue
-    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))  # only the sweep is under test
-    (ds.OUTBOX / "WP-0044").mkdir()
-    (ds.OUTBOX / "WP-0044" / "known_congregations.csv").write_text("known_id\n", encoding="utf-8")
-    ds.save_status({"WP-0044": dict(wp_id="WP-0044", title="Riverside", state="queued", published_at="x")})
-    wp = drive / "returns" / "WP-0044"
-    wp.mkdir()
-    _deliver(wp, body="candidate_ref,task\nWP0044-001,WP0044\n")
-    (wp / "run_log.md").write_text("- Riverside: churchfinder 20 / known 3 / reported 5.\n", encoding="utf-8")
-    (wp / "DONE.md").write_text(f"new_candidates.csv sha256={_sha(wp / 'new_candidates.csv')}\n"
-                                f"run_log.md sha256={_sha(wp / 'run_log.md')}\npartial: no\n", encoding="utf-8")
-    ledger = tmp_path / "sweep_accepted.csv"
-    monkeypatch.setattr(ds, "SWEEP_ACCEPTED", ledger)
-    status = ds.load_status()
-    assert ds.pull_package(wp, status, recheck=False) == "needs_fix"  # not in the ledger yet
-
-    ledger.write_text("wp_id,decided_at,reason\nWP-0044,2026-11-03,format\n", encoding="utf-8")
-    status["WP-0044"]["done_sha256"] = ""  # what pull --again does
-    assert ds.pull_package(wp, status, recheck=False) == "pending_build"
-    assert "D12 sweep report accepted in-house 2026-11-03" in status["WP-0044"]["note"]
-    assert (ret / "new_candidates_WP0044.csv").exists()
-    assert not (drive / "feedback" / "WP-0044.md").exists()
-
-
-def test_the_sweep_ledger_lists_only_dashed_package_ids():
-    rows = ds.sweep_accepted()
-    assert rows and all(ds.WP_RE.match(wp) and r["decided_at"] and r["reason"] for wp, r in rows.items())
-
-
-def test_the_sweep_is_read_in_the_layouts_muse_used(tmp_path):
-    # WP-0044: slashes, a city wrapped onto the next line, "(cap met)".
-    log = tmp_path / "run_log.md"
-    log.write_text("- Norco: churchfinder 20 / known 9 / reported 1 (+1 possible match, see hard rows).\n"
-                   "  Oursweb: listed 1, already known 0, reported 1.\n"
-                   "- Cathedral City: churchfinder 18 / known 2 / reported 3 (cap met). Oursweb: listed 1, "
-                   "already known 0, reported 0.\n"
-                   "- Light of the World (San Diego, 1846 Logan Ave per churchfinder): no own site.\n",
-                   encoding="utf-8")
-    assert ds.check_sweep(log) == "" and ds.check_unresearched(log) == []
-    norco = [c for item, d, c, _ in ds.read_sweep(log) if item.startswith("- Norco")]
-    assert norco == [{"listed": 20, "known": 9, "reported": 1}, {"listed": 1, "known": 0, "reported": 1}]
-    assert [u.split(" (")[0] for u in ds.unread_sweep(log)] == ["churchfinder ~10 unresearched"]
-
-    # WP-0047 / WP-0048: a table with a "listed / known / reported / U" cell per directory.
-    log.write_text("| City | churchfinder: listed / known / reported / U | oursweb: listed / known / reported / U |\n"
-                   "|---|---|---|\n"
-                   "| Moorpark | 14 / 1 / 4 / 0 (cap reached) | unknown / — / 0 / 0* (page did not render) |\n"
-                   "| Ventura | 19 / 3 / 5 / 11 (cap NOT reached — 4 not fully researched) | unknown / — / 0 / 0* |\n"
-                   "| Goleta | page did not render (upstream 429) / still-owed | unknown / — / 0 / 0* |\n",
-                   encoding="utf-8")
-    errs = ds.check_unresearched(log)
-    assert len(errs) == 1 and "Ventura" in errs[0] and "churchfinder unresearched 11, cap not reached" in errs[0]
-    assert [u.split(":")[0] for u in ds.unread_sweep(log)] == ["churchfinder counts not readable"]
-
-    # WP-0046: one column per count, the directory named only on the first.
-    log.write_text("| City | churchfinder listed | already known (firm) | rows from this page | oursweb |\n"
-                   "|---|---|---|---|---|\n"
-                   "| Oceanside | 21 lines / 18 unique | 0 | 10 | listed 1, already known 0, reported 0 |\n",
-                   encoding="utf-8")
-    assert ds.check_unresearched(log) == []
-    assert len(ds.unread_sweep(log)) == 2  # neither directory states U: we read it
-
-
-def test_a_log_that_never_names_a_directory_has_no_sweep(tmp_path):
-    log = tmp_path / "run_log.md"
-    log.write_text("- Riverside: 5 congregations reported from web search.\n", encoding="utf-8")
-    assert ds.check_sweep(log) == "no 'churchfinder / oursweb' sweep report"
 
 
 # --- verification packages (what a directory record is) --------------------------------

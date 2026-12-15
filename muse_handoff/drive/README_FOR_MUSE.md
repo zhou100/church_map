@@ -2,7 +2,7 @@
 
 This folder is a work queue. We put work packages in `outbox/`. You do them and put the results in `returns/`. Nobody needs to send a message for work to move: we check this folder several times a day.
 
-**All research rules are in `reference/BRIEF_v3.md` (v3.8) and still apply.** v3.3 makes the deeper search in its section A required: events, news, sermons and bulletins, before any row is `unresolved`. **v3.7 makes the Facebook Page optional** (A2): open it when it helps, not as a required step. v3.4 adds the directory sweep (S5, D12): discovery starts from the churchfinder.com and church.oursweb.net listings for each city. v3.5 (from WP-0034) says what we can verify: a dated quote is visible page text on a stable page, never a metadata timestamp or a video channel, and a Facebook excerpt is the post's own words. **v3.8** lets you cite text your search tool read from the exact cited URL when our re-check finds it on that page (disclose it per row), and routes rows that need their Page to a targeted second pass instead of leaving them unresolved-final. This file covers only how work moves through the folder.
+**All research rules are in `reference/BRIEF_v3.md` (v3.9) and still apply.** v3.3 makes the deeper search in its section A required: events, news, sermons and bulletins, before any row is `unresolved`. **v3.7 makes the Facebook Page optional** (A2): open it when it helps, not as a required step. v3.5 (from WP-0034) says what we can verify: a dated quote is visible page text on a stable page, never a metadata timestamp or a video channel, and a Facebook excerpt is the post's own words. **v3.8** lets you cite text your search tool read from the exact cited URL when our re-check finds it on that page (disclose it per row), and routes rows that need their Page to a targeted second pass instead of leaving them unresolved-final. **v3.9 replaces the discovery directory sweep with web search, denomination locators and IRS EO BMF leads; churchfinder.com and church.oursweb.net must not be used.** This file covers only how work moves through the folder.
 
 ## Who writes where
 
@@ -35,7 +35,7 @@ Packages are sized for that limit:
 | Package | Rows |
 |---|---:|
 | `verify` and `recheck` | 100–150 |
-| `find` (D12 directory sweep) | about 50 |
+| `find` (D12 discovery sources) | about 50 |
 | `worship-location` and `service-times` confirms | up to 300 (one fact per row) |
 
 ## Facebook is a second pass

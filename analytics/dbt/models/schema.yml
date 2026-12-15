@@ -83,7 +83,7 @@ models:
           - accepted_values: {values: ['yes', 'no', 'unknown']}
       - name: found_via
         tests:
-          - accepted_values: {values: [fb_page_search, fb_group_lead, web_search, denomination_directory, host_church_site, church_directory]}
+          - accepted_values: {values: [fb_page_search, fb_group_lead, web_search, denomination_directory, host_church_site, church_directory, irs_bmf_lead]}
       - name: host_church_id
         description: >
           The directory church whose building or venue the candidate meets in

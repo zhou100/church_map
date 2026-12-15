@@ -32,7 +32,7 @@ The dedupe helpers are the identity router's (`scripts/route_identity_conflicts_
 Package sizes (Muse's capacity answer, 2026-12-12):
   * verify and recheck: 100-150 rows per package (a whole-queue build rebalances the
     last packages so none is left below 100);
-  * find (D12 sweep): about 50;
+  * find (D12 discovery sources): about 50;
   * worship-location and service-times confirms: up to 300.
 
 Private inputs (names, addresses, phones stay out of the public repo):
@@ -116,9 +116,11 @@ FB_NOTE = (
     "the congregation, write `facebook lead` in `notes` and keep `status = unresolved`; we route it "
     "to the targeted second pass. Never mark a row unresolved-final just because it needs Facebook.")
 FIND_NOTE = (
-    "Bulk queue: find congregations missing from our directory in the cities of this metro. Apply "
-    "the D12 directory sweep and section A in full; the caps are maximums, and every new listing "
-    "below a city's cap is researched (v3.6). Report per city as `run_log.md` requires.")
+    "Bulk queue: find congregations missing from our directory in the cities of this metro. Use "
+    "web search, denomination locators and IRS EO BMF leads (D12, v3.9) and apply section A in "
+    "full; the caps are maximums, and every new lead below a city's cap is researched. Do not use "
+    "churchfinder.com or church.oursweb.net; these two sites must not be used. Report the sources "
+    "searched and counts per city in `run_log.md`.")
 
 
 def now_utc() -> str:
@@ -961,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--recent-days", type=int, default=30)
     ap.add_argument("--target", type=int, default=DEFAULT_TARGET, help="rows to queue")
     ap.add_argument("--work-dir", default=str(OUTBOX / "bulk-queue-2026-12-12"))
-    ap.add_argument("--no-find", action="store_true", help="skip D12 discovery packages")
+    ap.add_argument("--no-find", action="store_true", help="skip D12 find (discovery) packages")
     ap.add_argument("--build", action="store_true", help="create local outbox packages")
     ap.add_argument("--publish", action="store_true", help="publish built packages to Drive in order")
     ap.add_argument("--publish-plan", action="store_true",
