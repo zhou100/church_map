@@ -26,7 +26,9 @@ Never edit, move, or delete files outside `returns/`. Never delete anything in `
 
 ## How many packages, and how big
 
-You may work on **up to four packages at a time**. You may run **six** when they are all `verify` or `recheck` batches of the same kind, so parallel work stays on the same sites. The queue is ordered by evidence likelihood within each metro and staggered across metros, so consecutive packages should not share a host; if two packages you hold both need the same site, take one site at a time.
+You may work on **up to four packages at a time** (the default cap). You may run **up to six** when all of them are `verify` or `recheck` batches of the same kind; the queue is ordered by evidence likelihood within each metro and staggered across metros so parallel packages do not share a host. If two packages you hold both need the same site, take one site at a time.
+
+If any package is returned as `needs_fix`, finish the `needs_fix` package before taking new work and hold at **four** concurrent packages until the next delivery is accepted cleanly.
 
 Packages are sized for that limit:
 
