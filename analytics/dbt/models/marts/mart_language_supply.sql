@@ -11,10 +11,16 @@ with directory as (
     where r.is_in_scope and m.service_languages is not null
 ),
 new_congregations as (
-    select candidate_id, 'new_congregation', city, service_languages, verified_active,
-           service_displayable, kids_displayable, profile_ready
-    from {{ ref('int_candidate_readiness') }}
-    where is_new_congregation and service_languages is not null
+    -- Match-set-aside candidates are duplicates, not new congregations.
+    select c.candidate_id, 'new_congregation', c.city, c.service_languages, c.verified_active,
+           c.service_displayable, c.kids_displayable, c.profile_ready
+    from {{ ref('int_candidate_readiness') }} c
+    where c.is_new_congregation and c.service_languages is not null
+      and not exists (
+          select 1
+          from {{ ref('mart_new_congregation_directory_matches') }} m
+          where m.candidate_id = c.candidate_id
+      )
 ),
 exploded as (
     select subject_id, origin, city, btrim(lang) as language, active, service_displayable, kids_displayable, ready
