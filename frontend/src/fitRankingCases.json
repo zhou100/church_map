@@ -1,5 +1,5 @@
 {
-  "_about": "Shared by searchScope.test.js (rankForYou) and tests/test_cross_city_search.py (server for_you order). Owner decision #156: selected service language first, then selected kids program, then distance; checked service time plus address only breaks ties inside a one-mile band; worship is a later tie-break. A case's own prefs replaces the default.",
+  "_about": "Shared by churchProfile.test.js (rankForYou) and tests/test_cross_city_search.py (server for_you order). Owner decisions #155/#156: selected service language first, then selected kids program, then distance; within equal preference matches at a similar distance (within SIMILAR_DISTANCE_MILES = 1.0 mi via continuous effective distance), both a verified service time and verified address rank ahead of a closer listing missing either; worship is a later tie-break. A case's own prefs replaces the default.",
   "prefs": { "languages": ["English"], "worship": [], "kids": ["kids_ministry"] },
   "cases": [
     {
@@ -21,7 +21,7 @@
       "order": ["confirmed kids", "closer unknown"]
     },
     {
-      "name": "checked service time and address win inside a one-mile band",
+      "name": "checked service time and address win within similar distance",
       "rows": [
         { "name": "closer unverified", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.0 },
         { "name": "checked details", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.2, "visit_details": true }
@@ -29,7 +29,23 @@
       "order": ["checked details", "closer unverified"]
     },
     {
-      "name": "outside the band, distance wins",
+      "name": "similar distance crosses integer mile boundaries without a cliff",
+      "rows": [
+        { "name": "closer unverified across mile mark", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 1.56 },
+        { "name": "checked details across mile mark", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.0, "visit_details": true }
+      ],
+      "order": ["checked details across mile mark", "closer unverified across mile mark"]
+    },
+    {
+      "name": "exact 1.0 mile similar-distance boundary favors verified details",
+      "rows": [
+        { "name": "closer unverified at boundary", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 1.5 },
+        { "name": "checked details at boundary", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.5, "visit_details": true }
+      ],
+      "order": ["checked details at boundary", "closer unverified at boundary"]
+    },
+    {
+      "name": "outside similar distance (over 1.0 mile farther), closer listing wins",
       "rows": [
         { "name": "closer unverified", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 1.0 },
         { "name": "checked farther", "service_languages": ["English"], "kids_programs": [{ "program_type": "other", "age_bands": ["children"] }], "distance_miles": 2.2, "visit_details": true }

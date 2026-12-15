@@ -269,10 +269,16 @@ def test_shared_ranking_fixtures_drive_the_server_order(case):
     async def body(con, repo):
         city = f"Rankville {case['name'][:28]}"
         for index, row in enumerate(case["rows"]):
+            extra = (
+                {"service_times": "Sun 10:00 AM", "address": "100 Main St"}
+                if row.get("visit_details")
+                else {}
+            )
             church = await insert(
                 con, row["name"], city=city, lat=miles_lat(row["distance_miles"]),
                 service_languages=row.get("service_languages"),
                 extracted_tags=row.get("extracted_tags"),
+                **extra,
             )
             for program in row.get("kids_programs", []):
                 await insert_program(con, church, program["program_type"], program["age_bands"])
@@ -283,6 +289,122 @@ def test_shared_ranking_fixtures_drive_the_server_order(case):
             city=city, state="ZZ", origin=(0.0, -140.0), sort="for_you",
             prefs=case.get("prefs", RANKING["prefs"]), limit=50, offset=0)
         assert [r["name"] for r in rows] == case["order"]
+    run(body)
+
+
+@pg
+def test_verified_visit_details_require_both_fields_and_keep_closer_incomplete_below():
+    """Owner decision (#155): with equal preference matches at similar distances
+    (within SIMILAR_DISTANCE_MILES = 1.0 mi), a church with BOTH a verified
+    service time and a verified address ranks ahead of closer listings missing
+    either field, and those closer listings remain available below it."""
+    async def body(con, repo):
+        city = "VisitDetailsVille"
+        prefs = {"languages": ["English"], "worship": [], "kids": ["kids_ministry"]}
+
+        # Closer listings that each miss a requirement:
+        # 1) Verified service time only (missing verified address) at 1.56 mi.
+        time_only = await full_match(
+            con, "time only closer", 1.56, city=city,
+            service_times="Sun 9:00 AM", address="10 Oak St",
+        )
+        await insert_checked(con, time_only, "service_times")
+
+        # 2) Verified address only (missing verified service time) at 1.65 mi.
+        addr_only = await full_match(
+            con, "address only closer", 1.65, city=city,
+            service_times="Sun 10:00 AM", address="20 Oak St",
+        )
+        await insert_checked(con, addr_only, "address")
+
+        # 3) Both columns filled, but neither verified in church_fact_sources at 1.75 mi.
+        unverified_both = await full_match(
+            con, "unverified both closer", 1.75, city=city,
+            service_times="Sun 10:30 AM", address="30 Oak St",
+        )
+
+        # 4) Checked rows exist, but service_times column is blank at 1.80 mi.
+        blank_value = await full_match(
+            con, "blank value closer", 1.80, city=city,
+            service_times="   ", address="40 Oak St",
+        )
+        await insert_checked(con, blank_value, "service_times")
+        await insert_checked(con, blank_value, "address")
+
+        # 5) Verified BOTH service time and address, crossing the 2.0 mi mark (0.44 mi
+        #    farther than time_only, well within SIMILAR_DISTANCE_MILES = 1.0 mi).
+        verified_both = await full_match(
+            con, "verified both", 2.0, city=city,
+            service_times="Sun 11:00 AM", address="50 Oak St",
+        )
+        await insert_checked(con, verified_both, "service_times")
+        await insert_checked(con, verified_both, "address")
+
+        # 6) Much closer unverified church outside SIMILAR_DISTANCE_MILES (0.8 mi vs 2.0 mi).
+        much_closer = await full_match(
+            con, "much closer unverified", 0.8, city=city,
+        )
+
+        rows = await repo.list_scoped(
+            city=city, state="ZZ", origin=(0.0, -140.0), sort="for_you",
+            prefs=prefs, limit=50, offset=0,
+        )
+        assert [r["name"] for r in rows] == [
+            "much closer unverified",
+            "verified both",
+            "time only closer",
+            "address only closer",
+            "unverified both closer",
+            "blank value closer",
+        ]
+        by_name = {r["name"]: r for r in rows}
+        assert by_name["verified both"]["visit_details"] == 1
+        for incomplete in (
+            "time only closer",
+            "address only closer",
+            "unverified both closer",
+            "blank value closer",
+            "much closer unverified",
+        ):
+            assert by_name[incomplete]["visit_details"] == 0
+
+        # Also works when no preferences are selected (equal 0 preference matches).
+        no_pref_rows = await repo.list_scoped(
+            city=city, state="ZZ", origin=(0.0, -140.0), sort="for_you",
+            prefs={"languages": [], "worship": [], "kids": []}, limit=50, offset=0,
+        )
+        assert [r["name"] for r in no_pref_rows] == [
+            "much closer unverified",
+            "verified both",
+            "time only closer",
+            "address only closer",
+            "unverified both closer",
+            "blank value closer",
+        ]
+    run(body)
+
+
+@pg
+def test_unmapped_verified_church_ranks_above_unmapped_unverified_church():
+    async def body(con, repo):
+        city = "UnmappedVisitVille"
+        prefs = {"languages": ["English"], "worship": [], "kids": []}
+        unverified = await insert(
+            con, "unmapped unverified", city=city, lat=None,
+            service_languages="English",
+        )
+        verified = await insert(
+            con, "unmapped verified", city=city, lat=None,
+            service_languages="English",
+            service_times="Sun 10:00 AM", address="100 Main St",
+        )
+        await insert_checked(con, verified, "service_times")
+        await insert_checked(con, verified, "address")
+        rows = await repo.list_scoped(
+            city=city, state="ZZ", origin=(0.0, -140.0), sort="for_you",
+            prefs=prefs, limit=20, offset=0,
+        )
+        assert [r["id"] for r in rows] == [verified, unverified]
     run(body)
 
 

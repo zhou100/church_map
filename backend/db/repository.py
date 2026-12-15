@@ -397,11 +397,22 @@ def fit_sql(prefs: dict) -> tuple[str, list]:
     return ("(" + " + ".join(parts.values()) + ")::float8"), params
 
 
-# A church can be compared on visit details only when both facts passed the
-# publish gate (church_fact_sources, migration 0006). This is a tie-break
-# inside a mile-wide distance band, never a reason to outrank a closer
-# church outside it (#155).
-_VISIT_DETAILS_SQL = """(CASE WHEN EXISTS (
+# Explicit "similar distance" window (#155): within equal preference matches, a
+# church with both a verified service time and a verified address outranks a
+# closer listing missing either whenever it is within SIMILAR_DISTANCE_MILES of
+# the closer listing. Using a continuous effective-distance offset
+# (`distance_miles - SIMILAR_DISTANCE_MILES`) avoids arbitrary integer-mile
+# cliffs (e.g. 1.56 mi vs 2.00 mi) while remaining a strict total order for SQL
+# pagination. Outside this window, the closer church ranks first; the closer
+# listing missing either verified field always stays in the list below.
+SIMILAR_DISTANCE_MILES = 1.0
+
+# A church counts as having verified visit details only when both service_times
+# and address are non-blank AND have checked_at in church_fact_sources
+# (migration 0006, the publish gate's ledger).
+_VISIT_DETAILS_SQL = """(CASE WHEN BTRIM(COALESCE(c.service_times, '')) <> ''
+    AND BTRIM(COALESCE(c.address, '')) <> ''
+    AND EXISTS (
         SELECT 1 FROM church_fact_sources f
          WHERE f.church_id = c.church_id AND f.field = 'service_times'
            AND f.checked_at IS NOT NULL)
@@ -517,9 +528,12 @@ class ChurchRepository:
         and, for a city, its approximate center (`_city_center`) unless given;
         rows without coordinates carry a NULL distance and come last. `for_you`:
         selected service language first, then the selected kids program, then
-        proximity (owner decision 2026-12-12, #156); a verified service time
-        and address win only inside a one-mile distance band, and the worship
-        style is a later tie-break, so neither can overturn the priorities.
+        proximity (owner decision 2026-12-12, #156); within equal preference
+        matches at a similar distance (within ``SIMILAR_DISTANCE_MILES`` = 1.0
+        mile, via continuous ``distance_miles - SIMILAR_DISTANCE_MILES``), a
+        church with both a verified service time and a verified address ranks
+        ahead of a closer listing missing either (#155). Worship style is a
+        later tie-break, so neither can overturn the priorities.
         Unselected questions are skipped. Unknown attributes score 0, never
         excluded. Every row carries `total_count` for the whole scope.
         """
@@ -535,7 +549,7 @@ class ChurchRepository:
             ),
             "for_you": (
                 "s.language_fit DESC, s.kids_fit DESC,"
-                " FLOOR(s.distance_miles) ASC NULLS LAST,"
+                f" (s.distance_miles - CASE WHEN s.visit_details = 1 THEN {SIMILAR_DISTANCE_MILES} ELSE 0.0 END) ASC NULLS LAST,"
                 " s.visit_details DESC, s.worship_fit DESC,"
                 " s.distance_miles ASC NULLS LAST,"
                 " s.profile_score DESC, s.name ASC, s.id ASC"

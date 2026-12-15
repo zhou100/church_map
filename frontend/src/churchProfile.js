@@ -395,15 +395,24 @@ export function bandLabels(program) {
   return program.age_bands.map(band => band === 'young_adult' ? 'Young adults' : bandLabel(band))
 }
 
-// The same order as the server's `for_you` (#156): selected service language
-// first, then the selected kids program, then proximity. A checked service
-// time and address only break ties inside a one-mile band, and worship is a
-// later tie-break, so neither can lift a church over a language or kids
-// match. Equal keys keep the order they came in (the server already sorted
-// them), so with no preferences the rows are returned untouched.
+// Explicit "similar distance" window (#155), matching SIMILAR_DISTANCE_MILES
+// in backend/db/repository.py: within equal preference matches, a church with
+// both a verified service time and a verified address outranks a closer
+// listing missing either whenever it is within 1.0 mile of that listing.
+export const SIMILAR_DISTANCE_MILES = 1
+
+// The same order as the server's `for_you` (#155, #156): selected service
+// language first, then the selected kids program, then proximity. Within equal
+// preference matches, a church with both a verified service time and a verified
+// address receives a continuous SIMILAR_DISTANCE_MILES (1.0 mi) distance
+// advantage (no integer-mile boundary cliffs), and worship is a later
+// tie-break, so neither can lift a church over a language or kids match. Equal
+// keys keep the order they came in (the server already sorted them), so with no
+// preferences the rows are returned untouched.
 function rankKey(church, prefs) {
   const signals = fitSignals(church, prefs)
   const distance = Number.isFinite(church.distance_miles) ? church.distance_miles : Infinity
+  const visit = church.visit_details ? 1 : 0
   return {
     language: signals.some(signal => signal.pref === 'language') ? 1 : 0,
     kids: signals
@@ -411,18 +420,20 @@ function rankKey(church, prefs) {
       .reduce((best, signal) => Math.max(best, signal.weight), 0),
     worship: signals.some(signal => signal.pref === 'worship') ? 1 : 0,
     distance,
-    band: Number.isFinite(distance) ? Math.floor(distance) : Infinity,
-    visit: church.visit_details ? 1 : 0,
+    effectiveDistance: Number.isFinite(distance)
+      ? distance - (visit ? SIMILAR_DISTANCE_MILES : 0)
+      : Infinity,
+    visit,
   }
 }
 
 function compareRankKeys(a, b) {
   if (a.language !== b.language) return b.language - a.language
   if (a.kids !== b.kids) return b.kids - a.kids
-  if (a.band !== b.band) {
-    if (a.band === Infinity) return 1
-    if (b.band === Infinity) return -1
-    return a.band - b.band
+  if (a.effectiveDistance !== b.effectiveDistance) {
+    if (a.effectiveDistance === Infinity) return 1
+    if (b.effectiveDistance === Infinity) return -1
+    return a.effectiveDistance - b.effectiveDistance
   }
   if (a.visit !== b.visit) return b.visit - a.visit
   if (a.worship !== b.worship) return b.worship - a.worship
