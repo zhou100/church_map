@@ -10,11 +10,13 @@
 # written with a temp file + rename so a reader never sees a half-written state.
 #
 # Decisions about the lock are made under a short-lived sibling mutex directory
-# ($file.mutex): mkdir is atomic on the shared filesystem, so two processes that
-# both see the lock free or stale serialize, and only the first one writes the
-# new generation. Each acquisition carries a unique token in the lock body;
-# release only overwrites the file when the token still matches, so an owner
-# whose stale lock was reclaimed cannot mark the new owner's lock released.
+# ($file.mutex): the first contender creates it, and only the process whose
+# noclobber (O_CREAT|O_EXCL) owner-file write succeeds holds it, so two
+# processes that both see the lock free or stale serialize even when a
+# coreutils mkdir build reports success for a lost create race. Each
+# acquisition carries a unique token in the lock body; release only overwrites
+# the file when the token still matches, so an owner whose stale lock was
+# reclaimed cannot mark the new owner's lock released.
 INTAKE_LOCK_FILE=""
 INTAKE_LOCK_OWNED=0
 INTAKE_LOCK_TOKEN=""
@@ -70,11 +72,20 @@ _intake_lock_take_mutex() {
     local mutex=$1 attempt=0 now mtime
     while ((attempt < INTAKE_LOCK_WAIT_STEPS)); do
         if mkdir "$mutex" 2>/dev/null; then
-            return 0
+            # mkdir(1) is not a reliable test-and-set on every coreutils build:
+            # uutils mkdir can exit 0 for the loser of a concurrent create race
+            # (its first stat sees ENOENT, the kernel returns EEXIST, and the
+            # utility re-stats and reports success). Only one contender can
+            # create the owner file: the shell's noclobber redirection uses
+            # O_CREAT|O_EXCL, so the directory is held by exactly one process.
+            if ( set -C; printf '%s\n' "$$" >"$mutex/owner" ) 2>/dev/null; then
+                return 0
+            fi
         fi
         now="$(date -u +%s)"
         mtime="$(_intake_lock_mtime "$mutex")"
         if [[ $mtime =~ ^[0-9]+$ ]] && ((now - mtime >= INTAKE_LOCK_MUTEX_STALE)); then
+            rm -f "$mutex/owner" 2>/dev/null || true
             if rmdir "$mutex" 2>/dev/null; then
                 continue
             fi
@@ -87,6 +98,7 @@ _intake_lock_take_mutex() {
 
 _intake_lock_release_mutex() {
     local mutex=$1
+    rm -f "$mutex/owner" 2>/dev/null || true
     rmdir "$mutex" 2>/dev/null || true
 }
 

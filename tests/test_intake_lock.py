@@ -173,6 +173,99 @@ exec {shlex.quote(real_mv)} "$@"
     assert token, "the held lock must carry an owner token"
 
 
+def test_non_exclusive_mkdir_command_cannot_let_two_writers_in(tmp_path):
+    """uutils mkdir can exit 0 for the loser of a concurrent create race.
+
+    The lock must not treat mkdir(1)'s exit status alone as its mutex: on a
+    runner where both mkdir calls report success, both writers reached mv and
+    both exited 0 before the owner file made the mutex exclusive.
+    """
+    lock = tmp_path / "drive" / ".churchmap-intake.lock"
+    lock.parent.mkdir(parents=True)
+    mutex = Path(str(lock) + ".mutex")
+    race_dir = tmp_path / "race"
+    race_dir.mkdir()
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    real_mkdir = shutil.which("mkdir")
+    real_mv = shutil.which("mv")
+    real_sleep = shutil.which("sleep")
+    assert real_mkdir and real_mv and real_sleep
+    attempts = race_dir / "mkdir-attempts"
+    sleeps = race_dir / "sleeps"
+    arrivals = race_dir / "mv-arrivals"
+    go = race_dir / "go"
+    release = race_dir / "release"
+    _write_exec(
+        stub_bin / "mkdir",
+        f"""#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = {shlex.quote(str(mutex))} ]; then
+        printf '%s\\n' "$PPID" >> {shlex.quote(str(attempts))}
+        while [ ! -e {shlex.quote(str(go))} ]; do {shlex.quote(real_sleep)} 0.005; done
+        {shlex.quote(real_mkdir)} "$@" 2>/dev/null
+        # The CI failure: report success even when mkdir got EEXIST.
+        exit 0
+    fi
+done
+exec {shlex.quote(real_mkdir)} "$@"
+""",
+    )
+    _write_exec(
+        stub_bin / "sleep",
+        f"""#!/bin/sh
+printf '%s\\n' "$PPID" >> {shlex.quote(str(sleeps))}
+exec {shlex.quote(real_sleep)} "$@"
+""",
+    )
+    _write_exec(
+        stub_bin / "mv",
+        f"""#!/bin/sh
+printf '%s\\n' "$PPID" >> {shlex.quote(str(arrivals))}
+while [ ! -e {shlex.quote(str(release))} ]; do {shlex.quote(real_sleep)} 0.01; done
+exec {shlex.quote(real_mv)} "$@"
+""",
+    )
+    env = _lock_env(tmp_path, CHURCHMAP_INTAKE_LOCK_WAIT_STEPS="1200")
+    env["PATH"] = f"{stub_bin}:{env['PATH']}"
+    procs = [
+        subprocess.Popen(
+            ["bash", "-c", _ACQUIRE_SCRIPT, "intake-lock", str(INTAKE_LOCK), str(lock)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for _ in range(2)
+    ]
+    deadline = time.monotonic() + 30
+    try:
+        while True:
+            waiters = set(_marker_lines(attempts))
+            arrived = _marker_lines(arrivals)
+            slept = _marker_lines(sleeps)
+            if len(waiters) >= 2 and not go.exists():
+                go.write_text("", encoding="utf-8")
+            # Old code: both reach mv. Fixed code: the loser cannot get the
+            # owner file and waits, while the winner waits at mv.
+            if len(arrived) >= 2 or (arrived and slept):
+                break
+            if all(proc.poll() is not None for proc in procs):
+                break
+            assert time.monotonic() < deadline, "writers did not reach the rendezvous"
+            time.sleep(0.01)
+        assert len(arrived) == 1, "two writers reached the critical section"
+        release.write_text("", encoding="utf-8")
+        outputs = [proc.communicate(timeout=30) for proc in procs]
+    finally:
+        go.touch(exist_ok=True)
+        release.touch(exist_ok=True)
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+    codes = sorted(proc.returncode for proc in procs)
+    assert codes == [0, 1], (codes, outputs)
+    assert "state=held" in lock.read_text(encoding="utf-8")
+
+
 def test_old_owner_cannot_release_a_new_generation(tmp_path):
     lock = tmp_path / "drive" / ".churchmap-intake.lock"
     lock.parent.mkdir(parents=True)
