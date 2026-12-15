@@ -73,8 +73,9 @@ def _section(row: dict, run_reasons: set[str]) -> str:
         directory = row.get("subject") == str(row.get("church_id"))
         if fields == [("denomination", "replace")] and own == {"replace"} and not directory:
             return "D"
-        if fields == [("scope_status", "fill")] and not own and directory:
-            return "E"
+        if fields == [("scope_status", "fill")] and not own and directory \
+                and row["changes"][0][3] in ("in_scope", "in_scope_labeled", "pending"):
+            return "E"  # a label that hides the church is never routine
     return "full_review"
 
 

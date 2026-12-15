@@ -294,7 +294,8 @@ counts summary is `intake_log.csv` in that store. Keep the checkout aligned with
 The read-only gate (`scripts/publish_gate.py`) runs first. The cycle then
 approves only sections **A, B and E** with `scripts/publish_approved.py`, checks
 that the approved counts equal the independent dry-run counts, checks production
-again, and only then applies. C, D and every full-review row stay unapproved for
+again, and only then applies. Section E holds only labels that keep a church on
+the site; a label that would hide one needs approval by name. C, D and every full-review row stay unapproved for
 a human/bot review. The cycle never calls `--revert`, so it never deletes a
 production row.
 

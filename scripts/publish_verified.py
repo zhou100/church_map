@@ -24,7 +24,10 @@ Write rules:
     city, and never publish a city or state change without an address change;
   * never write a Facebook URL into `website` (the crawler reads it);
   * one transaction per 50 churches; church_fact_sources gets the source of each
-    written fact (no excerpts).
+    written fact (no excerpts);
+  * this command never hides a church visitors can see: such a row is set aside and
+    counted. It needs the Clear test (scripts/publish_gate.py) and a person's
+    approval by name (scripts/publish_approved.py --full-review-file).
 
 This is an out-of-band script like scripts/migrate_data.py, so it uses psycopg
 directly; routers never do.
@@ -46,6 +49,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from backend.db.lock_retry import with_lock_retry_sync
+from scripts import scope_clear
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORTS = ROOT / "analytics" / "exports"
@@ -381,13 +385,16 @@ def main(argv: list[str] | None = None) -> int:
             churches, new = load_marts(ana)
         run_id = "pub-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         plan = build_plan(prod, churches, new)
+        hiding = sum(scope_clear.hides_visible(p) for p in plan)
+        plan = [p for p in plan if not scope_clear.hides_visible(p)]
         diff = write_diff(plan, run_id, args.diff_dir)
         counts = {"mart_churches": len(churches), "mart_new": len(new),
                   "update_rows": sum(p["kind"] == "update" for p in plan),
-                  "insert_rows": sum(p["kind"] == "insert" for p in plan)}
+                  "insert_rows": sum(p["kind"] == "insert" for p in plan),
+                  "set_aside_hiding": hiding}
         if not args.json_summary:
             print(f"{'APPLY' if args.apply else 'DRY RUN'} {run_id}: marts {len(churches)} churches, {len(new)} new\n"
-                  f"{summarize(plan)}\ndiff: {diff}")
+                  f"{summarize(plan)}\nset aside, would hide a visible church: {hiding}\ndiff: {diff}")
         if args.apply:
             result = apply(prod, plan, run_id)
             counts.update(result)
