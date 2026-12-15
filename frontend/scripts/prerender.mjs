@@ -15,7 +15,7 @@ const API_URL = (
   || 'https://churchmap-api.onrender.com'
 ).replace(/\/$/, '')
 const PAGE_SIZE = 500
-const EXAMPLE_CHURCH_ID = 113184
+const EXAMPLE_CHURCH_ID = 111212
 
 function escapeHtml(value) {
   return String(value)

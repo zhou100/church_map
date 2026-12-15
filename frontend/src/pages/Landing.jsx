@@ -14,7 +14,9 @@ import {
   isStartingPoint,
   kidsProgramUnknownNote,
   pickStartingPoints,
+  programHighlights,
   rankForYou,
+  verifiedBadge,
   zeroMatchSentence,
 } from '../churchProfile'
 import { EMPTY_PREFERENCES, hasPreferences, loadPreferences, savePreferences } from '../preferences'
@@ -24,6 +26,8 @@ import { extractCoverage } from '../directoryCounts'
 import CoverageBand from '../components/CoverageBand'
 import DenominationLabel from '../components/DenominationLabel'
 import OsmDataNotice from '../components/OsmDataNotice'
+import RatingSummary from '../components/RatingSummary'
+import VerifiedBadge from '../components/VerifiedBadge'
 
 const PREVIEW_LIMIT = 100
 const NO_CHURCHES = []
@@ -41,6 +45,149 @@ function searchParams({ city, state }) {
 
 function searchUrl(place) {
   return `/search?${searchParams(place)}`
+}
+
+const SOURCE_TYPE_LABEL = {
+  own_site: 'church website',
+  denomination: 'denomination page',
+  fb_page: 'Facebook Page',
+}
+
+const CHECKED_DATE = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+})
+
+function formatCheckedDate(iso) {
+  if (typeof iso !== 'string') return null
+  const parsed = new Date(iso)
+  return Number.isNaN(parsed.getTime()) ? null : CHECKED_DATE.format(parsed)
+}
+
+function ExampleFactSource({ source, fallbackLabel = null }) {
+  const date = formatCheckedDate(source?.checked_at)
+  const label = SOURCE_TYPE_LABEL[source?.source_type] || fallbackLabel
+  const url = source?.source_url || null
+  if (!date && !label && !url) return null
+  return (
+    <span className="fact-source">
+      {[label, date ? `checked ${date}` : null].filter(Boolean).join(' · ')}
+      {url && (
+        <>
+          {(label || date) && ' · '}
+          <a href={url} target="_blank" rel="noopener noreferrer">Source</a>
+        </>
+      )}
+    </span>
+  )
+}
+
+function ExampleProfileShowcase({ church }) {
+  const factSources = church.fact_sources || {}
+  const serviceTime = typeof church.service_times === 'string' && church.service_times.trim()
+    ? church.service_times.trim()
+    : null
+  const street = typeof church.address === 'string' && church.address.trim()
+    ? church.address.trim()
+    : null
+  const cityState = [church.city, church.state].filter(Boolean).join(', ')
+  const fullAddress = street ? [street, cityState].filter(Boolean).join(', ') : null
+  const verifiedKids = typeof church.kids_program === 'string' && church.kids_program.trim()
+    ? church.kids_program.trim()
+    : null
+  const websiteKids = !verifiedKids ? programHighlights(church) : []
+  const kidsValue = verifiedKids || (websiteKids.length ? websiteKids.join(' · ') : null)
+  const kidsProgramSource = !verifiedKids && websiteKids.length
+    ? church.kids_programs?.find(p => p?.source_url) || null
+    : null
+  const primarySource = factSources.service_times || factSources.address || factSources.kids_program || null
+  const verifyUrl = primarySource?.source_url || church.website || null
+  const verifyTarget = SOURCE_TYPE_LABEL[primarySource?.source_type] || 'church website'
+  const badge = verifiedBadge(church)
+
+  return (
+    <section className="profile-showcase" aria-labelledby="profile-showcase-title">
+      <div className="showcase-intro">
+        <p className="eyebrow">A real profile</p>
+        <h2 id="profile-showcase-title">{church.name}</h2>
+        <p>
+          {cityState}
+          {church.denomination ? ` · ${church.denomination}` : ''}
+        </p>
+        <a href={`/church/${church.id}`}>See the full church profile <Icon name="arrow" /></a>
+      </div>
+      <div className="showcase-profile">
+        <div className="showcase-visit">
+          <p className="about-source">Sunday visit details</p>
+          <dl className="showcase-facts">
+            <div className="showcase-fact">
+              <dt>Sunday time</dt>
+              <dd>
+                {serviceTime
+                  ? <span className="fact-value">{serviceTime}</span>
+                  : <span className="fact-unknown">Not confirmed yet</span>}
+                {serviceTime && <ExampleFactSource source={factSources.service_times} />}
+              </dd>
+            </div>
+            <div className="showcase-fact">
+              <dt>Address</dt>
+              <dd>
+                {fullAddress
+                  ? <span className="fact-value">{fullAddress}</span>
+                  : (
+                    <span className="fact-unknown">
+                      Street address not confirmed yet{cityState ? ` (${cityState})` : ''}
+                    </span>
+                  )}
+                {fullAddress && <ExampleFactSource source={factSources.address} />}
+              </dd>
+            </div>
+            <div className="showcase-fact">
+              <dt>Kids</dt>
+              <dd>
+                {kidsValue
+                  ? <span className="fact-value">{kidsValue}</span>
+                  : <span className="fact-unknown">Not listed yet</span>}
+                {verifiedKids && <ExampleFactSource source={factSources.kids_program} />}
+                {!verifiedKids && websiteKids.length > 0 && (
+                  <ExampleFactSource
+                    source={kidsProgramSource ? { source_url: kidsProgramSource.source_url, checked_at: kidsProgramSource.checked_at } : null}
+                    fallbackLabel="from website"
+                  />
+                )}
+              </dd>
+            </div>
+            <div className="showcase-fact">
+              <dt>Visitor ratings</dt>
+              <dd>
+                {church.review_count > 0
+                  ? <RatingSummary church={church} />
+                  : <span className="fact-unknown">No visitor ratings yet</span>}
+              </dd>
+            </div>
+          </dl>
+          <div className="showcase-source">
+            {badge && <VerifiedBadge church={church} linked />}
+            {verifyUrl ? (
+              <a
+                className="showcase-verify-link"
+                href={verifyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {`Verify on ${verifyTarget}`} <Icon name="arrow" size={13} />
+              </a>
+            ) : (
+              <span className="fact-unknown">No source link available yet</span>
+            )}
+          </div>
+        </div>
+        <AboutSection
+          summary={church.website_summary}
+          tags={church.extracted_tags}
+        />
+      </div>
+    </section>
+  )
 }
 
 export default function Landing({ exampleChurch, initialStats = null }) {
@@ -337,30 +484,14 @@ export default function Landing({ exampleChurch, initialStats = null }) {
                   ))}
                 </ul>
                 <Link className="map-hero-all" to={searchUrl(preview)} onClick={() => prefetchSearch(preview)}>
-                  See every church in {preview.city} <Icon name="arrow" />
+                  See listed churches near {preview.city} <Icon name="arrow" />
                 </Link>
               </div>
             )}
           </div>
         </section>
 
-        {exampleChurch && (
-          <section className="profile-showcase" aria-labelledby="profile-showcase-title">
-            <div className="showcase-intro">
-              <p className="eyebrow">A real profile, not a promise</p>
-              <h2 id="profile-showcase-title">{exampleChurch.name}</h2>
-              <p>
-                {[exampleChurch.city, exampleChurch.state].filter(Boolean).join(', ')}
-                {exampleChurch.denomination ? ` · ${exampleChurch.denomination}` : ''}
-              </p>
-              <a href={`/church/${exampleChurch.id}`}>See the full church profile <Icon name="arrow" /></a>
-            </div>
-            <AboutSection
-              summary={exampleChurch.website_summary}
-              tags={exampleChurch.extracted_tags}
-            />
-          </section>
-        )}
+        {exampleChurch && <ExampleProfileShowcase church={exampleChurch} />}
 
         <section className="how-it-works" id="methodology" aria-labelledby="how-title">
           <p className="eyebrow">How ChurchMap works</p>
