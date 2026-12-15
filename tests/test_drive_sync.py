@@ -1061,3 +1061,69 @@ def test_save_status_merges_so_a_stale_pull_cannot_drop_rows(tmp_path, monkeypat
     assert len(rows) == 686
     assert rows["WP-0001"]["state"] == "ingested"
     assert rows["WP-0686"]["state"] == "queued"
+
+
+# --- successful pulls copy returns and re-checks into the private store --------
+
+def test_a_successful_pull_copies_returns_and_rechecks_to_the_private_store(
+        queue, tmp_path, monkeypatch):
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    _deliver(wp)
+    (ret / "recheck" / "history").mkdir(parents=True)
+    (ret / "recheck" / "new_candidates_WP0001.csv").write_text(
+        "row_key,verdict\nWP0001-001,verified\n", encoding="utf-8")
+    (ret / "recheck" / "history" / "new_candidates_WP0001.csv").write_text(
+        "row_key,verdict,checked_at\nWP0001-001,verified,2026-12-14T00:00:00Z\n", encoding="utf-8")
+    private = tmp_path / "private"
+    private.mkdir()
+    monkeypatch.setenv("CHURCHMAP_PRIVATE_DIR", str(private))
+    monkeypatch.setattr(ds, "sync_reference", lambda: None)
+    monkeypatch.setattr(ds, "rebuild", lambda: "")
+    args = type("A", (), dict(again=[], no_recheck=True, no_build=False,
+                              no_geocode=True))
+
+    assert ds.cmd_pull(args) == 0
+    store = private / "124-analytics" / "returns"
+    assert (store / "new_candidates_WP0001.csv").read_text(encoding="utf-8") == \
+        (ret / "new_candidates_WP0001.csv").read_text(encoding="utf-8")
+    assert (store / "run_log_WP0001.md").is_file()
+    assert (store / "recheck" / "new_candidates_WP0001.csv").is_file()
+    assert (store / "recheck" / "history" / "new_candidates_WP0001.csv").is_file()
+
+
+def test_a_failed_pull_does_not_copy_inputs_to_the_private_store(queue, tmp_path, monkeypatch):
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    _deliver(wp)
+    private = tmp_path / "private"
+    private.mkdir()
+    monkeypatch.setenv("CHURCHMAP_PRIVATE_DIR", str(private))
+    monkeypatch.setattr(ds, "sync_reference", lambda: None)
+    monkeypatch.setattr(ds, "rebuild", lambda: "dbt build failed")
+    args = type("A", (), dict(again=[], no_recheck=True, no_build=False,
+                              no_geocode=True))
+
+    assert ds.cmd_pull(args) == 1
+    assert not (private / "124-analytics" / "returns").exists()
+
+
+def test_pull_allow_missing_inputs_flag_reaches_build_seeds(queue, tmp_path, monkeypatch):
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    _deliver(wp)
+    monkeypatch.setattr(ds, "ROOT", tmp_path)
+    (tmp_path / "analytics" / "exports").mkdir(parents=True)
+    monkeypatch.setattr(ds, "sync_reference", lambda: None)
+    seen = []
+
+    def run(cmd, *a, **k):
+        seen.append([str(c) for c in cmd])
+        return type("P", (), dict(returncode=0))()
+    monkeypatch.setattr(ds.subprocess, "run", run)
+    args = type("A", (), dict(again=[], no_recheck=True, no_build=False,
+                              no_geocode=True, allow_missing_inputs=True))
+
+    assert ds.cmd_pull(args) == 0
+    builds = [cmd for cmd in seen if any(c.endswith("build_seeds.py") for c in cmd)]
+    assert builds and "--allow-missing-inputs" in builds[0]

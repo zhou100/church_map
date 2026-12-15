@@ -185,6 +185,74 @@ def copy_if_changed(src: Path, dst: Path) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- private store
+# The Mac sidecar restores returns/outbox/exports from the private store. A pull
+# writes returns and re-checks into this checkout's local tree, so copy them back
+# into the store after a successful pull; otherwise a fresh Mac (or the next
+# rebuild) only sees whatever the desktop left there.
+
+def _private_store_root() -> Path | None:
+    explicit = (os.environ.get("CHURCHMAP_PRIVATE_DIR")
+                or os.environ.get("CHURCHMAP_PRIVATE_DRIVE"))
+    if explicit:
+        return Path(explicit)
+    sibling = DRIVE.parent / "churchmap-private"
+    if _retry_fs(sibling.is_dir):
+        return sibling
+    return None
+
+
+def private_returns_target() -> Path | None:
+    root = _private_store_root()
+    if root is None:
+        return None
+    candidates = (
+        root / "124-analytics" / "muse_handoff" / "returns",
+        root / "124-analytics" / "returns",
+        root / "muse_handoff" / "returns",
+    )
+    for candidate in candidates:
+        if _retry_fs(candidate.is_dir):
+            return candidate
+    return root / "124-analytics" / "returns"
+
+
+def _pull_input_files() -> list[tuple[Path, Path]]:
+    """Local files produced by a pull: return files and re-checks with their history."""
+    out: list[tuple[Path, Path]] = []
+    if not _retry_fs(RET.is_dir):
+        return out
+    for path in sorted(_retry_fs(lambda: list(RET.iterdir()))):
+        if (path.is_file() and not path.name.startswith(".")
+                and path.suffix in (".csv", ".md") and not path.name.endswith(".tmp")):
+            out.append((path, Path(path.name)))
+    recheck = RET / "recheck"
+    if _retry_fs(recheck.is_dir):
+        for path in sorted(_retry_fs(lambda: list(recheck.rglob("*")))):
+            if path.is_file() and not path.name.startswith(".") and not path.name.endswith(".tmp"):
+                out.append((path, path.relative_to(RET)))
+    return out
+
+
+def copy_pull_inputs_to_private_store() -> int:
+    """Copy local returns and re-checks into the private store; return files changed."""
+    target = private_returns_target()
+    if target is None:
+        return 0
+    copied = 0
+    for src, rel in _pull_input_files():
+        dst = target / rel
+        try:
+            if _retry_fs(dst.exists) and src.resolve() == dst.resolve():
+                continue
+        except OSError:
+            pass
+        _retry_fs(dst.parent.mkdir, parents=True, exist_ok=True)
+        if copy_if_changed(src, dst):
+            copied += 1
+    return copied
+
+
 # ---------------------------------------------------------------- status
 
 def load_status() -> dict[str, dict]:
@@ -1256,10 +1324,13 @@ def built_marker() -> Path:
     return ROOT / "analytics/exports/geocode_output.built_sha256"
 
 
-def rebuild() -> str:
+def rebuild(allow_missing_inputs: bool = False) -> str:
     """Rebuild seeds and dbt. Returns "" on success, else what failed."""
     reading = geocode_build_key()
-    if subprocess.run([sys.executable, str(ROOT / "analytics/scripts/build_seeds.py")]).returncode != 0:
+    cmd = [sys.executable, str(ROOT / "analytics/scripts/build_seeds.py")]
+    if allow_missing_inputs:
+        cmd.append("--allow-missing-inputs")
+    if subprocess.run(cmd).returncode != 0:
         return "build_seeds.py failed"
     env = {**os.environ, "DBT_PROFILES_DIR": str(ROOT / "analytics/dbt")}
     # The two full-coverage assertions are tagged slow (nightly full build); the
@@ -1356,6 +1427,7 @@ def cmd_pull(args) -> int:
             raise
         print(f"warning: reference sync deferred until next pull (errno {exc.errno})", file=sys.stderr)
     status = load_status()
+    allow_missing = bool(getattr(args, "allow_missing_inputs", False))
     for wp in args.again:  # forget the handled DONE.md so the same delivery is processed again
         if wp in status:
             status[wp]["done_sha256"] = ""
@@ -1404,7 +1476,7 @@ def cmd_pull(args) -> int:
             return 1
     rc = 0
     if pending and not args.no_build:
-        failed = rebuild()
+        failed = rebuild(allow_missing_inputs=True) if allow_missing else rebuild()
         for wp in pending:
             if failed:
                 status[wp].update(state="build_failed", build_error=f"{failed} at {now_utc()}; retried on the next pull")
@@ -1422,6 +1494,10 @@ def cmd_pull(args) -> int:
     print(f"{queued} package(s) waiting for Muse")
     if queued == 0:
         print("queue is empty: make the next package with new-discovery, then publish it")
+    if rc == 0:
+        copied = copy_pull_inputs_to_private_store()
+        if copied:
+            print(f"private store: copied {copied} return/re-check file(s)")
     return rc
 
 
@@ -1477,6 +1553,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="re-check each package in its own process instead of one pass over all new files")
     p.add_argument("--no-build", action="store_true")
     p.add_argument("--no-geocode", action="store_true", help="skip the Census step for addresses without a pin")
+    p.add_argument("--allow-missing-inputs", "--allow-missing", dest="allow_missing_inputs",
+                   action="store_true",
+                   help="override the seed guard when received returns or re-checks are missing")
     p.add_argument("--max-packages", type=int, default=0, metavar="N",
                    help="process at most N new deliveries this run (0 = all); run again for the rest")
     p.add_argument("--again", nargs="*", default=[], metavar="WP-xxxx",

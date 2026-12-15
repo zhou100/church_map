@@ -35,8 +35,12 @@ with a manifest from another, even if a write is interrupted; a failed build
 changes no seed.
 
 Returns that have not arrived yet are skipped, so the build works at every
-stage. A returned file without a re-check is reported: its web facts stay
-hidden until recheck_sources.py has run on it.
+stage. A package recorded in received.csv with no return file, or a processed
+package with no re-check file, stops the build before anything is published:
+silently dropping them would publish seeds from an incomplete private store.
+The stop lists only package ids and counts; --allow-missing-inputs overrides it
+explicitly. A returned file without a re-check still has its web facts hidden
+until recheck_sources.py has run on it.
 """
 from __future__ import annotations
 
@@ -97,6 +101,13 @@ RECEIVED_AT = {
 # Work packages delivered through the shared Drive folder (muse_handoff/drive_sync.py)
 # land as <kind>_WP0001.csv; their receive times are in returns/received.csv.
 PACKAGE_RE = re.compile(r"^(results|new_candidates|service_fixes|worship_location)_(WP\d{4})\.csv$")
+WP_RE = re.compile(r"^WP-?\d{4}$")
+RECHECKED_PACKAGE_KINDS = ("results", "new_candidates", "service_fixes", "worship_location")
+ALLOW_MISSING_INPUTS = False
+
+
+class IntakeGuardError(RuntimeError):
+    """A received return or a processed package's re-check is missing."""
 
 
 def package_files(kind: str) -> list[tuple[str, str]]:
@@ -113,25 +124,108 @@ def package_files(kind: str) -> list[tuple[str, str]]:
 # asks for it once per result row. Load it once per path: re-reading it per row made
 # a build issue ~500k Drive opens / 7 GiB of reads and let one transient Drive I/O
 # error abort the rebuild.
-_RECEIVED_CACHE: dict[Path, dict[str, str]] = {}
+_RECEIVED_CACHE: dict[Path, tuple[list[dict], dict[str, str]]] = {}
 
 
-def _received_map(path: Path) -> dict[str, str]:
+def _received_path() -> Path:
+    return (REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv")
+
+
+def _received_data(path: Path) -> tuple[list[dict], dict[str, str]]:
     if path not in _RECEIVED_CACHE:
+        rows: list[dict] = []
         times: dict[str, str] = {}
         if path.exists():
             with path.open(encoding="utf-8") as f:
-                for r in csv.DictReader(f):
-                    times.setdefault(r["file"], r["received_at"])
-        _RECEIVED_CACHE[path] = times
+                rows = list(csv.DictReader(f))
+            for r in rows:
+                times.setdefault(r["file"], r["received_at"])
+        _RECEIVED_CACHE[path] = (rows, times)
     return _RECEIVED_CACHE[path]
+
+
+def received_rows() -> list[dict]:
+    return _received_data(_received_path())[0]
 
 
 def received_at(fname: str) -> str:
     if fname in RECEIVED_AT:
         return RECEIVED_AT[fname]
-    path = (REGISTRY / "received.csv") if REGISTRY else (RET / "received.csv")
-    return _received_map(path).get(fname, "")
+    return _received_data(_received_path())[1].get(fname, "")
+
+
+def _package_id(wp_id: str, fname: str = "") -> str:
+    """Package id in WP-0001 form, from the registry row or the return file name."""
+    m = re.match(r"^WP-?(\d{4})$", (wp_id or "").strip())
+    if m:
+        return f"WP-{m.group(1)}"
+    m = PACKAGE_RE.match(fname or "")
+    if m:
+        return f"WP-{m.group(2)[2:]}"
+    return (wp_id or fname or "").strip()
+
+
+def _package_order(pkg: str) -> tuple[int, str]:
+    m = re.search(r"(\d+)", pkg)
+    return (int(m.group(1)) if m else 10**9, pkg)
+
+
+def missing_package_inputs() -> tuple[list[str], list[str]]:
+    """(received packages with no return file, processed packages with no re-check).
+
+    A package recorded in received.csv is expected to have its return file. A
+    return file that the build can process for facts that cite sources is expected
+    to have its re-check file; lead_outcomes.csv is not source-citing, so it needs
+    none. Returned files that have not arrived yet are not processed at all; the
+    registry is what distinguishes them from a package the build silently skipped.
+    """
+    missing_returns: set[str] = set()
+    for r in received_rows():
+        fname = (r.get("file") or "").strip()
+        wp_id = (r.get("wp_id") or "").strip()
+        if not fname or (not WP_RE.match(wp_id) and not PACKAGE_RE.match(fname)):
+            continue
+        if not (RET / fname).is_file():
+            missing_returns.add(_package_id(wp_id, fname))
+    missing_rechecks: set[str] = set()
+    for kind in RECHECKED_PACKAGE_KINDS:
+        for fname, pkg in package_files(kind):
+            if not (RET / "recheck" / f"{Path(fname).stem}.csv").is_file():
+                missing_rechecks.add(_package_id(pkg, fname))
+    return (sorted(missing_returns, key=_package_order),
+            sorted(missing_rechecks, key=_package_order))
+
+
+def _guard_message(missing_returns: list[str], missing_rechecks: list[str]) -> str:
+    lines = ["intake seed guard: missing inputs; refusing to build seeds:"]
+    if missing_returns:
+        lines.append(
+            f"  {len(missing_returns)} received package(s) have no return file: "
+            + ", ".join(missing_returns)
+        )
+    if missing_rechecks:
+        lines.append(
+            f"  {len(missing_rechecks)} processed package(s) have no re-check file: "
+            + ", ".join(missing_rechecks)
+        )
+    lines.append("  restore the missing files, or pass --allow-missing-inputs to build anyway")
+    return "\n".join(lines)
+
+
+def check_intake_inputs(allow_missing: bool | None = None) -> None:
+    """Stop the build when received returns or processed re-checks are missing."""
+    if allow_missing is None:
+        allow_missing = ALLOW_MISSING_INPUTS
+    missing_returns, missing_rechecks = missing_package_inputs()
+    if not missing_returns and not missing_rechecks:
+        return
+    message = _guard_message(missing_returns, missing_rechecks)
+    if allow_missing:
+        print("intake seed guard override enabled: continuing with "
+              f"{len(missing_returns)} missing return file package(s) and "
+              f"{len(missing_rechecks)} missing re-check file package(s)", file=sys.stderr)
+        return
+    raise IntakeGuardError(message)
 
 
 MANIFESTS = [  # (file, batch for rows whose manifest has no batch column)
@@ -1219,13 +1313,32 @@ def build_dedup() -> None:
     write("dedup_candidates.csv", list(rows[0]), rows)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
     global RET
+    global ALLOW_MISSING_INPUTS
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--returns", type=Path, default=RET, help="directory holding the Muse returns")
-    RET = ap.parse_args().returns.resolve()
-    SEEDS.mkdir(parents=True, exist_ok=True)
-    build_and_publish()
+    ap.add_argument("--allow-missing-inputs", "--allow-missing", dest="allow_missing_inputs",
+                    action="store_true",
+                    help="override the seed guard and build even when received returns or re-checks are missing")
+    ap.add_argument("--check-inputs", action="store_true",
+                    help="only run the seed guard; build and publish nothing")
+    args = ap.parse_args(argv)
+    RET = args.returns.resolve()
+    previous_allow = ALLOW_MISSING_INPUTS
+    ALLOW_MISSING_INPUTS = bool(args.allow_missing_inputs)
+    try:
+        if args.check_inputs:
+            check_intake_inputs(ALLOW_MISSING_INPUTS)
+            return 0
+        SEEDS.mkdir(parents=True, exist_ok=True)
+        build_and_publish()
+    except IntakeGuardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        ALLOW_MISSING_INPUTS = previous_allow
+    return 0
 
 
 def build_and_publish() -> None:
@@ -1249,6 +1362,7 @@ def build_and_publish() -> None:
 
 
 def build_all() -> None:
+    check_intake_inputs()
     batch_of = build_manifest()
     overlays, used = load_overlays(), {}
     church_files, church_fps = build_results(batch_of, overlays, used)
@@ -1268,4 +1382,4 @@ def build_all() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

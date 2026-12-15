@@ -46,10 +46,21 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
         "    printf 'packages=0\\ningested=0\\nopen=0\\n'\n"
         "    exit 0 ;;\n"
         "  *build_seeds.py*)\n"
-        '    echo "BUILD_SEEDS" >> "$ORDER_LOG"\n'
+        '    if [[ " $* " == *" --check-inputs "* ]]; then\n'
+        '        echo "BUILD_SEEDS --check-inputs" >> "$ORDER_LOG"\n'
+        "    else\n"
+        '        echo "BUILD_SEEDS" >> "$ORDER_LOG"\n'
+        "    fi\n"
+        '    if [[ ${GUARD_FAIL:-0} == 1 ]]; then\n'
+        '        echo "intake seed guard: 2 received package(s) have no return file: WP-0516, WP-0967" >&2\n'
+        '        exit 1\n'
+        "    fi\n"
         '    REPO="$(cd "$(dirname "$0")/../../.." && pwd)"\n'
         '    printf "church_id\\n1\\n" > "$REPO/analytics/dbt/seeds/muse_manifest.csv"\n'
         '    printf "keep_id\\n2\\n" > "$REPO/analytics/dbt/seeds/dedup_candidates.csv"\n'
+        "    exit 0 ;;\n"
+        "  *publish_gate*|*publish_approved*)\n"
+        '    echo "PUBLISH $*" >> "$ORDER_LOG"\n'
         "    exit 0 ;;\n"
         "esac\n"
         "exit 0\n",
@@ -75,7 +86,7 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
     return repo, pgbin, order_log
 
 
-def _run_cycle(tmp_path: Path, repo: Path, pgbin: Path, *, git_log=None):
+def _run_cycle(tmp_path: Path, repo: Path, pgbin: Path, *, git_log=None, env_extra=None):
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     drive = tmp_path / "drive"
@@ -104,6 +115,8 @@ def _run_cycle(tmp_path: Path, repo: Path, pgbin: Path, *, git_log=None):
             "CHURCHMAP_INTAKE_CMD": "true",
         }
     )
+    if env_extra:
+        env.update(env_extra)
     if git_log is not None:
         fake_git = tmp_path / "fake-git"
         _write_exec(
@@ -149,3 +162,27 @@ def test_cycle_generates_missing_gitignored_seeds_before_dbt(tmp_path):
     assert order == ["BUILD_SEEDS", "DBT_BUILD"]
     assert (repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv").is_file()
     assert (repo / "analytics" / "dbt" / "seeds" / "dedup_candidates.csv").is_file()
+
+
+def test_a_seed_guard_stop_stops_dbt_and_publishing(tmp_path):
+    repo, pgbin, order_log = _stage_repo(tmp_path, seeds=True, check_seeds=True)
+
+    proc = _run_cycle(
+        tmp_path, repo, pgbin,
+        env_extra={
+            "GUARD_FAIL": "1",
+            "PUBLISH_DATABASE_URL": "postgresql://example.invalid/db",
+            "BACKEND_URL": "http://127.0.0.1:1",
+        },
+    )
+
+    assert proc.returncode == 1
+    order = order_log.read_text(encoding="utf-8").splitlines()
+    assert len(order) == 1 and order[0].startswith("BUILD_SEEDS ")
+    assert "--check-inputs" in order[0]
+    assert not any("DBT_BUILD" in line or line.startswith("PUBLISH") for line in order)
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "seed input guard failed" in log
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[1] == "dbt-failed"
+    assert summary.split(",")[-1] == "seeds-failed"

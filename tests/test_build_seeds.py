@@ -740,3 +740,107 @@ def test_store_publication_is_drive_safe_pointer_file(tmp_path, monkeypatch):
     for name in STORE_SEEDS_FOR_GENERATION:
         assert (pinned / name).read_text(encoding="utf-8").replace("\r", "") == "church_id\nnew\n"
     _assert_no_temp_files(tmp_path)
+
+
+# --- Intake guard: never silently drop a received return or a missing re-check ----
+
+RECEIVED_COLS = ["file", "wp_id", "received_at", "done_sha256"]
+CHECK_COLS = ["row_key", "group", "verdict", "http_status", "match_mode", "checked_at",
+              "fact_fingerprint"]
+
+
+def _guard_fixture(tmp_path, monkeypatch):
+    ret, seeds = tmp_path / "returns", tmp_path / "seeds"
+    (ret / "recheck").mkdir(parents=True)
+    seeds.mkdir()
+    monkeypatch.setattr(bs, "RET", ret)
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    monkeypatch.setattr(bs, "REGISTRY", None)
+    bs._RECEIVED_CACHE.clear()
+    return ret, seeds
+
+
+def _received(path, *wp_ids):
+    _write(path, RECEIVED_COLS, [
+        {"file": f"results_{wp.replace('-', '')}.csv", "wp_id": wp,
+         "received_at": "2026-12-14T00:00:00Z", "done_sha256": "x"}
+        for wp in wp_ids
+    ])
+
+
+def _return_and_check(ret, wp):
+    tag = wp.replace("-", "")
+    _write(ret / f"results_{tag}.csv", ["church_id"], [{"church_id": "1"}])
+    _write(ret / "recheck" / f"results_{tag}.csv", CHECK_COLS, [])
+
+
+def test_guard_stops_when_a_received_package_has_no_return_file(tmp_path, monkeypatch, capsys):
+    ret, _ = _guard_fixture(tmp_path, monkeypatch)
+    _received(ret / "received.csv", "WP-0001", "WP-0516", "WP-0967")
+    _return_and_check(ret, "WP-0001")
+
+    assert bs.main(["--returns", str(ret), "--check-inputs"]) == 1
+    err = capsys.readouterr().err
+    assert "2 received package(s) have no return file" in err
+    assert "WP-0516" in err and "WP-0967" in err
+    assert "WP-0001" not in err
+    assert "results_WP0516" not in err  # package ids and counts only
+
+
+def test_guard_stops_when_a_processed_package_has_no_recheck(tmp_path, monkeypatch, capsys):
+    ret, _ = _guard_fixture(tmp_path, monkeypatch)
+    _received(ret / "received.csv", "WP-0220", "WP-0221")
+    _return_and_check(ret, "WP-0220")
+    _write(ret / "results_WP0221.csv", ["church_id"], [{"church_id": "1"}])
+
+    assert bs.main(["--returns", str(ret), "--check-inputs"]) == 1
+    err = capsys.readouterr().err
+    assert "1 processed package(s) have no re-check file" in err
+    assert "WP-0221" in err and "WP-0220" not in err
+    assert "results_WP0221" not in err
+
+
+def test_guard_accepts_complete_packages_and_lead_outcomes_need_no_recheck(
+        tmp_path, monkeypatch, capsys):
+    ret, _ = _guard_fixture(tmp_path, monkeypatch)
+    _return_and_check(ret, "WP-0001")
+    _write(ret / "lead_outcomes_WP0002.csv", ["lead_id"], [{"lead_id": "WP0002-001"}])
+    _write(ret / "received.csv", RECEIVED_COLS, [
+        {"file": "results_WP0001.csv", "wp_id": "WP-0001",
+         "received_at": "2026-12-14T00:00:00Z", "done_sha256": "a"},
+        {"file": "lead_outcomes_WP0002.csv", "wp_id": "WP-0002",
+         "received_at": "2026-12-14T00:00:00Z", "done_sha256": "b"},
+    ])
+    bs._RECEIVED_CACHE.clear()
+
+    assert bs.main(["--returns", str(ret), "--check-inputs"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_guard_override_flag_is_off_by_default_and_allows_the_build_to_proceed(
+        tmp_path, monkeypatch, capsys):
+    ret, _ = _guard_fixture(tmp_path, monkeypatch)
+    _received(ret / "received.csv", "WP-0516")
+
+    assert bs.main(["--returns", str(ret), "--check-inputs"]) == 1
+    assert "have no return file" in capsys.readouterr().err
+    assert bs.main(["--returns", str(ret), "--check-inputs", "--allow-missing-inputs"]) == 0
+    assert "override enabled" in capsys.readouterr().err
+
+
+def test_a_guard_stop_publishes_no_store_generation(tmp_path, monkeypatch):
+    seeds, store = _linked_checkout(tmp_path, monkeypatch)
+    ret = tmp_path / "returns"
+    ret.mkdir()
+    _received(ret / "received.csv", "WP-0516")
+    monkeypatch.setattr(bs, "RET", ret)
+    monkeypatch.setattr(bs, "REGISTRY", None)
+    bs._RECEIVED_CACHE.clear()
+
+    with pytest.raises(bs.IntakeGuardError) as exc:
+        bs.build_and_publish()
+    assert "WP-0516" in str(exc.value)
+    assert (store / "muse_results.csv").read_text(encoding="utf-8") == "church_id\nold\n"
+    assert (store / "muse_manifest.csv").read_text(encoding="utf-8") == "church_id\nold\n"
+    assert not (store / ".generations").exists() and not (store / ".current").exists()
+    assert bs.STAGED is None
