@@ -1,8 +1,11 @@
 from datetime import datetime, timezone
 import csv
 
+import pytest
+
 from scripts import scope_clear as sc
-from scripts.publish_approved import section
+from muse_handoff.mac import intake_counts
+from scripts.publish_approved import BLOCKING, section
 from scripts.publish_gate import evaluate
 
 
@@ -11,6 +14,9 @@ def current(**overrides):
         "church_id": 101,
         "name": "Example Church",
         "address": "10 Sample Street",
+        "city": "Sampleton",
+        "state": "CA",
+        "zip_code": "94000",
         "phone": "555-010-0100",
         "website": "https://example.org/",
         "scope_status": None,
@@ -20,6 +26,7 @@ def current(**overrides):
 
 def evidence(**overrides):
     return {
+        "entity_type": "business",
         "muse_status": "active",
         "status_source_url": "https://example.org/about",
         "status_source_type": "own_site",
@@ -77,9 +84,13 @@ def test_duplicate_requires_visible_kept_record_and_a_match():
     # Same name alone does not establish identity.
     same_name_only = {**target, "name": "Example Church"}
     assert not sc.is_clear(ev, "duplicate", source, target_current=same_name_only)
-    # Matching street counts as address plus street match.
+    # The same street address alone is two congregations sharing a building.
     same_address = {**target, "address": "10 Sample Street"}
-    assert sc.is_clear(ev, "duplicate", source, target_current=same_address)
+    assert not sc.is_clear(ev, "duplicate", source, target_current=same_address)
+    # It passes with the same name, phone or website as well.
+    for extra in ({"name": "EXAMPLE  Church"}, {"phone": "+1 (555) 010-0100"},
+                  {"website": "http://www.example.org/visit"}):
+        assert sc.is_clear(ev, "duplicate", source, target_current={**same_address, **extra})
     # Matching website with the same name.
     same_website = {**target, "name": "Example Church", "website": "https://example.org/"}
     assert sc.is_clear(ev, "duplicate", source, target_current=same_website)
@@ -125,16 +136,29 @@ def test_clear_keeps_label_but_marks_held_and_pending_rewrites_label():
     assert [h["church_id"] for h in result["held"]] == [101, 103]
 
 
-def test_old_pending_row_is_removed_as_noop_but_counted_pending():
-    plan = [hidden_entry(101, "out_of_scope", old="pending")]
-    production = {101: current(church_id=101, scope_status="pending")}
-    ev = {101: evidence(muse_status="unresolved")}
-    result = sc.apply_scope_clear(plan, ev, production)
+@pytest.mark.parametrize("old", ["in_scope", "in_scope_labeled", "pending"])
+def test_a_failed_row_keeps_the_visible_label_it_has(old):
+    entry = hidden_entry(101, "out_of_scope", old=old)
+    result = sc.apply_scope_clear([entry], {101: evidence(muse_status="unresolved")},
+                                  {101: current(scope_status=old)})
     assert result["plan"] == []
-    assert result["counts"]["pending"] == 1
-    assert result["counts"]["already_pending"] == 1
-    assert result["counts"]["removed_noop"] == 1
-    assert result["pending"][0]["already_pending"] is True
+    assert result["pending"] == [] and result["held"] == []
+    assert [(k["church_id"], k["from_label"]) for k in result["kept"]] == [(101, old)]
+    assert result["counts"] == {"tested": 1, "held": 0, "pending": 0, "kept": 1, "removed_noop": 1}
+
+
+def test_a_kept_label_leaves_the_rest_of_the_row_replannable():
+    """publish_approved re-plans each row and refuses the run when it differs."""
+    from scripts.publish_verified import CHURCH_FIELDS, plan_fields
+    now = current(scope_status="in_scope_labeled", display_tradition=None)
+    row = {"scope_status": "duplicate", "display_tradition": "Example Tradition"}
+    entry = {**hidden_entry(101, "duplicate", old="in_scope_labeled"), "row": row, "current": now}
+    entry["changes"] = plan_fields(now, row, CHURCH_FIELDS)
+    assert len(entry["changes"]) == 2
+    (out,) = sc.apply_scope_clear([entry], {}, {101: now})["plan"]
+    assert out["changes"] == [("display_tradition", "fill", None, "Example Tradition")]
+    assert plan_fields(now, out["row"], CHURCH_FIELDS) == out["changes"]
+    assert row["scope_status"] == "duplicate" and len(entry["changes"]) == 2  # the input is not edited
 
 
 def test_both_hidden_duplicate_pair_leaves_kept_record_visible_or_held():
@@ -190,21 +214,136 @@ def test_evidence_loader_reads_notes_without_touching_returns(tmp_path):
     assert not sc.is_clear(loaded_missing[102], "out_of_scope", current(church_id=102))
 
 
-def test_gate_holds_clear_scope_label_for_a_person_not_auto():
-    plan = [hidden_entry(101, "out_of_scope")]
-    plan[0]["held_reason"] = sc.HELD_REASON
-    now = datetime(2026, 12, 15, 8, tzinfo=timezone.utc)
-    result = evaluate(
-        plan,
-        {"results": [{"status": "pass"}]},
-        "2026-12-15",
-        [],
-        {"read_only": False},
-        now=now,
-    )
-    row = result["rows"][0]
-    assert "scope_clear_held" in row["reasons"]
-    assert "d1_write" in row["reasons"]
-    assert row["decision"] == "pending"
-    assert result["summary"]["publish_reason_scope_clear_held"] == 1
-    assert section(row, {"d1_write", "auto_limit"}) is None
+@pytest.mark.parametrize("left, right, same", [
+    ("https://www.example.org/", "http://example.org", True),
+    ("https://example.org/about", "example.org", True),
+    ("https://example.org/north", "https://example.org/south", False),
+    ("https://facebook.com/alpha", "https://www.facebook.com/beta", False),
+    ("https://facebook.com/profile.php?id=1", "https://facebook.com/profile.php?id=2", False),
+    ("https://example.org", "https://example.net", False),
+    ("", "", False),
+    (None, "https://example.org", False),
+])
+def test_a_shared_host_is_not_a_matching_website(left, right, same):
+    assert sc._website_same(left, right) is same
+    assert sc._website_same(right, left) is same
+
+
+def test_the_same_street_in_another_town_is_not_the_same_address():
+    ev = evidence(duplicate_of_church_id=202, phone="", official_url="")
+    source = current(phone="", website="")
+    kept = {**source, "church_id": 202}
+    assert sc.is_clear(ev, "duplicate", source, target_current=kept)
+    elsewhere = {**kept, "city": "Otherville", "zip_code": "95000"}
+    assert not sc.is_clear(ev, "duplicate", source, target_current=elsewhere)
+    no_zip = {**source, "zip_code": None}
+    assert sc.is_clear(ev, "duplicate", no_zip, target_current=kept)
+    assert not sc.is_clear(ev, "duplicate", no_zip, target_current={**kept, "state": "OR"})
+    assert not sc.is_clear(ev, "duplicate", {**no_zip, "city": None}, target_current=kept)
+
+
+def test_names_that_differ_only_in_non_latin_letters_do_not_match():
+    ev = evidence(duplicate_of_church_id=202, current_name="", phone="", official_url="")
+    source = current(name="\u7532 Church", phone="", website="")
+    kept = {**source, "church_id": 202, "name": "\u4e59 Church"}
+    assert not sc.is_clear(ev, "duplicate", source, target_current=kept)
+    assert sc.is_clear(ev, "duplicate", source, target_current={**kept, "name": source["name"]})
+
+
+@pytest.mark.parametrize("entity_type, clear", [
+    ("religious_house", True), ("business", True), ("congregation", False), ("unknown", False), (None, False)])
+def test_not_a_congregation_needs_muse_to_say_so(entity_type, clear):
+    assert sc.is_clear(evidence(entity_type=entity_type), "not_a_congregation", current()) is clear
+
+
+def test_a_label_the_api_does_not_know_counts_as_hiding_and_is_never_clear():
+    for new in ("Duplicate", "closed", " pending"):
+        entry = hidden_entry(101, new)
+        assert sc.hides_visible(entry)
+        result = sc.apply_scope_clear([entry], {101: evidence()}, {101: current()})
+        assert result["plan"][0]["changes"][0][3] == "pending" and result["held"] == []
+
+
+def gate(plan):
+    return evaluate(plan, {"results": [{"status": "pass"}]}, "2026-12-15", [], {"read_only": False},
+                    now=datetime(2026, 12, 15, 20, tzinfo=timezone.utc))
+
+
+def fact(church_id, **row):
+    return {"kind": "update", "subject": str(church_id), "church_id": church_id,
+            "changes": [("phone", "fill", None, "555-010-0100")], "row": row, "current": current()}
+
+
+def held_entry(church_id=101, label="out_of_scope", old=""):
+    return {**hidden_entry(church_id, label, old), "held_reason": sc.HELD_REASON}
+
+
+def test_held_rows_are_set_aside_and_the_rest_is_evaluated():
+    held = held_entry(101)
+    # Set aside whole: its tradition label is not written either.
+    held["changes"] = held["changes"] + [("display_tradition", "fill", None, "Example Tradition")]
+    result = gate([held, held_entry(102, "duplicate", old="in_scope"), fact(103), hidden_entry(104, "pending")])
+    assert [r["decision"] for r in result["rows"]] == ["pending", "pending", "auto", "auto"]
+    assert result["run_reasons"] == []
+    assert result["rows"][0]["reasons"] == ["scope_clear_held"]
+    assert result["summary"]["publish_gate"] == "auto_eligible"
+    assert result["summary"]["publish_reason_scope_clear_held"] == 2
+    assert (result["summary"]["publish_auto_rows"], result["summary"]["publish_pending_rows"]) == (2, 2)
+    # Only a person can approve a held row, by name.
+    assert [section(r, set()) for r in result["rows"]] == [None, None, None, "E"]
+
+
+def test_a_row_pending_for_another_reason_still_marks_the_run():
+    replaced = fact(103)
+    replaced["changes"] = [("phone", "replace", "555-010-0199", "555-010-0100")]
+    assert gate([held_entry(101), replaced])["summary"]["publish_gate"] == "pending"
+
+
+@pytest.mark.parametrize("change", [
+    ("scope_status", "fill", None, "in_scope_labeled"),
+    ("scope_status", "fill", None, "duplicate"),             # hidden, and not through the Clear test
+    ("scope_status", "replace", "in_scope", "pending"),
+    ("scope_status", "replace", "duplicate", "pending"),
+    ("scope_status", "replace", "out_of_scope", "duplicate"),
+    ("display_tradition", "fill", None, "Example Tradition"),
+])
+def test_every_other_scope_or_tradition_write_vetoes_the_run(change):
+    entry = {**hidden_entry(101), "changes": [change]}
+    result = gate([entry, fact(102)])
+    assert result["run_reasons"] == ["d1_write"]
+    assert result["summary"]["publish_auto_rows"] == 0
+    # The same write next to a pending fill is still a veto.
+    if change[0] == "display_tradition":
+        entry["changes"] = [("scope_status", "fill", None, "pending"), change]
+        assert gate([entry])["run_reasons"] == ["d1_write"]
+
+
+def test_pending_fills_do_not_use_up_the_fact_limit():
+    fills = [hidden_entry(1000 + i, "pending") for i in range(300)]
+    assert gate(fills + [fact(i) for i in range(200)])["summary"]["publish_auto_rows"] == 500
+    over = gate(fills + [fact(i) for i in range(201)])
+    assert over["run_reasons"] == ["auto_limit"] and over["summary"]["publish_auto_rows"] == 0
+    # A row that also writes a fact counts as a fact row.
+    both = [{**hidden_entry(i, "pending"), "changes": hidden_entry(i, "pending")["changes"] + fact(i)["changes"]}
+            for i in range(201)]
+    assert gate(both)["run_reasons"] == ["auto_limit"]
+
+
+def test_more_than_2000_pending_fills_stop_the_run():
+    fills = [hidden_entry(i, "pending") for i in range(2001)]
+    assert gate(fills[:2000])["summary"]["publish_auto_rows"] == 2000
+    result = gate(fills + [fact(9999)])
+    assert result["run_reasons"] == ["pending_fill_limit"]
+    assert result["summary"]["publish_auto_rows"] == 0
+    assert "pending_fill_limit" in BLOCKING  # an approval cannot override it
+
+
+@pytest.mark.parametrize("label, expected", [
+    ("pending", "E"), ("in_scope_labeled", "E"),
+    ("out_of_scope", None), ("duplicate", None), ("not_a_congregation", None), ("closed", None)])
+def test_a_label_that_hides_is_never_in_a_routine_section(label, expected):
+    """The unattended cycle approves section E, also from a dry run older than the Clear test."""
+    row = {"kind": "update", "subject": "101", "church_id": 101, "reasons": ["d1_write"],
+           "changes": [["scope_status", "fill", None, label]]}
+    assert section(row, {"d1_write"}) == expected
+    assert intake_counts._section(row, {"d1_write"}) == (expected or "full_review")

@@ -21,8 +21,19 @@ REASONS = frozenset({
     'low_match_confidence', 'shared_address', 'identity_evidence_missing',
     'auto_limit', 'd1_write',
     'stale_as_of_date', 'revert_since_publish', 'dbt_not_passed',
-    'read_only', 'health_unavailable', 'scope_clear_held',
+    'read_only', 'health_unavailable', 'scope_clear_held', 'pending_fill_limit',
 })
+D1_FIELDS = frozenset({'scope_status', 'display_tradition'})
+FACT_ROW_LIMIT = 200
+PENDING_FILL_LIMIT = 2000
+
+
+def is_pending_fill(kind, change):
+    """An existing church with no label becomes pending. It stays visible, so this
+    is the one D-1 write that does not veto the run."""
+    field, action, old, new = change
+    return (kind == 'update' and field == 'scope_status' and action == 'fill'
+            and _blank(old) and new == 'pending')
 
 
 def normalized(value):
@@ -43,6 +54,9 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
     publish_log is ordered by its monotonic id, not client clocks. A revert
     after the latest insert/update blocks; a subsequent publication resets it.
     Missing/invalid health is distinct from an explicit READ_ONLY response.
+
+    Rows held by the Clear test (scope_clear) are set aside: they stay pending for
+    a person, but neither veto the run nor decide publish_gate for the rest.
     """
     now = now or datetime.now(ZoneInfo('America/Los_Angeles'))
     global_reasons = set()
@@ -103,11 +117,12 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
             if movement > 50 and not math.isclose(movement, 50, abs_tol=1e-8):
                 reasons.add('coordinate_move_gt_50m')
         # Owner decision 2026-11-06: phone evidence must not veto publication.
-        # Upstream display/withholding rules are unchanged. Any D-1 write vetoes the run.
-        if any(f in {'scope_status', 'display_tradition'} for f, _, _, _ in changes):
+        # Upstream display/withholding rules are unchanged. A held row is set aside
+        # whole; any other D-1 write except a pending fill vetoes the run.
+        if p.get('held_reason') == scope_clear.HELD_REASON:
+            reasons.add(scope_clear.HELD_REASON)
+        elif any(c[0] in D1_FIELDS and not is_pending_fill(p['kind'], c) for c in changes):
             global_reasons.add('d1_write')
-        if p.get('held_reason'):
-            reasons.add(p['held_reason'])
         decisions.append({'kind': p['kind'], 'subject': p['subject'], 'church_id': p['church_id'],
                           'changes': changes, 'prior_coordinates': {k: prior.get(k) for k in ('latitude', 'longitude')},
                           'evidence': {k: row.get(k) for k in (
@@ -115,15 +130,20 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
                               'match_confidence', 'personal_phone_withheld',
                               'name', 'address', 'city', 'state', 'zip_code')},
                           'reasons': sorted(reasons)})
-    if sum(not r['reasons'] for r in decisions) > 200:
+    # The fact limit counts a row unless a pending fill is all it writes.
+    if sum(not r['reasons'] and not all(is_pending_fill(r['kind'], c) for c in r['changes'])
+           for r in decisions) > FACT_ROW_LIMIT:
         global_reasons.add('auto_limit')
+    if sum(any(is_pending_fill(r['kind'], c) for c in r['changes']) for r in decisions) > PENDING_FILL_LIMIT:
+        global_reasons.add('pending_fill_limit')
     for r in decisions:
         r['reasons'] = sorted(set(r['reasons']) | global_reasons)
         r['decision'] = 'pending' if r['reasons'] else 'auto'
     counts = Counter(reason for r in decisions for reason in r['reasons'])
     auto = sum(r['decision'] == 'auto' for r in decisions)
+    held = counts[scope_clear.HELD_REASON]
     summary = {'publish_auto_rows': auto, 'publish_pending_rows': len(decisions)-auto,
-               'publish_gate': 'pending' if global_reasons or auto != len(decisions) else 'auto_eligible',
+               'publish_gate': 'pending' if global_reasons or auto + held != len(decisions) else 'auto_eligible',
                **{'publish_reason_' + reason: counts[reason] for reason in sorted(REASONS)}}
     return {'rows': decisions, 'summary': summary, 'run_reasons': sorted(global_reasons)}
 
@@ -197,7 +217,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
         if hidden_ids:
             with ana.cursor(row_factory=dict_row) as cur:
                 evidence_rows = cur.execute(
-                    'SELECT church_id, muse_status, status_source_type, status_source_url, '
+                    'SELECT church_id, entity_type, muse_status, status_source_type, status_source_url, '
                     'address_source_type, address_source_url, duplicate_of_church_id, '
                     'current_name, street_address, phone, official_url, source_file '
                     'FROM analytics.stg_muse_results WHERE church_id = ANY(%s)', (hidden_ids,)).fetchall()
@@ -213,9 +233,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
         plan = publisher.build_plan(prod, churches, new)
         with prod.cursor(row_factory=dict_row) as cur:
             logs = cur.execute('SELECT id, action FROM public.publish_log ORDER BY id').fetchall()
-        scope_result = {'plan': plan, 'held': [], 'pending': [], 'counts': {
-            'tested': 0, 'held': 0, 'pending': 0, 'pending_changed': 0,
-            'already_pending': 0, 'removed_noop': 0}}
+        scope_result = scope_clear.apply_scope_clear([], {}, {})
         if hidden_ids:
             target_ids = set()
             for item in evidence.values():
@@ -227,7 +245,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
             ids = sorted(set(hidden_ids) | target_ids)
             with prod.cursor(row_factory=dict_row) as cur:
                 production_rows = {int(r['church_id']): r for r in cur.execute(
-                    'SELECT church_id, name, address, phone, website, scope_status '
+                    'SELECT church_id, name, address, city, state, zip_code, phone, website, scope_status '
                     'FROM churches WHERE church_id = ANY(%s)', (ids,)).fetchall()}
             scope_result = scope_clear.apply_scope_clear(plan, evidence, production_rows)
             plan = scope_result['plan']
@@ -247,6 +265,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
                    'counts': scope_result['counts'],
                    'held': scope_result['held'],
                    'pending': scope_result['pending'],
+                   'kept': scope_result['kept'],
                }})
     write_json(directory / 'run.json', {'run_id': run_id, 'as_of_date': receipt.get('as_of_date'),
                'diff_sha256': digest(diff.read_bytes()), 'receipt_sha256': digest(receipt_path.read_bytes()),

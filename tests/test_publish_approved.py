@@ -34,7 +34,7 @@ def test_only_two_kinds_of_update_are_approvable():
     def update(subject, changes, reasons=()):
         return decision(subject, reasons, kind="update", changes=changes)
     denomination = [["denomination", "replace", "Roman Catholic", "Catholic"]]
-    scope = [["scope_status", "fill", None, "out_of_scope"]]
+    scope = [["scope_status", "fill", None, "pending"]]
     assert pa.section(update("M-1", denomination, ["replace"]), RUN) == "D"   # Muse row (candidate ref)
     assert pa.section(update("1", scope), RUN) == "E"                       # directory row (church_id)
     assert pa.section(update("1", denomination, ["replace"]), RUN) is None  # directory denomination
@@ -56,7 +56,7 @@ def _offline_run(tmp_path):
         {"kind": "insert", "subject": "ap-a", "church_id": None,
          "changes": [["name", "fill", None, "Alpha"]], "row": {"name": "Alpha"}},
         {"kind": "update", "subject": "7", "church_id": 7,
-         "changes": [["scope_status", "fill", None, "out_of_scope"]], "row": {}},
+         "changes": [["scope_status", "fill", None, "pending"]], "row": {}},
         {"kind": "update", "subject": "8", "church_id": 8,
          "changes": [["service_times", "fill", None, "Sun 10am"], ["phone", "fill", None, "1"]], "row": {}},
         {"kind": "update", "subject": "9", "church_id": 9,
@@ -172,7 +172,7 @@ def reviewed_run(tmp_path, monkeypatch):
                 con.execute("INSERT INTO analytics.mart_publish_new VALUES (%s, %s, %s, %s, 'Town', 'CA', '94000', "
                             "37.5, -122.1, '2026-11-20T18:00:00Z', 'https://example.org/' || %s, 'website')",
                             (ref, name, "Catholic" if ref == "ap-d" else None, address, ref))
-            con.execute("CREATE TABLE analytics.stg_muse_results (church_id bigint, muse_status text, "
+            con.execute("CREATE TABLE analytics.stg_muse_results (church_id bigint, entity_type text, muse_status text, "
                         "status_source_type text, status_source_url text, address_source_type text, "
                         "address_source_url text, duplicate_of_church_id bigint, current_name text, "
                         "street_address text, phone text, official_url text, source_file text, "
@@ -189,7 +189,8 @@ def reviewed_run(tmp_path, monkeypatch):
             results.write_text(json.dumps({"results": [{"status": "pass"}]}))
             directory = tmp_path / "private"
             summary = g.dry_run(directory, receipt, results)
-            assert summary["publish_gate"] == "pending"  # the D-1 write holds the whole run
+            assert summary["publish_gate"] == "pending"  # rows B, C and D wait for a person
+            assert summary["publish_reason_d1_write"] == 0   # a pending fill does not hold the others
             monkeypatch.setattr(g, "fetch_health", lambda _: {"read_only": False})
             yield con, url, directory, directory_id
         finally:
@@ -340,3 +341,41 @@ def test_update_refused_when_production_moved_on(reviewed_run):
     with pytest.raises(SystemExit, match="changed since the review"):
         pa.apply_approved(directory, url, write=True, max_age_hours=96)
     assert _updated(con, directory_id) == (("Hand edited", None), None)
+
+
+def test_a_held_label_is_listed_and_publishes_only_by_name(reviewed_run, tmp_path):
+    """Real SQL: a Clear row is held, sections leave it alone, a named approval writes it."""
+    from scripts import publish_gate as g
+    con, url, _, directory_id = reviewed_run
+    returns = tmp_path / "returns"
+    returns.mkdir()
+    (returns / "results_fixture.csv").write_text(
+        f"church_id,notes\n{directory_id},Own site describes a shop.\n", encoding="utf-8")
+    con.execute("UPDATE analytics.mart_publish_churches SET scope_status = 'not_a_congregation'")
+    con.execute("INSERT INTO analytics.stg_muse_results (church_id, entity_type, muse_status, status_source_type, "
+                "status_source_url, source_file) VALUES (%s, 'business', 'active', 'own_site', "
+                "'https://example.org/', 'results_fixture.csv')", (directory_id,))
+    directory = tmp_path / "held"
+    summary = g.dry_run(directory, tmp_path / "receipt.json", tmp_path / "run_results.json", returns_dir=returns)
+    assert summary["publish_reason_scope_clear_held"] == 1 and summary["publish_reason_d1_write"] == 0
+    listed = json.loads((directory / "rows.json").read_text())["scope_clear"]
+    assert [h["church_id"] for h in listed["held"]] == [directory_id]
+    assert json.loads((directory / "run.json").read_text())["scope_clear"]["held"] == 1
+    assert pa.approve(directory, {"A", "B", "E"})["E"] == 0
+    pa.apply_approved(directory, url, write=True, max_age_hours=96)
+    assert _updated(con, directory_id)[1] is None
+    (directory / "approval.json").unlink()
+    pa.approve(directory, set(), full_review=frozenset({str(directory_id)}))
+    pa.apply_approved(directory, url, write=True, max_age_hours=96)
+    assert _updated(con, directory_id)[1] == "not_a_congregation"
+
+
+def test_the_direct_publisher_never_hides_a_visible_church(reviewed_run, monkeypatch, capsys, tmp_path):
+    from scripts import publish_verified as publisher
+    con, url, _, directory_id = reviewed_run
+    con.execute("DELETE FROM analytics.mart_publish_new")
+    monkeypatch.setattr(publisher, "ANALYTICS_URL", url)
+    publisher.main(["--apply", "--json-summary", "--diff-dir", str(tmp_path / "direct")])
+    counts = json.loads(capsys.readouterr().out)
+    assert counts["set_aside_hiding"] == 1 and counts["update_rows"] == 0
+    assert _updated(con, directory_id)[1] is None

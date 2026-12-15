@@ -18,8 +18,8 @@ Sections, as in the owner's review list:
   C  a new congregation sharing an address with another new one (with or without B);
   D  a published Muse congregation whose only change is replacing `denomination`
      with Muse's value (the extractor overwrote it before migration 0009);
-  E  a directory church whose only change is filling an empty `scope_status`
-     (a D-1 write: the API hides out-of-scope churches).
+  E  a directory church whose only change is filling an empty `scope_status` with
+     a label that keeps it on the site. A label that hides it is never in a section.
 Anything else (coordinate moves, other replacements, several fields at once) stays
 with publish_verified's full review. --exclude-subjects leaves named rows of an
 approved section out; the approval records them.
@@ -53,13 +53,14 @@ import tempfile
 from pathlib import Path
 
 from scripts import publish_verified as publisher
+from scripts import scope_clear
 from muse_handoff.dataless_io import allow_dataless_materialization
 
 allow_dataless_materialization()
 
 SECTION_REASONS = {"low_match_confidence", "shared_address"}
 # Run-level reasons an owner approval cannot override.
-BLOCKING = {"dbt_not_passed", "read_only", "health_unavailable", "revert_since_publish"}
+BLOCKING = {"dbt_not_passed", "read_only", "health_unavailable", "revert_since_publish", "pending_fill_limit"}
 D1_FIELDS = {"scope_status", "display_tradition"}
 
 
@@ -90,7 +91,8 @@ def section(row: dict, run_reasons: set[str]) -> str | None:
         directory = row["subject"] == str(row["church_id"])
         if fields == [("denomination", "replace")] and own == {"replace"} and not directory:
             return "D"
-        if fields == [("scope_status", "fill")] and not own and directory:
+        if fields == [("scope_status", "fill")] and not own and directory \
+                and not scope_clear.hides_visible(row):
             return "E"
     return None
 

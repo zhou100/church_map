@@ -6,6 +6,8 @@ Owner decisions confirmed on 2026-11-06:
   the entire run pending. Phone-related evidence does **not** veto the gate;
   upstream personal-phone withholding stays unchanged. This supersedes the
   original plan's D-2 gate condition, not its display/privacy rules.
+  Narrowed on 2026-12-15: rows held by the Clear test are set aside and fills from
+  no label to `pending` pass; see [plan §2](../crawler_visit_facts_plan.md).
 - `churches DELETE` is authorized to preserve existing inserted-row revert.
   This is table-level DELETE; it is not restricted by ACL to a particular run.
   Existing revert selects the run's inserted rows and `source='muse'`.
