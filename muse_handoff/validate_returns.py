@@ -586,8 +586,18 @@ def manifest_states(manifest: Path) -> dict[str, str]:
     return {r["church_id"]: r.get("state", "") for r in csv.DictReader(manifest.open(encoding="utf-8"))}
 
 
+USPS_STATES = frozenset({
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI",
+    "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN",
+    "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH",
+    "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA",
+    "WV", "WI", "WY", "AS", "GU", "MP", "PR", "VI",
+})
+
+
 def check_common(where: str, r: dict, received_at: datetime | None, state: str | None = "CA") -> None:
-    """state: the state the row must be in; None when the record's manifest row names none."""
+    """state: the state the row must be in; 'ANY' allows any recognized USPS state/territory code;
+    None when the record's manifest row names none."""
     for col, val in r.items():
         if val and (col.endswith("_url") or col == "official_url") and not is_url(val):
             err(where, f"{col} is not an http(s) URL")
@@ -621,9 +631,12 @@ def check_common(where: str, r: dict, received_at: datetime | None, state: str |
     if state is None:
         if r.get("state"):
             warn(where, f"state={r['state']!r}; the directory record names no state, check it manually")
+    elif state == "ANY":
+        if r.get("state") and r["state"] not in USPS_STATES:
+            err(where, f"state={r['state']!r} is not a recognized USPS state code")
     elif r.get("state") and r["state"] != state:
         err(where, f"state={r['state']!r}" + (f", but the manifest record is in {state}" if state != "CA" else ""))
-    if not r.get("state") or r["state"] == "CA":
+    if (state != "ANY" and not r.get("state")) or r.get("state") == "CA":
         check_zip_city(where, r)  # the ZIP table covers California only
     ts = parse_ts(r.get("checked_at", ""))
     if r.get("checked_at") and not STRICT_TS_RE.match(r["checked_at"]):
@@ -737,7 +750,7 @@ def check_results(batch: str, path: Path, received_at: datetime | None, redo: bo
     return rows
 
 
-def check_candidates_v3(rows: list[dict], received_at: datetime | None) -> None:
+def check_candidates_v3(rows: list[dict], received_at: datetime | None, state: str | None = "CA") -> None:
     refs = Counter(r["candidate_ref"] for r in rows)
     for ref, n in refs.items():
         if not ref or n > 1:
@@ -768,13 +781,13 @@ def check_candidates_v3(rows: list[dict], received_at: datetime | None) -> None:
         if deep_search_applies(r["task"]):
             check_deep_search(w, r)
         check_fact_groups(w, r)
-        check_common(w, r, received_at)
+        check_common(w, r, received_at, state)
 
 
-def check_candidates(path: Path, received_at: datetime | None) -> list[dict]:
+def check_candidates(path: Path, received_at: datetime | None, state: str | None = "CA") -> list[dict]:
     rows = list(csv.DictReader(path.open(encoding="utf-8")))
     if rows and "candidate_ref" in rows[0]:
-        check_candidates_v3(rows, received_at)
+        check_candidates_v3(rows, received_at, state=state)
         return rows
     for i, r in enumerate(rows, 1):
         w = f"cand{i}:{r['candidate_name'][:30]}"
@@ -791,7 +804,7 @@ def check_candidates(path: Path, received_at: datetime | None) -> list[dict]:
             warn(w, "no street address (cannot be pinned)")
         if r["source_type"] == "other":
             warn(w, "only a non-official source")
-        check_common(w, r, received_at)
+        check_common(w, r, received_at, state)
     stamps = Counter(r["checked_at"] for r in rows)
     if len(rows) > 3 and len(stamps) == 1:
         warn("candidates", f"all {len(rows)} rows share checked_at {next(iter(stamps))}; likely reconstructed")
@@ -872,6 +885,11 @@ def main(argv: list[str]) -> int:
         i = argv.index("--received-at")
         received_at = parse_ts(argv[i + 1])
         argv = argv[:i] + argv[i + 2:]
+    expected_state = None
+    if "--state" in argv:
+        i = argv.index("--state")
+        expected_state = argv[i + 1].strip().upper()
+        argv = argv[:i] + argv[i + 2:]
     if argv[1] == "--service-fixes":  # validate_returns.py --service-fixes FILE [--received-at UTC]
         fixes = check_service_fixes(Path(argv[2]), received_at)
         for level, where, msg in sorted(problems, key=lambda p: (p[0], p[1])):
@@ -886,7 +904,8 @@ def main(argv: list[str]) -> int:
         # A record the manifest lists without a state (outside the US) takes the source's state.
         check_common(r["church_id"], r, received_at,
                      (states[r["church_id"]] or None) if r["church_id"] in states else "CA")
-    cands = [] if str(candidates_path) == "-" else check_candidates(candidates_path, received_at)
+    cand_state = expected_state or ("ANY" if batch == "ALL" else "CA")
+    cands = [] if str(candidates_path) == "-" else check_candidates(candidates_path, received_at, state=cand_state)
     for level, where, msg in sorted(problems, key=lambda p: (p[0], p[1])):
         print(f"{level:5} {where:38} {msg}")
     print(f"\n{sum(p[0] == 'ERROR' for p in problems)} errors, {sum(p[0] == 'WARN' for p in problems)} warnings")
