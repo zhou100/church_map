@@ -381,12 +381,37 @@ ingested=$((after_ingested - before_ingested))
 log "pull: packages +$pulled, ingested +$ingested, open work ${open_work:-0}"
 
 # Generated seeds are gitignored and no longer committed; a just-pulled or
-# fresh checkout may not have them yet, but dbt needs both to build.
+# fresh checkout may not have them yet, but dbt needs both to build. Even when
+# they exist, run the seed input guard before dbt and publishing: a received
+# package with no return file, or a processed package with no re-check file,
+# must stop the cycle instead of silently rebuilding or publishing incomplete
+# seeds. CHURCHMAP_ALLOW_MISSING_INPUTS=1 passes the explicit override flag.
+run_build_seeds() {
+    local check=$1
+    if [[ $check == 1 ]]; then
+        if [[ ${CHURCHMAP_ALLOW_MISSING_INPUTS:-0} == 1 ]]; then
+            "$PY" "$REPO/analytics/scripts/build_seeds.py" --check-inputs --allow-missing-inputs
+        else
+            "$PY" "$REPO/analytics/scripts/build_seeds.py" --check-inputs
+        fi
+    elif [[ ${CHURCHMAP_ALLOW_MISSING_INPUTS:-0} == 1 ]]; then
+        "$PY" "$REPO/analytics/scripts/build_seeds.py" --allow-missing-inputs
+    else
+        "$PY" "$REPO/analytics/scripts/build_seeds.py"
+    fi
+}
 if [[ ! -f "$REPO/analytics/dbt/seeds/muse_manifest.csv" \
         || ! -f "$REPO/analytics/dbt/seeds/dedup_candidates.csv" ]]; then
     log "dbt: generated seeds missing; running build_seeds.py"
-    if ! "$PY" "$REPO/analytics/scripts/build_seeds.py" >>"$LOG" 2>&1; then
+    if ! run_build_seeds 0 >>"$LOG" 2>&1; then
         log "dbt: build_seeds.py failed; see $LOG"
+        write_summary "dbt-failed" "$pulled" "$ingested" "${open_work:-0}" 0 0 "seeds-failed"
+        exit 1
+    fi
+else
+    log "dbt: checking seed inputs"
+    if ! run_build_seeds 1 >>"$LOG" 2>&1; then
+        log "dbt: seed input guard failed; see $LOG"
         write_summary "dbt-failed" "$pulled" "$ingested" "${open_work:-0}" 0 0 "seeds-failed"
         exit 1
     fi
