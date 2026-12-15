@@ -16,7 +16,7 @@ const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', 
   url: 'http://localhost/',
 })
 for (const name of [
-  'window', 'document', 'navigator', 'localStorage', 'HTMLElement', 'Node',
+  'window', 'document', 'navigator', 'localStorage', 'Element', 'HTMLElement', 'Node',
   'Event', 'MutationObserver', 'HTMLSelectElement', 'HTMLTextAreaElement',
   'HTMLInputElement', 'HTMLButtonElement', 'HTMLFormElement',
 ]) {
@@ -525,4 +525,77 @@ test('a rating submitted for A cannot show success on B', async () => {
   assert.equal(document.querySelector('.review-form')?.tagName, 'FORM', 'B still has its rating form')
 
   await unmount(root)
+})
+
+test('profiles surface fact_sources links, directions, and kids ahead of beliefs, and mark missing visit facts', async () => {
+  const api = createApi()
+  api.handle('GET', '/api/churches/10', () => reply({
+    id: 10,
+    name: 'Verified Brooklyn Chapel',
+    city: 'Brooklyn',
+    state: 'NY',
+    address: '100 Atlantic Ave',
+    service_times: 'Sundays at 10:30 AM',
+    latitude: 40.68,
+    longitude: -73.99,
+    website: 'https://verified.example',
+    website_summary: 'Founded in 1920.',
+    extracted_tags: { theology_summary: 'Historic creed.' },
+    verified_at: '2026-12-12T05:00:00+00:00',
+    verified_source_types: ['own_site'],
+    fact_sources: {
+      address: { source_url: 'https://verified.example/visit', source_type: 'own_site', checked_at: '2026-12-12T05:00:00+00:00' },
+      service_times: { source_url: 'https://verified.example/times', source_type: 'own_site', checked_at: '2026-12-12T05:00:00+00:00' },
+    },
+    kids_programs: [{
+      program_type: 'during_service',
+      age_bands: ['children'],
+      name_stated: 'Chapel Kids',
+      source_url: 'https://verified.example/kids',
+      checked_at: '2026-12-12T05:00:00+00:00',
+    }],
+    review_count: 0,
+  }))
+  api.handle('GET', '/api/reviews/10', () => reply({ dimensions: {}, dimension_counts: {}, reviews: [] }))
+  api.handle('GET', '/api/churches/10/similar', () => reply([]))
+  api.handle('POST', '/api/churches/10/enrich', () => reply({ photos: [], hours: [], reviews: [] }))
+  api.handle('GET', '/api/churches/10/checkins', () => reply({ facts: {} }))
+
+  const { root } = await mountDetail(api, '/church/10')
+  const html = document.body.innerHTML
+  assert.ok(html.includes('https://verified.example/visit'))
+  assert.ok(html.includes('https://verified.example/times'))
+  assert.ok(html.includes('Get directions'))
+  assert.ok(html.includes('Chapel Kids'))
+  // Kids & youth evidence renders ahead of AboutSection (history/beliefs).
+  assert.ok(html.indexOf('programs-section') < html.indexOf('about-section'))
+  await unmount(root)
+
+  // Low-coverage / unmapped church marks every missing visit fact explicitly.
+  api.handle('GET', '/api/churches/11', () => reply({
+    id: 11,
+    name: 'Unmapped Frontier Fellowship',
+    city: 'Cheyenne',
+    state: 'WY',
+    address: '',
+    service_times: null,
+    latitude: null,
+    longitude: null,
+    website: null,
+    fact_sources: {},
+    kids_programs: [],
+    review_count: 0,
+  }))
+  api.handle('GET', '/api/reviews/11', () => reply({ dimensions: {}, dimension_counts: {}, reviews: [] }))
+  api.handle('GET', '/api/churches/11/similar', () => reply([]))
+  api.handle('POST', '/api/churches/11/enrich', () => reply({ photos: [], hours: [], reviews: [] }))
+  api.handle('GET', '/api/churches/11/checkins', () => reply({ facts: {} }))
+
+  const second = await mountDetail(api, '/church/11')
+  const text = document.body.textContent
+  assert.match(text, /Street address not confirmed yet/)
+  assert.match(text, /Sunday time not confirmed yet/)
+  assert.match(text, /Directions unavailable — location not mapped yet\./)
+  assert.doesNotMatch(text, /Get directions/)
+  await unmount(second.root)
 })

@@ -12,6 +12,7 @@ import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
 import DenominationLabel from './DenominationLabel'
 import VerifiedBadge from './VerifiedBadge'
+import VisitDetails from './VisitDetails'
 import DenominationDefaults from './DenominationDefaults'
 import OsmFacts from './OsmFacts'
 import OsmDataNotice from './OsmDataNotice'
@@ -154,14 +155,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
               <h1>{church.name}</h1>
               {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
               <VerifiedBadge church={church} linked />
-              {(church.address || church.city) && (
-                <p className="address">
-                  {[church.address, church.city, church.state].filter(Boolean).join(', ')}
-                </p>
-              )}
-              {church.service_times && (
-                <p className="service-times"><Icon name="clock" size={15} /> {church.service_times}</p>
-              )}
+              <VisitDetails church={church} />
               {enrichData?.editorial && (
                 <p className="church-editorial">{enrichData.editorial}</p>
               )}
@@ -202,6 +196,8 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
                 </div>
               )}
 
+              <ProgramsSection church={church} prefs={prefs} />
+
               <AboutSection summary={church.website_summary} tags={church.extracted_tags} />
 
               {enrichData?.hours?.length > 0 && (
@@ -219,8 +215,6 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
 
               <OsmDataNotice className="detail-osm-notice" />
             </div>
-
-            <ProgramsSection church={church} prefs={prefs} />
 
             {enrichData?.photos?.length > 0 && (
               <div className="detail-photos" style={{ marginTop: '1rem' }}>

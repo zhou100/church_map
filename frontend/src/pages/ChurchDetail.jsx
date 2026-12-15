@@ -18,6 +18,7 @@ import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/
 import { buildChurchSeo } from '../seo/church'
 import DenominationLabel from '../components/DenominationLabel'
 import VerifiedBadge from '../components/VerifiedBadge'
+import VisitDetails from '../components/VisitDetails'
 import DenominationDefaults from '../components/DenominationDefaults'
 import OsmFacts from '../components/OsmFacts'
 import OsmDataNotice from '../components/OsmDataNotice'
@@ -198,14 +199,7 @@ function ChurchDetailView({ id }) {
               <h1>{church.name}</h1>
               {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
               <VerifiedBadge church={church} linked />
-              {(church.address || church.city) && (
-                <p className="address">
-                  {[church.address, church.city, church.state].filter(Boolean).join(', ')}
-                </p>
-              )}
-              {church.service_times && (
-                <p className="service-times"><Icon name="clock" size={15} /> {church.service_times}</p>
-              )}
+              <VisitDetails church={church} />
               {enrichData?.editorial && (
                 <p className="church-editorial">{enrichData.editorial}</p>
               )}
@@ -250,6 +244,8 @@ function ChurchDetailView({ id }) {
                 </div>
               )}
 
+              <ProgramsSection church={church} prefs={prefs} />
+
               {(church.website_summary || church.extracted_tags) && (
                 <AboutSection summary={church.website_summary} tags={church.extracted_tags} />
               )}
@@ -271,8 +267,6 @@ function ChurchDetailView({ id }) {
 
               <ReportWrongInfo churchId={church.id} />
             </div>
-
-            <ProgramsSection church={church} prefs={prefs} />
 
             {enrichData?.photos?.length > 0 && (
               <div className="detail-photos">
