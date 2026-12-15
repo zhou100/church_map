@@ -1,0 +1,1267 @@
+{
+  "version": "2026-12-15.v1",
+  "description": "Fixed 100-search sample across the 20 largest US metros from backend/data/metro_demand.json (5 searches per metro: principal city default, principal city with Kids ministry, principal city with English + Kids ministry, second city default, third city with Kids ministry). Used to measure baseline search quality against the public API.",
+  "top_k": 5,
+  "searches": [
+    {
+      "id": "new-york:default_core",
+      "metro_rank": 1,
+      "metro_slug": "new-york",
+      "metro_name": "New York-Newark-Jersey City, NY-NJ-PA",
+      "city": "New York",
+      "state": "NY",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "new-york:kids_core",
+      "metro_rank": 1,
+      "metro_slug": "new-york",
+      "metro_name": "New York-Newark-Jersey City, NY-NJ-PA",
+      "city": "New York",
+      "state": "NY",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "new-york:english_kids_core",
+      "metro_rank": 1,
+      "metro_slug": "new-york",
+      "metro_name": "New York-Newark-Jersey City, NY-NJ-PA",
+      "city": "New York",
+      "state": "NY",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "new-york:default_second_city",
+      "metro_rank": 1,
+      "metro_slug": "new-york",
+      "metro_name": "New York-Newark-Jersey City, NY-NJ-PA",
+      "city": "Brooklyn",
+      "state": "NY",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "new-york:kids_third_city",
+      "metro_rank": 1,
+      "metro_slug": "new-york",
+      "metro_name": "New York-Newark-Jersey City, NY-NJ-PA",
+      "city": "Queens",
+      "state": "NY",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "los-angeles:default_core",
+      "metro_rank": 2,
+      "metro_slug": "los-angeles",
+      "metro_name": "Los Angeles-Long Beach-Anaheim, CA",
+      "city": "Los Angeles",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "los-angeles:kids_core",
+      "metro_rank": 2,
+      "metro_slug": "los-angeles",
+      "metro_name": "Los Angeles-Long Beach-Anaheim, CA",
+      "city": "Los Angeles",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "los-angeles:english_kids_core",
+      "metro_rank": 2,
+      "metro_slug": "los-angeles",
+      "metro_name": "Los Angeles-Long Beach-Anaheim, CA",
+      "city": "Los Angeles",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "los-angeles:default_second_city",
+      "metro_rank": 2,
+      "metro_slug": "los-angeles",
+      "metro_name": "Los Angeles-Long Beach-Anaheim, CA",
+      "city": "Long Beach",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "los-angeles:kids_third_city",
+      "metro_rank": 2,
+      "metro_slug": "los-angeles",
+      "metro_name": "Los Angeles-Long Beach-Anaheim, CA",
+      "city": "Anaheim",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "chicago:default_core",
+      "metro_rank": 3,
+      "metro_slug": "chicago",
+      "metro_name": "Chicago-Naperville-Elgin, IL-IN-WI",
+      "city": "Chicago",
+      "state": "IL",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "chicago:kids_core",
+      "metro_rank": 3,
+      "metro_slug": "chicago",
+      "metro_name": "Chicago-Naperville-Elgin, IL-IN-WI",
+      "city": "Chicago",
+      "state": "IL",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "chicago:english_kids_core",
+      "metro_rank": 3,
+      "metro_slug": "chicago",
+      "metro_name": "Chicago-Naperville-Elgin, IL-IN-WI",
+      "city": "Chicago",
+      "state": "IL",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "chicago:default_second_city",
+      "metro_rank": 3,
+      "metro_slug": "chicago",
+      "metro_name": "Chicago-Naperville-Elgin, IL-IN-WI",
+      "city": "Naperville",
+      "state": "IL",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "chicago:kids_third_city",
+      "metro_rank": 3,
+      "metro_slug": "chicago",
+      "metro_name": "Chicago-Naperville-Elgin, IL-IN-WI",
+      "city": "Elgin",
+      "state": "IL",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "dallas:default_core",
+      "metro_rank": 4,
+      "metro_slug": "dallas",
+      "metro_name": "Dallas-Fort Worth-Arlington, TX",
+      "city": "Dallas",
+      "state": "TX",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "dallas:kids_core",
+      "metro_rank": 4,
+      "metro_slug": "dallas",
+      "metro_name": "Dallas-Fort Worth-Arlington, TX",
+      "city": "Dallas",
+      "state": "TX",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "dallas:english_kids_core",
+      "metro_rank": 4,
+      "metro_slug": "dallas",
+      "metro_name": "Dallas-Fort Worth-Arlington, TX",
+      "city": "Dallas",
+      "state": "TX",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "dallas:default_second_city",
+      "metro_rank": 4,
+      "metro_slug": "dallas",
+      "metro_name": "Dallas-Fort Worth-Arlington, TX",
+      "city": "Fort Worth",
+      "state": "TX",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "dallas:kids_third_city",
+      "metro_rank": 4,
+      "metro_slug": "dallas",
+      "metro_name": "Dallas-Fort Worth-Arlington, TX",
+      "city": "Arlington",
+      "state": "TX",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "houston:default_core",
+      "metro_rank": 5,
+      "metro_slug": "houston",
+      "metro_name": "Houston-The Woodlands-Sugar Land, TX",
+      "city": "Houston",
+      "state": "TX",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "houston:kids_core",
+      "metro_rank": 5,
+      "metro_slug": "houston",
+      "metro_name": "Houston-The Woodlands-Sugar Land, TX",
+      "city": "Houston",
+      "state": "TX",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "houston:english_kids_core",
+      "metro_rank": 5,
+      "metro_slug": "houston",
+      "metro_name": "Houston-The Woodlands-Sugar Land, TX",
+      "city": "Houston",
+      "state": "TX",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "houston:default_second_city",
+      "metro_rank": 5,
+      "metro_slug": "houston",
+      "metro_name": "Houston-The Woodlands-Sugar Land, TX",
+      "city": "The Woodlands",
+      "state": "TX",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "houston:kids_third_city",
+      "metro_rank": 5,
+      "metro_slug": "houston",
+      "metro_name": "Houston-The Woodlands-Sugar Land, TX",
+      "city": "Sugar Land",
+      "state": "TX",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "washington:default_core",
+      "metro_rank": 6,
+      "metro_slug": "washington",
+      "metro_name": "Washington-Arlington-Alexandria, DC-VA-MD-WV",
+      "city": "Washington",
+      "state": "DC",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "washington:kids_core",
+      "metro_rank": 6,
+      "metro_slug": "washington",
+      "metro_name": "Washington-Arlington-Alexandria, DC-VA-MD-WV",
+      "city": "Washington",
+      "state": "DC",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "washington:english_kids_core",
+      "metro_rank": 6,
+      "metro_slug": "washington",
+      "metro_name": "Washington-Arlington-Alexandria, DC-VA-MD-WV",
+      "city": "Washington",
+      "state": "DC",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "washington:default_second_city",
+      "metro_rank": 6,
+      "metro_slug": "washington",
+      "metro_name": "Washington-Arlington-Alexandria, DC-VA-MD-WV",
+      "city": "Arlington",
+      "state": "VA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "washington:kids_third_city",
+      "metro_rank": 6,
+      "metro_slug": "washington",
+      "metro_name": "Washington-Arlington-Alexandria, DC-VA-MD-WV",
+      "city": "Alexandria",
+      "state": "VA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "philadelphia:default_core",
+      "metro_rank": 7,
+      "metro_slug": "philadelphia",
+      "metro_name": "Philadelphia-Camden-Wilmington, PA-NJ-DE-MD",
+      "city": "Philadelphia",
+      "state": "PA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "philadelphia:kids_core",
+      "metro_rank": 7,
+      "metro_slug": "philadelphia",
+      "metro_name": "Philadelphia-Camden-Wilmington, PA-NJ-DE-MD",
+      "city": "Philadelphia",
+      "state": "PA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "philadelphia:english_kids_core",
+      "metro_rank": 7,
+      "metro_slug": "philadelphia",
+      "metro_name": "Philadelphia-Camden-Wilmington, PA-NJ-DE-MD",
+      "city": "Philadelphia",
+      "state": "PA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "philadelphia:default_second_city",
+      "metro_rank": 7,
+      "metro_slug": "philadelphia",
+      "metro_name": "Philadelphia-Camden-Wilmington, PA-NJ-DE-MD",
+      "city": "Chester",
+      "state": "PA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "philadelphia:kids_third_city",
+      "metro_rank": 7,
+      "metro_slug": "philadelphia",
+      "metro_name": "Philadelphia-Camden-Wilmington, PA-NJ-DE-MD",
+      "city": "Norristown",
+      "state": "PA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "miami:default_core",
+      "metro_rank": 8,
+      "metro_slug": "miami",
+      "metro_name": "Miami-Fort Lauderdale-West Palm Beach, FL",
+      "city": "Miami",
+      "state": "FL",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "miami:kids_core",
+      "metro_rank": 8,
+      "metro_slug": "miami",
+      "metro_name": "Miami-Fort Lauderdale-West Palm Beach, FL",
+      "city": "Miami",
+      "state": "FL",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "miami:english_kids_core",
+      "metro_rank": 8,
+      "metro_slug": "miami",
+      "metro_name": "Miami-Fort Lauderdale-West Palm Beach, FL",
+      "city": "Miami",
+      "state": "FL",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "miami:default_second_city",
+      "metro_rank": 8,
+      "metro_slug": "miami",
+      "metro_name": "Miami-Fort Lauderdale-West Palm Beach, FL",
+      "city": "Hialeah",
+      "state": "FL",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "miami:kids_third_city",
+      "metro_rank": 8,
+      "metro_slug": "miami",
+      "metro_name": "Miami-Fort Lauderdale-West Palm Beach, FL",
+      "city": "Fort Lauderdale",
+      "state": "FL",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "atlanta:default_core",
+      "metro_rank": 9,
+      "metro_slug": "atlanta",
+      "metro_name": "Atlanta-Sandy Springs-Alpharetta, GA",
+      "city": "Atlanta",
+      "state": "GA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "atlanta:kids_core",
+      "metro_rank": 9,
+      "metro_slug": "atlanta",
+      "metro_name": "Atlanta-Sandy Springs-Alpharetta, GA",
+      "city": "Atlanta",
+      "state": "GA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "atlanta:english_kids_core",
+      "metro_rank": 9,
+      "metro_slug": "atlanta",
+      "metro_name": "Atlanta-Sandy Springs-Alpharetta, GA",
+      "city": "Atlanta",
+      "state": "GA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "atlanta:default_second_city",
+      "metro_rank": 9,
+      "metro_slug": "atlanta",
+      "metro_name": "Atlanta-Sandy Springs-Alpharetta, GA",
+      "city": "Sandy Springs",
+      "state": "GA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "atlanta:kids_third_city",
+      "metro_rank": 9,
+      "metro_slug": "atlanta",
+      "metro_name": "Atlanta-Sandy Springs-Alpharetta, GA",
+      "city": "Alpharetta",
+      "state": "GA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "boston:default_core",
+      "metro_rank": 10,
+      "metro_slug": "boston",
+      "metro_name": "Boston-Cambridge-Newton, MA-NH",
+      "city": "Boston",
+      "state": "MA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "boston:kids_core",
+      "metro_rank": 10,
+      "metro_slug": "boston",
+      "metro_name": "Boston-Cambridge-Newton, MA-NH",
+      "city": "Boston",
+      "state": "MA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "boston:english_kids_core",
+      "metro_rank": 10,
+      "metro_slug": "boston",
+      "metro_name": "Boston-Cambridge-Newton, MA-NH",
+      "city": "Boston",
+      "state": "MA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "boston:default_second_city",
+      "metro_rank": 10,
+      "metro_slug": "boston",
+      "metro_name": "Boston-Cambridge-Newton, MA-NH",
+      "city": "Cambridge",
+      "state": "MA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "boston:kids_third_city",
+      "metro_rank": 10,
+      "metro_slug": "boston",
+      "metro_name": "Boston-Cambridge-Newton, MA-NH",
+      "city": "Newton",
+      "state": "MA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "phoenix:default_core",
+      "metro_rank": 11,
+      "metro_slug": "phoenix",
+      "metro_name": "Phoenix-Mesa-Chandler, AZ",
+      "city": "Phoenix",
+      "state": "AZ",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "phoenix:kids_core",
+      "metro_rank": 11,
+      "metro_slug": "phoenix",
+      "metro_name": "Phoenix-Mesa-Chandler, AZ",
+      "city": "Phoenix",
+      "state": "AZ",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "phoenix:english_kids_core",
+      "metro_rank": 11,
+      "metro_slug": "phoenix",
+      "metro_name": "Phoenix-Mesa-Chandler, AZ",
+      "city": "Phoenix",
+      "state": "AZ",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "phoenix:default_second_city",
+      "metro_rank": 11,
+      "metro_slug": "phoenix",
+      "metro_name": "Phoenix-Mesa-Chandler, AZ",
+      "city": "Mesa",
+      "state": "AZ",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "phoenix:kids_third_city",
+      "metro_rank": 11,
+      "metro_slug": "phoenix",
+      "metro_name": "Phoenix-Mesa-Chandler, AZ",
+      "city": "Chandler",
+      "state": "AZ",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "san-francisco:default_core",
+      "metro_rank": 12,
+      "metro_slug": "san-francisco",
+      "metro_name": "San Francisco-Oakland-Berkeley, CA",
+      "city": "San Francisco",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "san-francisco:kids_core",
+      "metro_rank": 12,
+      "metro_slug": "san-francisco",
+      "metro_name": "San Francisco-Oakland-Berkeley, CA",
+      "city": "San Francisco",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "san-francisco:english_kids_core",
+      "metro_rank": 12,
+      "metro_slug": "san-francisco",
+      "metro_name": "San Francisco-Oakland-Berkeley, CA",
+      "city": "San Francisco",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "san-francisco:default_second_city",
+      "metro_rank": 12,
+      "metro_slug": "san-francisco",
+      "metro_name": "San Francisco-Oakland-Berkeley, CA",
+      "city": "Oakland",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "san-francisco:kids_third_city",
+      "metro_rank": 12,
+      "metro_slug": "san-francisco",
+      "metro_name": "San Francisco-Oakland-Berkeley, CA",
+      "city": "Berkeley",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "riverside:default_core",
+      "metro_rank": 13,
+      "metro_slug": "riverside",
+      "metro_name": "Riverside-San Bernardino-Ontario, CA",
+      "city": "Riverside",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "riverside:kids_core",
+      "metro_rank": 13,
+      "metro_slug": "riverside",
+      "metro_name": "Riverside-San Bernardino-Ontario, CA",
+      "city": "Riverside",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "riverside:english_kids_core",
+      "metro_rank": 13,
+      "metro_slug": "riverside",
+      "metro_name": "Riverside-San Bernardino-Ontario, CA",
+      "city": "Riverside",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "riverside:default_second_city",
+      "metro_rank": 13,
+      "metro_slug": "riverside",
+      "metro_name": "Riverside-San Bernardino-Ontario, CA",
+      "city": "San Bernardino",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "riverside:kids_third_city",
+      "metro_rank": 13,
+      "metro_slug": "riverside",
+      "metro_name": "Riverside-San Bernardino-Ontario, CA",
+      "city": "Ontario",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "detroit:default_core",
+      "metro_rank": 14,
+      "metro_slug": "detroit",
+      "metro_name": "Detroit-Warren-Dearborn, MI",
+      "city": "Detroit",
+      "state": "MI",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "detroit:kids_core",
+      "metro_rank": 14,
+      "metro_slug": "detroit",
+      "metro_name": "Detroit-Warren-Dearborn, MI",
+      "city": "Detroit",
+      "state": "MI",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "detroit:english_kids_core",
+      "metro_rank": 14,
+      "metro_slug": "detroit",
+      "metro_name": "Detroit-Warren-Dearborn, MI",
+      "city": "Detroit",
+      "state": "MI",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "detroit:default_second_city",
+      "metro_rank": 14,
+      "metro_slug": "detroit",
+      "metro_name": "Detroit-Warren-Dearborn, MI",
+      "city": "Warren",
+      "state": "MI",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "detroit:kids_third_city",
+      "metro_rank": 14,
+      "metro_slug": "detroit",
+      "metro_name": "Detroit-Warren-Dearborn, MI",
+      "city": "Dearborn",
+      "state": "MI",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "seattle:default_core",
+      "metro_rank": 15,
+      "metro_slug": "seattle",
+      "metro_name": "Seattle-Tacoma-Bellevue, WA",
+      "city": "Seattle",
+      "state": "WA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "seattle:kids_core",
+      "metro_rank": 15,
+      "metro_slug": "seattle",
+      "metro_name": "Seattle-Tacoma-Bellevue, WA",
+      "city": "Seattle",
+      "state": "WA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "seattle:english_kids_core",
+      "metro_rank": 15,
+      "metro_slug": "seattle",
+      "metro_name": "Seattle-Tacoma-Bellevue, WA",
+      "city": "Seattle",
+      "state": "WA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "seattle:default_second_city",
+      "metro_rank": 15,
+      "metro_slug": "seattle",
+      "metro_name": "Seattle-Tacoma-Bellevue, WA",
+      "city": "Tacoma",
+      "state": "WA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "seattle:kids_third_city",
+      "metro_rank": 15,
+      "metro_slug": "seattle",
+      "metro_name": "Seattle-Tacoma-Bellevue, WA",
+      "city": "Bellevue",
+      "state": "WA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "minneapolis:default_core",
+      "metro_rank": 16,
+      "metro_slug": "minneapolis",
+      "metro_name": "Minneapolis-St. Paul-Bloomington, MN-WI",
+      "city": "Minneapolis",
+      "state": "MN",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "minneapolis:kids_core",
+      "metro_rank": 16,
+      "metro_slug": "minneapolis",
+      "metro_name": "Minneapolis-St. Paul-Bloomington, MN-WI",
+      "city": "Minneapolis",
+      "state": "MN",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "minneapolis:english_kids_core",
+      "metro_rank": 16,
+      "metro_slug": "minneapolis",
+      "metro_name": "Minneapolis-St. Paul-Bloomington, MN-WI",
+      "city": "Minneapolis",
+      "state": "MN",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "minneapolis:default_second_city",
+      "metro_rank": 16,
+      "metro_slug": "minneapolis",
+      "metro_name": "Minneapolis-St. Paul-Bloomington, MN-WI",
+      "city": "Saint Paul",
+      "state": "MN",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "minneapolis:kids_third_city",
+      "metro_rank": 16,
+      "metro_slug": "minneapolis",
+      "metro_name": "Minneapolis-St. Paul-Bloomington, MN-WI",
+      "city": "Bloomington",
+      "state": "MN",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "san-diego:default_core",
+      "metro_rank": 17,
+      "metro_slug": "san-diego",
+      "metro_name": "San Diego-Chula Vista-Carlsbad, CA",
+      "city": "San Diego",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "san-diego:kids_core",
+      "metro_rank": 17,
+      "metro_slug": "san-diego",
+      "metro_name": "San Diego-Chula Vista-Carlsbad, CA",
+      "city": "San Diego",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "san-diego:english_kids_core",
+      "metro_rank": 17,
+      "metro_slug": "san-diego",
+      "metro_name": "San Diego-Chula Vista-Carlsbad, CA",
+      "city": "San Diego",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "san-diego:default_second_city",
+      "metro_rank": 17,
+      "metro_slug": "san-diego",
+      "metro_name": "San Diego-Chula Vista-Carlsbad, CA",
+      "city": "Chula Vista",
+      "state": "CA",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "san-diego:kids_third_city",
+      "metro_rank": 17,
+      "metro_slug": "san-diego",
+      "metro_name": "San Diego-Chula Vista-Carlsbad, CA",
+      "city": "Carlsbad",
+      "state": "CA",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "tampa:default_core",
+      "metro_rank": 18,
+      "metro_slug": "tampa",
+      "metro_name": "Tampa-St. Petersburg-Clearwater, FL",
+      "city": "Tampa",
+      "state": "FL",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "tampa:kids_core",
+      "metro_rank": 18,
+      "metro_slug": "tampa",
+      "metro_name": "Tampa-St. Petersburg-Clearwater, FL",
+      "city": "Tampa",
+      "state": "FL",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "tampa:english_kids_core",
+      "metro_rank": 18,
+      "metro_slug": "tampa",
+      "metro_name": "Tampa-St. Petersburg-Clearwater, FL",
+      "city": "Tampa",
+      "state": "FL",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "tampa:default_second_city",
+      "metro_rank": 18,
+      "metro_slug": "tampa",
+      "metro_name": "Tampa-St. Petersburg-Clearwater, FL",
+      "city": "St. Petersburg",
+      "state": "FL",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "tampa:kids_third_city",
+      "metro_rank": 18,
+      "metro_slug": "tampa",
+      "metro_name": "Tampa-St. Petersburg-Clearwater, FL",
+      "city": "Clearwater",
+      "state": "FL",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "denver:default_core",
+      "metro_rank": 19,
+      "metro_slug": "denver",
+      "metro_name": "Denver-Aurora-Lakewood, CO",
+      "city": "Denver",
+      "state": "CO",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "denver:kids_core",
+      "metro_rank": 19,
+      "metro_slug": "denver",
+      "metro_name": "Denver-Aurora-Lakewood, CO",
+      "city": "Denver",
+      "state": "CO",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "denver:english_kids_core",
+      "metro_rank": 19,
+      "metro_slug": "denver",
+      "metro_name": "Denver-Aurora-Lakewood, CO",
+      "city": "Denver",
+      "state": "CO",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "denver:default_second_city",
+      "metro_rank": 19,
+      "metro_slug": "denver",
+      "metro_name": "Denver-Aurora-Lakewood, CO",
+      "city": "Aurora",
+      "state": "CO",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "denver:kids_third_city",
+      "metro_rank": 19,
+      "metro_slug": "denver",
+      "metro_name": "Denver-Aurora-Lakewood, CO",
+      "city": "Lakewood",
+      "state": "CO",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "baltimore:default_core",
+      "metro_rank": 20,
+      "metro_slug": "baltimore",
+      "metro_name": "Baltimore-Columbia-Towson, MD",
+      "city": "Baltimore",
+      "state": "MD",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "baltimore:kids_core",
+      "metro_rank": 20,
+      "metro_slug": "baltimore",
+      "metro_name": "Baltimore-Columbia-Towson, MD",
+      "city": "Baltimore",
+      "state": "MD",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "baltimore:english_kids_core",
+      "metro_rank": 20,
+      "metro_slug": "baltimore",
+      "metro_name": "Baltimore-Columbia-Towson, MD",
+      "city": "Baltimore",
+      "state": "MD",
+      "sort": "for_you",
+      "prefer_language": [
+        "English"
+      ],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    },
+    {
+      "id": "baltimore:default_second_city",
+      "metro_rank": 20,
+      "metro_slug": "baltimore",
+      "metro_name": "Baltimore-Columbia-Towson, MD",
+      "city": "Columbia",
+      "state": "MD",
+      "sort": "nearest",
+      "prefer_language": [],
+      "prefer_kids_need": []
+    },
+    {
+      "id": "baltimore:kids_third_city",
+      "metro_rank": 20,
+      "metro_slug": "baltimore",
+      "metro_name": "Baltimore-Columbia-Towson, MD",
+      "city": "Towson",
+      "state": "MD",
+      "sort": "for_you",
+      "prefer_language": [],
+      "prefer_kids_need": [
+        "kids_ministry"
+      ]
+    }
+  ]
+}
