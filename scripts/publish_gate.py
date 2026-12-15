@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import math
 from zoneinfo import ZoneInfo
 
+from scripts import scope_clear
 from scripts.publish_verified import COLUMNS, _blank
 from muse_handoff.dataless_io import allow_dataless_materialization
 
@@ -20,7 +21,7 @@ REASONS = frozenset({
     'low_match_confidence', 'shared_address', 'identity_evidence_missing',
     'auto_limit', 'd1_write',
     'stale_as_of_date', 'revert_since_publish', 'dbt_not_passed',
-    'read_only', 'health_unavailable',
+    'read_only', 'health_unavailable', 'scope_clear_held',
 })
 
 
@@ -105,6 +106,8 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
         # Upstream display/withholding rules are unchanged. Any D-1 write vetoes the run.
         if any(f in {'scope_status', 'display_tradition'} for f, _, _, _ in changes):
             global_reasons.add('d1_write')
+        if p.get('held_reason'):
+            reasons.add(p['held_reason'])
         decisions.append({'kind': p['kind'], 'subject': p['subject'], 'church_id': p['church_id'],
                           'changes': changes, 'prior_coordinates': {k: prior.get(k) for k in ('latitude', 'longitude')},
                           'evidence': {k: row.get(k) for k in (
@@ -162,7 +165,7 @@ def fetch_health(base_url):
         return None
 
 
-def dry_run(directory, receipt_path, results_path):
+def dry_run(directory, receipt_path, results_path, returns_dir=None):
     """One read-only production snapshot supplies both plan and revert history."""
     import json
     import os
@@ -189,6 +192,19 @@ def dry_run(directory, receipt_path, results_path):
             row.update({k: v for k, v in existing.get(row['church_id'], {}).items() if k != 'church_id'})
         for row in new:
             row.update({k: v for k, v in candidates.get(row['external_id'], {}).items() if k != 'candidate_id'})
+        hidden_ids = sorted({c['church_id'] for c in churches if scope_clear.is_hidden(c.get('scope_status'))})
+        evidence = {}
+        if hidden_ids:
+            with ana.cursor(row_factory=dict_row) as cur:
+                evidence_rows = cur.execute(
+                    'SELECT church_id, muse_status, status_source_type, status_source_url, '
+                    'address_source_type, address_source_url, duplicate_of_church_id, '
+                    'current_name, street_address, phone, official_url, source_file '
+                    'FROM analytics.stg_muse_results WHERE church_id = ANY(%s)', (hidden_ids,)).fetchall()
+            if returns_dir is None:
+                from pathlib import Path
+                returns_dir = Path(__file__).resolve().parents[1] / 'muse_handoff' / 'returns'
+            evidence = scope_clear.evidence_from_rows(evidence_rows, returns_dir)
     with psycopg.connect(os.environ['PUBLISH_DATABASE_URL'], prepare_threshold=None) as prod:
         prod.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         prod.execute("SET LOCAL search_path = pg_catalog, public")
@@ -197,6 +213,24 @@ def dry_run(directory, receipt_path, results_path):
         plan = publisher.build_plan(prod, churches, new)
         with prod.cursor(row_factory=dict_row) as cur:
             logs = cur.execute('SELECT id, action FROM public.publish_log ORDER BY id').fetchall()
+        scope_result = {'plan': plan, 'held': [], 'pending': [], 'counts': {
+            'tested': 0, 'held': 0, 'pending': 0, 'pending_changed': 0,
+            'already_pending': 0, 'removed_noop': 0}}
+        if hidden_ids:
+            target_ids = set()
+            for item in evidence.values():
+                raw_target = item.get('duplicate_of_church_id')
+                try:
+                    target_ids.add(int(str(raw_target).strip()))
+                except (TypeError, ValueError):
+                    pass
+            ids = sorted(set(hidden_ids) | target_ids)
+            with prod.cursor(row_factory=dict_row) as cur:
+                production_rows = {int(r['church_id']): r for r in cur.execute(
+                    'SELECT church_id, name, address, phone, website, scope_status '
+                    'FROM churches WHERE church_id = ANY(%s)', (ids,)).fetchall()}
+            scope_result = scope_clear.apply_scope_clear(plan, evidence, production_rows)
+            plan = scope_result['plan']
     run_id = 'pub-' + uuid.uuid4().hex
     diff = publisher.write_diff(plan, run_id, directory)
     # The exact reviewed plan, mart rows and sources included, so an owner-approved
@@ -208,13 +242,19 @@ def dry_run(directory, receipt_path, results_path):
     # Exact bytes bind the CSV and adjudication; the enclosing archive hashes all files.
     from scripts.muse_state_store import digest
     write_json(directory / 'rows.json', {'run_id': run_id, 'diff_sha256': digest(diff.read_bytes()),
-               'rows': decision['rows']})
+               'rows': decision['rows'],
+               'scope_clear': {
+                   'counts': scope_result['counts'],
+                   'held': scope_result['held'],
+                   'pending': scope_result['pending'],
+               }})
     write_json(directory / 'run.json', {'run_id': run_id, 'as_of_date': receipt.get('as_of_date'),
                'diff_sha256': digest(diff.read_bytes()), 'receipt_sha256': digest(receipt_path.read_bytes()),
                'dbt_results_sha256': digest(results_path.read_bytes()),
                'observed_at': observed_at.isoformat(),
                'publish_log': logs, 'health': health, 'run_reasons': decision['run_reasons'],
-               'summary': decision['summary']})
+               'summary': decision['summary'],
+               'scope_clear': scope_result['counts']})
     return decision['summary']
 
 
@@ -226,8 +266,9 @@ def main(argv=None):
     ap.add_argument('--private-dir', required=True, type=Path)
     ap.add_argument('--receipt', required=True, type=Path)
     ap.add_argument('--run-results', required=True, type=Path)
+    ap.add_argument('--returns-dir', type=Path, default=None)
     args = ap.parse_args(argv)
-    summary = dry_run(args.private_dir, args.receipt, args.run_results)
+    summary = dry_run(args.private_dir, args.receipt, args.run_results, returns_dir=args.returns_dir)
     print(json.dumps(summary, sort_keys=True))
     return 0
 
