@@ -41,7 +41,7 @@ def hidden_entry(church_id=101, label="not_a_congregation", old=""):
         "subject": str(church_id),
         "church_id": church_id,
         "changes": [("scope_status", "fill" if not old else "replace", old, label)],
-        "row": {},
+        "row": {"scope_status": label},
         "current": current(church_id=church_id, scope_status=old or None),
     }
 
@@ -114,9 +114,12 @@ def test_clear_keeps_label_but_marks_held_and_pending_rewrites_label():
     by_id = {p["church_id"]: p for p in result["plan"]}
     assert by_id[101]["changes"] == [("scope_status", "fill", "", "duplicate")]
     assert by_id[101]["held_reason"] == sc.HELD_REASON
+    assert by_id[101]["row"]["scope_status"] == "duplicate"
     assert by_id[102]["changes"] == [("scope_status", "fill", "", "pending")]
+    assert by_id[102]["row"]["scope_status"] == "pending"
     assert by_id[103]["changes"] == [("scope_status", "fill", "", "not_a_congregation")]
     assert by_id[103]["held_reason"] == sc.HELD_REASON
+    assert by_id[103]["row"]["scope_status"] == "not_a_congregation"
     assert result["counts"]["held"] == 2
     assert result["counts"]["pending"] == 1
     assert [h["church_id"] for h in result["held"]] == [101, 103]

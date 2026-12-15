@@ -280,6 +280,8 @@ def apply_scope_clear(plan, evidence_by_church, production_by_id):
         replacement = list(change)
         replacement[3] = "pending"
         copy["changes"][scope_at] = tuple(replacement) if isinstance(change, tuple) else replacement
+        if isinstance(entry.get("row"), dict):
+            copy["row"] = {**entry["row"], "scope_status": "pending"}
         rewritten.append(copy)
 
     return {
