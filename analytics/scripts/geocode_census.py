@@ -37,6 +37,8 @@ META = EXPORTS / "geocode_census_metadata.json"
 BENCHMARK = "Public_AR_Current"
 VINTAGE = "Current_Current"
 URL = "https://geocoding.geo.census.gov/geocoder/geographies/addressbatch"
+BATCH_LIMIT = 10_000
+PAYLOAD_LIMIT_BYTES = 5_000_000
 FIELDS = ["geo_id", "status", "latitude", "longitude", "match_type",
           "matched_address", "tiger_line_id", "side", "distance_from_current_pin_m",
           "geocoder", "benchmark", "geocoded_at", "notes"]
@@ -191,7 +193,7 @@ def fetch(rows, digest, raw_path=None, metadata_path=None):
     for row in rows:
         writer.writerow([row[k] for k in ("geo_id", "street", "city", "state", "zip")])
     batch = payload.getvalue().encode("utf-8")
-    assert len(rows) <= 10000 and len(batch) < 5_000_000
+    assert len(rows) <= BATCH_LIMIT and len(batch) < PAYLOAD_LIMIT_BYTES
     boundary = "ChurchMap" + uuid.uuid4().hex
     body = b""
     for key, value in (("benchmark", BENCHMARK), ("vintage", VINTAGE)):

@@ -1,6 +1,8 @@
 """A ledger result is reused only for the exact address it was made from."""
 import csv
+import collections
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -291,6 +293,184 @@ class ReclassifyKeepsDirectionProofsTests(unittest.TestCase):
         self.assertEqual(self.status(), "ok")
         reviews = json.loads(gi.DIRECTION_REVIEWS.read_text())
         self.assertTrue(reviews and all(v["proven"] for v in reviews.values()))
+
+
+class BatchAndRetryTests(unittest.TestCase):
+    """Made-up pending batches: split at the 10,000-row Census limit, keep finished
+    batches when a later one fails, record retry counts, and never re-ask finished rows."""
+
+    def setUp(self):
+        base = Path(tempfile.mkdtemp())
+        self.exports = base / "exports"
+        self.history = self.exports / "geocode_history"
+        self.history.mkdir(parents=True)
+        for name, path in (
+            ("EXPORTS", self.exports),
+            ("OUTPUT", self.exports / "geocode_output.csv"),
+            ("RECEIPT", self.exports / "geocode_reconciliation.json"),
+            ("HISTORY", self.history),
+            ("LEDGER", self.exports / "geocode_ledger.csv"),
+            ("DIRECTION_REVIEWS", self.exports / "geocode_direction_reviews.json"),
+        ):
+            patcher = mock.patch.object(gi, name, path)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(gc, "default_boundaries", lambda: BOUNDARIES)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        gi.write_csv(gi.LEDGER, gi.LEDGER_COLS, [])
+        self.calls = []
+        self.fail_calls = set()
+        self.always_fail = False
+
+    def make_input(self, count):
+        rows = []
+        for n in range(count):
+            rows.append({
+                "geo_id": f"candidate:T-{n:05d}", "name": f"Test Church {n}",
+                "street": f"{100 + n} Test St", "city": "Testville", "state": "CA",
+                "zip": "90001", "current_lat": "", "current_lon": "",
+                "reason": "new_congregation", "profile_ready": "t",
+            })
+        path = self.exports / "geocode_input_test.csv"
+        gi.write_csv(path, gi.INPUT_COLS, rows)
+        return path, rows
+
+    def fake_fetch(self, rows, digest, raw_path=None, metadata_path=None):
+        call = len(self.calls) + 1
+        self.calls.append([r["geo_id"] for r in rows])
+        if self.always_fail or call in self.fail_calls:
+            raise RuntimeError("Census HTTP 503")
+        with raw_path.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f, lineterminator="\n")
+            for row in rows:
+                n = int(row["geo_id"].rsplit("-", 1)[1])
+                lat = 34.0 + (n // 1000) * 0.01
+                lon = -120.0 + (n % 1000) * 0.001
+                matched = f"{row['street'].upper()}, {row['city'].upper()}, {row['state']}, {row['zip']}"
+                writer.writerow([row["geo_id"], ", ".join(row[k] for k in ("street", "city", "state", "zip")),
+                                 "Match", "Exact", matched, f"{lon:.6f},{lat:.6f}", str(1000 + n),
+                                 "L", "06", "037", "1234", "100"])
+        meta = {
+            "input_sha256": digest, "geocoded_at": "2026-12-17T00:00:00+00:00",
+            "request_started_at": "2026-12-17T00:00:00+00:00", "request_seconds": 0.01,
+            "http_status": 200, "raw_sha256": gi.sha256(raw_path),
+            "rows_submitted": len(rows), "endpoint": "fake-census", "benchmark": gc.BENCHMARK,
+            "vintage": gc.VINTAGE,
+        }
+        metadata_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    def run_main(self, input_path, *args):
+        out = io.StringIO()
+        with mock.patch.object(gi, "fetch", self.fake_fetch), \
+                mock.patch.object(sys, "argv", ["geocode_incremental.py", "--input", str(input_path), *args]), \
+                mock.patch("sys.stdout", out):
+            self.assertEqual(gi.main(), 0)
+        return out.getvalue()
+
+    def output(self):
+        return list(csv.DictReader(gi.OUTPUT.open(encoding="utf-8")))
+
+    def ledger(self):
+        return list(csv.DictReader(gi.LEDGER.open(encoding="utf-8")))
+
+    def test_zero_pending_does_not_call_census(self):
+        input_path, _ = self.make_input(0)
+        gi.write_csv(gi.LEDGER, gi.LEDGER_COLS, [])
+        self.run_main(input_path, "--fetch")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.output(), [])
+        self.assertEqual(self.ledger(), [])
+
+    def test_10000_pending_is_one_batch_of_10000(self):
+        input_path, _ = self.make_input(10_000)
+        self.run_main(input_path, "--fetch")
+        self.assertEqual([len(c) for c in self.calls], [10_000])
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 10_000})
+        self.assertEqual(len(self.ledger()), 10_000)
+        self.assertTrue(all(r["retry_count"] == "0" for r in self.ledger()))
+
+    def test_10301_pending_splits_10000_and_301(self):
+        input_path, _ = self.make_input(10_301)
+        self.run_main(input_path, "--fetch")
+        self.assertEqual([len(c) for c in self.calls], [10_000, 301])
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 10_301})
+        self.assertEqual(len(self.ledger()), 10_301)
+
+    def test_25000_pending_splits_10000_10000_5000(self):
+        input_path, _ = self.make_input(25_000)
+        self.run_main(input_path, "--fetch")
+        self.assertEqual([len(c) for c in self.calls], [10_000, 10_000, 5_000])
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 25_000})
+        self.assertEqual(len(self.ledger()), 25_000)
+
+    def test_one_failed_batch_keeps_finished_batches_and_continues(self):
+        input_path, _ = self.make_input(25_000)
+        self.fail_calls = {2}
+        self.run_main(input_path, "--fetch")
+        self.assertEqual([len(c) for c in self.calls], [10_000, 10_000, 5_000])
+        counts = collections.Counter(r["status"] for r in self.output())
+        self.assertEqual(counts, {"ok": 15_000, "failed": 10_000})
+        ledger = self.ledger()
+        by_id = {r["geo_id"]: r for r in ledger}
+        second = self.calls[1]
+        self.assertTrue(all(by_id[g]["status"] == "failed" and by_id[g]["match_type"] == "Batch_Error"
+                            and by_id[g]["retry_count"] == "1" and by_id[g]["source"] == gi.BATCH_ERROR_SOURCE
+                            for g in second))
+        self.assertTrue(all(by_id[g]["status"] == "ok" for g in self.calls[0] + self.calls[2]))
+        receipt = json.loads(gi.RECEIPT.read_text(encoding="utf-8"))
+        self.assertEqual([b["status"] for b in receipt["batches"]], ["ok", "failed", "ok"])
+        self.assertEqual(len(receipt["new_request_ids"]), 25_000)
+        self.assertTrue(list(self.history.glob("census_*_b01_raw.csv")))
+        self.assertTrue(list(self.history.glob("census_*_b02_raw.csv")) == [])
+        self.assertTrue(list(self.history.glob("census_*_b03_raw.csv")))
+
+    def test_rerun_does_not_ask_finished_rows_again(self):
+        input_path, _ = self.make_input(10_301)
+        self.fail_calls = {2}
+        self.run_main(input_path, "--fetch")
+        self.assertEqual([len(c) for c in self.calls], [10_000, 301])
+        first_run = [set(c) for c in self.calls]
+        self.calls.clear()
+        self.fail_calls = set()
+        self.run_main(input_path, "--fetch")
+        self.assertEqual([len(c) for c in self.calls], [301])
+        self.assertEqual(set(self.calls[0]), first_run[1])
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 10_301})
+        # A second rerun asks for nothing: every finished row is reused.
+        self.calls.clear()
+        self.run_main(input_path, "--fetch")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(len(self.output()), 10_301)
+
+    def test_rows_that_fail_repeatedly_are_set_aside_after_three_attempts(self):
+        input_path, rows = self.make_input(3)
+        self.always_fail = True
+        for attempt in (1, 2, 3):
+            self.calls.clear()
+            self.run_main(input_path, "--fetch")
+            self.assertEqual([len(c) for c in self.calls], [3])
+            ledger = self.ledger()
+            self.assertEqual({r["retry_count"] for r in ledger}, {str(attempt)})
+            self.assertTrue(all(r["status"] == "failed" and r["match_type"] == "Batch_Error"
+                                for r in ledger))
+        # After three failed attempts the rows are set aside and not requested again.
+        self.calls.clear()
+        self.run_main(input_path, "--fetch")
+        self.assertEqual(self.calls, [])
+        self.assertEqual({r["retry_count"] for r in self.ledger()}, {"3"})
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"failed": 3})
+        self.assertIn("set aside", self.ledger()[0]["notes"])
+
+    def test_pending_above_safety_cap_stops_with_a_clear_message(self):
+        input_path, _ = self.make_input(3)
+        with mock.patch.object(gi, "MAX_PENDING_ROWS", 2), \
+                mock.patch.object(gi, "fetch", self.fake_fetch):
+            with self.assertRaises(SystemExit) as raised:
+                with mock.patch.object(sys, "argv", ["geocode_incremental.py", "--input", str(input_path), "--fetch"]):
+                    gi.main()
+        self.assertIn("safety cap of 2", str(raised.exception))
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":
