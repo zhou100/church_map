@@ -118,6 +118,19 @@ test('keeps Christian labels that share words with excluded ones', () => {
   }
 })
 
+test('scope_status keeps pending visible and hides only the ruled-out labels', () => {
+  for (const status of ['in_scope', 'in_scope_labeled', 'pending']) {
+    assert.equal(isChurch({ denomination: 'Buddhist', scope_status: status }), true, status)
+  }
+  for (const status of ['out_of_scope', 'not_a_congregation', 'duplicate']) {
+    assert.equal(isChurch({ denomination: 'Baptist', scope_status: status }), false, status)
+  }
+  assert.equal(isChurch({ denomination: 'Christian;Muslim', scope_status: 'pending' }), true)
+  // NULL keeps the legacy denomination fallback.
+  assert.equal(isChurch({ denomination: 'Baptist', scope_status: null }), true)
+  assert.equal(isChurch({ denomination: 'Buddhist', scope_status: null }), false)
+})
+
 // ── Fit preferences ─────────────────────────────────────────────────────────
 
 const prefs = overrides => ({ ...EMPTY_PREFERENCES, ...overrides })

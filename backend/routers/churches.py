@@ -96,6 +96,7 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         "facebook_url": row.get("facebook_url") or None,
         "service_languages": _split_languages(row.get("service_languages")),
         "display_tradition": row.get("display_tradition") or None,
+        "scope_status": row.get("scope_status") or None,
         "verified_at": _iso(row.get("verified_at")),
         # Set by scoped listings: the church has a published (checked) service
         # time and address, the #155 tie-break inside a distance band.
@@ -263,6 +264,7 @@ def _row_to_prerender_church(row: dict) -> dict:
         "state": row.get("state"),
         "denomination": row.get("denomination"),
         "extracted_denomination": row.get("extracted_denomination"),
+        "scope_status": row.get("scope_status") or None,
         "website": row.get("website") or None,
         "phone": row.get("phone") or None,
         "website_summary": row.get("website_summary") or None,

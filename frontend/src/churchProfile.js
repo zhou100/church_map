@@ -102,6 +102,12 @@ export function denominationDefaults(church) {
 }
 
 export function isChurch(church) {
+  // The API sends the D-1 scope label when it is known: pending is shown until
+  // ruled out (not yet eligible for published facts or visit-ready), while
+  // out_of_scope, not_a_congregation and duplicate are hidden.
+  if (church?.scope_status) {
+    return !['out_of_scope', 'not_a_congregation', 'duplicate'].includes(church.scope_status)
+  }
   const denomination = (church.denomination || '').toLowerCase()
   return MESSIANIC.test(denomination) || !NOT_A_CHURCH_PATTERN.test(denomination)
 }

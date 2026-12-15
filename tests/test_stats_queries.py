@@ -210,13 +210,14 @@ def test_breakdown_totals_match_the_headline_extracted_count():
 
 
 def test_visible_counts_leave_out_rows_hidden_from_search():
-    """`visible_*` uses the same predicate as every public read: hidden rows
-    stay in the whole-table counts and nowhere else; unreviewed (NULL) rows
-    count as visible."""
+    """`visible_*` uses the same predicate as every public read: out_of_scope,
+    not_a_congregation and duplicate stay in the whole-table counts only; NULL,
+    in_scope, in_scope_labeled and pending count as visible."""
     async def body(con, repo):
         before = await repo.church_counts()
         async with con.cursor() as cur:
-            for status in (None, "in_scope", "in_scope_labeled", "out_of_scope", "duplicate"):
+            for status in (None, "in_scope", "in_scope_labeled", "pending",
+                           "out_of_scope", "not_a_congregation", "duplicate"):
                 await cur.execute(
                     """
                     INSERT INTO churches (name, website, website_summary, scope_status)
@@ -229,5 +230,38 @@ def test_visible_counts_leave_out_rows_hidden_from_search():
 
     before, after = _run(body)
     delta = {k: after[k] - before[k] for k in after}
-    assert delta["total"] == delta["with_website"] == delta["with_summary"] == 5
-    assert delta["visible_total"] == delta["visible_with_website"] == delta["visible_with_summary"] == 3
+    assert delta["total"] == delta["with_website"] == delta["with_summary"] == 7
+    assert delta["visible_total"] == delta["visible_with_website"] == delta["visible_with_summary"] == 4
+
+
+def test_all_scope_labels_visibility_in_search_detail_and_prerender():
+    """Every public read applies the same D-1 visibility rule, for every label
+    plus legacy NULL."""
+    async def body(con, _repo):
+        from backend.db.repository import ChurchRepository
+        repo = ChurchRepository(con)
+        prefix = "scope label visibility test"
+        labels = (None, "in_scope", "in_scope_labeled", "pending",
+                  "out_of_scope", "not_a_congregation", "duplicate")
+        ids = {}
+        async with con.cursor() as cur:
+            for label in labels:
+                await cur.execute(
+                    """
+                    INSERT INTO churches (name, website_summary, scope_status)
+                    VALUES (%s, 'A synthetic summary.', %s)
+                    RETURNING church_id
+                    """,
+                    (f"{prefix} {label}", label),
+                )
+                ids[label] = int((await cur.fetchone())[0])
+        visible = {ids[label] for label in (None, "in_scope", "in_scope_labeled", "pending")}
+        found = await repo.search_by_name(prefix, 50, 0)
+        assert {row["id"] for row in found} == visible
+        for label, church_id in ids.items():
+            row = await repo.get(church_id)
+            assert (row is not None) == (church_id in visible), label
+        prerender = await repo.list_prerender_profiles(100000, 0)
+        assert {row["id"] for row in prerender if row["id"] in ids.values()} == visible
+
+    _run(body)

@@ -930,6 +930,7 @@ def test_read_only_sampling_sql_respects_visibility_no_website_and_metro_normali
                 by_name["wds nyc null scope"],
                 by_name["wds nyc in_scope blank"],
                 by_name["wds nyc labeled"],
+                by_name["wds nyc pending"],
                 by_name["wds seattle ok"],
             }
             assert eligible_ids == expected
