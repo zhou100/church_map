@@ -134,8 +134,10 @@ def test_real_readonly_dry_run_private_evidence(tmp_path, monkeypatch, capsys):
                                    "RETURNING church_id").fetchone()[0]
         try:
             con.execute('CREATE TABLE analytics.mart_publish_churches (church_id bigint)')
-            con.execute('CREATE TABLE analytics.mart_publish_new (external_id text, name text, address text)')
-            con.execute("INSERT INTO analytics.mart_publish_new VALUES ('gate-private', 'Private Name', '1 Private Street')")
+            con.execute('CREATE TABLE analytics.mart_publish_new (external_id text, name text, address text, '
+                        'city text, state text)')
+            con.execute("INSERT INTO analytics.mart_publish_new VALUES "
+                        "('gate-private', 'Private Name', '1 Private Street', 'Private City', 'CA')")
             con.execute('CREATE TABLE analytics.stg_muse_results (church_id bigint, personal_phone_withheld text)')
             con.execute('CREATE TABLE analytics.stg_muse_candidates (candidate_id text, possible_match_church_id bigint, possible_match_candidate_id text, match_confidence text, personal_phone_withheld text)')
             con.execute("INSERT INTO analytics.stg_muse_candidates VALUES ('gate-private', NULL, NULL, 'high', 'no')")
@@ -152,7 +154,7 @@ def test_real_readonly_dry_run_private_evidence(tmp_path, monkeypatch, capsys):
             assert not con.execute("SELECT 1 FROM churches WHERE external_id='gate-private'").fetchone()
             row_report = json.loads((directory / 'rows.json').read_text())
             diff = list(csv.DictReader(next(directory.glob('publish_diff_*.csv')).open()))
-            assert len(diff) == len(row_report['rows'][0]['changes']) == 2
+            assert len(diff) == len(row_report['rows'][0]['changes']) == 4
             assert [(r['field'], r['new_value']) for r in diff] == [(c[0], c[3]) for c in row_report['rows'][0]['changes']]
             assert capsys.readouterr().out == ''
         finally:
