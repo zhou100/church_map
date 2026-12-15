@@ -152,6 +152,60 @@ test('the homepage never fills empty ratings with example scores', async () => {
   })
 })
 
+test('homepage example leads with Sunday visit details, marks unknowns, offers verification link, and moves beliefs below', async () => {
+  await withSsrServer(async server => {
+    const { default: Landing } = await server.ssrLoadModule('/src/pages/Landing.jsx')
+
+    // Complete verified example: visit details appear before history and beliefs.
+    const verifiedExample = {
+      ...SAMPLE_CHURCH,
+      address: '100 Prospect Ave',
+      service_times: 'Sundays at 10:30 AM',
+      kids_program: 'Nursery and elementary classes during service',
+      website: 'https://gracepeace.example',
+      website_summary: 'Founded in 1954 as a neighborhood congregation.',
+      extracted_tags: {
+        theology_summary: 'Historic Protestant teaching.',
+        statement_of_faith: ['Scripture is authoritative.'],
+      },
+      verified_at: '2026-12-11T17:00:00+00:00',
+      verified_source_types: ['own_site'],
+      fact_sources: {
+        service_times: { source_url: 'https://gracepeace.example/visit', source_type: 'own_site', checked_at: '2026-12-11T17:00:00+00:00' },
+        address: { source_url: 'https://gracepeace.example/visit', source_type: 'own_site', checked_at: '2026-12-11T17:00:00+00:00' },
+        kids_program: { source_url: 'https://gracepeace.example/kids', source_type: 'own_site', checked_at: '2026-12-11T17:00:00+00:00' },
+      },
+      review_count: 0,
+    }
+    const verifiedHtml = renderLanding(Landing, verifiedExample)
+    assert.doesNotMatch(verifiedHtml, /every church/i)
+    assert.ok(verifiedHtml.includes('Sundays at 10:30 AM'))
+    assert.ok(verifiedHtml.includes('100 Prospect Ave, Brooklyn, NY'))
+    assert.ok(verifiedHtml.includes('Nursery and elementary classes during service'))
+    assert.ok(verifiedHtml.includes('No visitor ratings yet'))
+    assert.ok(verifiedHtml.includes('https://gracepeace.example/visit'))
+    assert.ok(verifiedHtml.includes('Verify on church website'))
+
+    // Visit details strictly precede history/summary and beliefs.
+    const visitIdx = verifiedHtml.indexOf('Sundays at 10:30 AM')
+    const addressIdx = verifiedHtml.indexOf('100 Prospect Ave')
+    const kidsIdx = verifiedHtml.indexOf('Nursery and elementary classes')
+    const historyIdx = verifiedHtml.indexOf('Founded in 1954')
+    const beliefsIdx = verifiedHtml.indexOf('What they teach')
+    assert.ok(visitIdx > 0 && addressIdx > 0 && kidsIdx > 0 && historyIdx > 0 && beliefsIdx > 0)
+    assert.ok(visitIdx < historyIdx && addressIdx < historyIdx && kidsIdx < historyIdx)
+    assert.ok(historyIdx < beliefsIdx)
+
+    // Partial example: missing fields are marked explicitly as unknown.
+    const partialHtml = renderLanding(Landing, SAMPLE_CHURCH)
+    assert.ok(partialHtml.includes('Not confirmed yet'))
+    assert.ok(partialHtml.includes('Street address not confirmed yet'))
+    assert.ok(partialHtml.includes('Not listed yet'))
+    assert.ok(partialHtml.includes('No visitor ratings yet'))
+    assert.ok(partialHtml.includes('No source link available yet'))
+  })
+})
+
 test('CoverageBand shows degraded fallback copy when /api/stats fails', async () => {
   await withSsrServer(async server => {
     const { default: CoverageBand } = await server.ssrLoadModule('/src/components/CoverageBand.jsx')
