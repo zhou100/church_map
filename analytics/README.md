@@ -114,7 +114,11 @@ takes ~72 s instead of ~11 min; run the full build nightly with
 
 ### Duplicate rows
 
-The dbt duplicate assertion is `severity='warn'`, so a duplicate never stops a pull. After each
+The dbt duplicate match
+([`mart_new_congregation_directory_matches`](dbt/models/marts/mart_new_congregation_directory_matches.sql))
+sets a matched candidate aside from `mart_new_congregations`, `mart_publish_new` and
+`mart_language_supply`, so one bad duplicate never stops a pull or reaches publication while the
+rest of the build continues. After each
 build, [`analytics/scripts/dedup_review.py`](../analytics/scripts/dedup_review.py) routes its
 findings: exact pairs (same normalized name + verified/directory/published address) go to
 `dedup_auto.csv`, which `build_seeds.py` merges into `CANDIDATE_DUPLICATES` automatically; Census-only
@@ -241,10 +245,12 @@ analytics/.venv/bin/python analytics/scripts/recheck_sources.py muse_handoff/ret
 | `stg_geocodes` | subject | Census pin from `analytics/exports/geocode_output.csv`, with the address it was geocoded from |
 | `int_geocodes` | subject | `pin_usable`: an `ok` pin whose geocoded address is still the record's address |
 | `int_candidate_readiness` | candidate | Same display rule; `profile_ready`; `map_ready` = profile-ready with a usable pin |
+| `int_new_congregations` | candidate | New-congregation candidates before directory/published duplicate matches are set aside |
 | `dim_church` | church | Display-ready attributes, only rule-passing facts; `proposed_*` Census pin (applied at publishing, plan B2) |
 | `mart_coverage_snapshot` | geo_scope × source | Map-readiness funnel: national, plus one scope per Muse manifest |
 | `mart_muse_scorecard` | Muse pass (+ all) | Yield per pass |
 | `mart_new_congregations` | candidate | Congregations the directory lacks (duplicates and enrichments excluded) |
+| `mart_new_congregation_directory_matches` | candidate x match | Candidates set aside as directory or published-Muse duplicates, for dedup routing/review |
 | `mart_language_supply` | language × city × origin | Where a service in a given language exists, and how much of it can be shown |
 | `mart_quality_audit` | field (+ all) | Owner's blind audit vs Muse |
 

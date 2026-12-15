@@ -211,7 +211,7 @@ unit_tests:
       A different name at the same address (a guest) and the same name elsewhere are not.
     model: mart_new_congregation_directory_matches
     given:
-      - input: ref('mart_new_congregations')
+      - input: ref('int_new_congregations')
         rows:
           - {candidate_id: X-1, candidate_name: Grace Church, display_street_address: 100  Main St, city: Sacramento}
           - {candidate_id: X-2, candidate_name: Iglesia Nueva Vida, display_street_address: 100 Main St, city: Sacramento}
@@ -241,7 +241,7 @@ unit_tests:
       published row is not a duplicate.
     model: mart_new_congregation_directory_matches
     given:
-      - input: ref('mart_new_congregations')
+      - input: ref('int_new_congregations')
         rows:
           - {candidate_id: C-OLD, candidate_name: Grace Church, display_street_address: 100 Main St, city: San Jose}
           - {candidate_id: C-NEW, candidate_name: Grace Church, display_street_address: 100 Main St, city: San Jose}
@@ -260,6 +260,24 @@ unit_tests:
     expect:
       rows:
         - {candidate_id: C-NEW, church_id: 10, matched_on: published_congregation}
+
+  - name: a_directory_match_is_set_aside_and_the_rest_continues
+    description: >
+      A candidate matched against the directory or a published Muse row is set aside
+      from mart_new_congregations so it is never published as new, while the rest of
+      the new congregations continue through the build.
+    model: mart_new_congregations
+    given:
+      - input: ref('int_new_congregations')
+        rows:
+          - {candidate_id: X-1, candidate_name: Grace Church, display_street_address: 100 Main St, city: San Jose}
+          - {candidate_id: X-2, candidate_name: Iglesia Nueva Vida, display_street_address: 200 Oak St, city: San Jose}
+      - input: ref('mart_new_congregation_directory_matches')
+        rows:
+          - {candidate_id: X-1, church_id: 1, matched_on: directory_address}
+    expect:
+      rows:
+        - {candidate_id: X-2}
 
   - name: possible_match_to_a_published_muse_church_is_not_new
     description: >

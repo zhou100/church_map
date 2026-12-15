@@ -1,5 +1,6 @@
-{{ config(severity='warn') }}
-
--- A new congregation that is a directory church found again (same name, same address;
--- see the model for the rules). Any row is a duplicate to add to CANDIDATE_DUPLICATES.
-select * from {{ ref('mart_new_congregation_directory_matches') }}
+-- A candidate matched against the directory or a published Muse row is set aside
+-- before mart_new_congregations (see mart_new_congregation_directory_matches); this
+-- guards that none of those rows leaks back into the mart.
+select n.candidate_id
+from {{ ref('mart_new_congregations') }} n
+join {{ ref('mart_new_congregation_directory_matches') }} m using (candidate_id)

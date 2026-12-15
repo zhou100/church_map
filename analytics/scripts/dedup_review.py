@@ -9,8 +9,9 @@ Reads analytics.mart_new_congregation_directory_matches (built by dbt) and write
   ``<CHURCHMAP_PRIVATE_DIR>/duplicate_review_queue.csv`` for a human, without
   failing the dbt build.
 
-The duplicate assertion is ``severity='warn'`` in dbt, so it reports but never
-blocks a pull. run by drive_sync.rebuild() after every successful dbt build.
+Matched candidates are set aside from mart_new_congregations and listed in
+mart_new_congregation_directory_matches, so a duplicate never blocks a pull or
+reaches publication. Run by drive_sync.rebuild() after every successful dbt build.
 """
 from __future__ import annotations
 
