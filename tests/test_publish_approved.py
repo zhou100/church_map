@@ -172,7 +172,11 @@ def reviewed_run(tmp_path, monkeypatch):
                 con.execute("INSERT INTO analytics.mart_publish_new VALUES (%s, %s, %s, %s, 'Town', 'CA', '94000', "
                             "37.5, -122.1, '2026-11-20T18:00:00Z', 'https://example.org/' || %s, 'website')",
                             (ref, name, "Catholic" if ref == "ap-d" else None, address, ref))
-            con.execute("CREATE TABLE analytics.stg_muse_results (church_id bigint, personal_phone_withheld text)")
+            con.execute("CREATE TABLE analytics.stg_muse_results (church_id bigint, muse_status text, "
+                        "status_source_type text, status_source_url text, address_source_type text, "
+                        "address_source_url text, duplicate_of_church_id bigint, current_name text, "
+                        "street_address text, phone text, official_url text, source_file text, "
+                        "personal_phone_withheld text)")
             con.execute("CREATE TABLE analytics.stg_muse_candidates (candidate_id text, possible_match_church_id bigint, "
                         "possible_match_candidate_id text, match_confidence text, personal_phone_withheld text)")
             for ref, conf in [("ap-a", "high"), ("ap-b", "low"), ("ap-c1", "high"), ("ap-c2", "high")]:
@@ -304,7 +308,9 @@ def test_publishes_approved_updates_and_reverts(reviewed_run):
     assert (approval["D"], approval["E"], approval["approved"]) == (1, 1, 2)
     done = pa.apply_approved(directory, url, write=True, max_age_hours=96)
     assert done["updated"] == 2 and _muse(con) == {}
-    assert _updated(con, directory_id) == (("Catholic", "muse+recheck"), "out_of_scope")
+    # A visible church has no Muse evidence in this fixture, so the Clear test
+    # routes the proposed hidden label to pending instead of out_of_scope.
+    assert _updated(con, directory_id) == (("Catholic", "muse+recheck"), "pending")
     again = pa.apply_approved(directory, url, write=True, max_age_hours=96)
     assert again["already_done"] == 2 and again["to_write"] == 0
     run_id = json.loads((directory / "run.json").read_text())["run_id"]
