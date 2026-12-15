@@ -133,7 +133,7 @@ Everything here changes production (Supabase Postgres, the Render API, the Verce
 | 1 | **Muse's terms on reusing its output publicly** (open since §12 of the data-quality plan). Publishing makes Muse-sourced facts public. | Confirm before B4. We only publish facts re-verified on the church's own page, so the published value is the church's own statement; the excerpt and Muse's notes are never published. |
 | 2 | First release scope | **San Mateo / Foster City only** (the cold-start pilot), then the rest of the Peninsula pilot, then C, then D |
 | 3 | Overwriting existing production values (e.g. an OSM phone) when a verified value differs | Overwrite only with a verified value, and log the old value (B2). Never blank a field. |
-| 4 | How hidden records leave the map (D-1: non-Christian places, convents, businesses, duplicates) | A `scope_status` column filtered by the API. No deletes. |
+| 4 | How hidden records leave the map (D-1: non-Christian places, convents, businesses, duplicates) | A `scope_status` column filtered by the API. No deletes. `pending` is shown until the church is ruled out but is not yet eligible for published facts or visit-ready; `out_of_scope`, `not_a_congregation` and `duplicate` are hidden. |
 | 5 | Facebook-sourced facts (D-3) | Show them with the label "From the church's Facebook page, checked <date>". This was already decided; confirm the UI wording. |
 
 ### B1. Schema: migration `0006_verified_facts.sql` (additive only)
@@ -142,7 +142,7 @@ On `churches`, add:
 
 | Column | Purpose |
 |---|---|
-| `scope_status text` | `NULL` = legacy (treated as in scope) |
+| `scope_status text` | `NULL` = legacy (treated as in scope); `in_scope`, `in_scope_labeled` and `pending` are shown (`pending` is not yet eligible for published facts or visit-ready); `out_of_scope`, `not_a_congregation` and `duplicate` are hidden |
 | `display_tradition text` | Label for in-scope-labeled traditions (D-1) |
 | `kids_program text` | Verbatim children's program |
 | `facebook_url text` | Only a Page with evidence. **Never written into `website`**, which feeds the crawler. |
@@ -184,7 +184,7 @@ Render runs the migration on deploy (`scripts/docker-entrypoint.sh`). It is addi
 
 ### B3. API (contract change: additive)
 
-- `GET /churches` and the search endpoints exclude `scope_status IN ('out_of_scope','not_a_congregation','duplicate','pending')`. `NULL` stays visible.
+- `GET /churches` and the search endpoints exclude `scope_status IN ('out_of_scope','not_a_congregation','duplicate')`. `NULL` and `pending` stay visible; pending is shown until the church is ruled out, but is not yet eligible for published facts or visit-ready.
 - Responses gain `kids_program`, `facebook_url`, `display_tradition`, `verified_at`, and `fact_sources` (field → `source_url`, `checked_at`; detail endpoint only).
 - Existing fields keep their meaning; the frontend tolerates new fields.
 - **Tests:**

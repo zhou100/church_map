@@ -397,3 +397,68 @@ unit_tests:
         - {church_id: 11, publication_status: no_longer_map_ready}
         - {church_id: 12, publication_status: no_longer_new}
         - {church_id: 13, publication_status: unknown_candidate}
+
+  - name: pending_church_gets_no_published_facts
+    description: >
+      D-1: pending is shown on the public site until ruled out, but the publish
+      model must not offer facts for it (no address, phone, service, kids, website,
+      Facebook or pin) and must still expose its pending scope status. An in-scope
+      church with the same facts keeps them.
+    model: mart_publish_churches
+    given:
+      - input: ref('dim_church')
+        rows:
+          - {church_id: 1, scope_status: pending, display_tradition: null, display_street_address: 1 Main St, display_zip: '94000', address_source_type: own_site, display_phone: '555-0100', display_service_times: 'Sun 10:00', service_displayable: true, service_languages: English, display_kids_program: Nursery, kids_displayable: true, verified_website: 'https://pending.example', facebook_page_url: 'https://facebook.com/pending', proposed_pin_usable: false, proposed_pin_moves_m: 0.0, proposed_latitude: null, proposed_longitude: null, muse_checked_at: '2026-11-01T00:00:00Z'}
+          - {church_id: 2, scope_status: in_scope, display_tradition: null, display_street_address: 2 Main St, display_zip: '94000', address_source_type: own_site, display_phone: '555-0101', display_service_times: 'Sun 11:00', service_displayable: true, service_languages: English, display_kids_program: Nursery, kids_displayable: true, verified_website: 'https://in-scope.example', facebook_page_url: null, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, proposed_latitude: null, proposed_longitude: null, muse_checked_at: '2026-11-01T00:00:00Z'}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, address_source_url: 'https://pending.example/address', phone_source_url: 'https://pending.example/phone', service_source_url: 'https://pending.example/service', kids_source_url: 'https://pending.example/kids', phone_source_type: own_site, service_source_type: own_site, kids_source_type: own_site}
+          - {church_id: 2, address_source_url: 'https://in-scope.example/address', phone_source_url: 'https://in-scope.example/phone', service_source_url: 'https://in-scope.example/service', kids_source_url: 'https://in-scope.example/kids', phone_source_type: own_site, service_source_type: own_site, kids_source_type: own_site}
+      - input: ref('int_location_readiness')
+        rows:
+          - {church_id: 1, pin_check: matches}
+          - {church_id: 2, pin_check: matches}
+    expect:
+      rows:
+        - {church_id: 1, scope_status: pending, address: null, zip_code: null, address_source_url: null, address_source_type: null, phone: null, phone_source_url: null, phone_source_type: null, service_times: null, service_languages: null, service_source_url: null, service_source_type: null, kids_program: null, kids_source_url: null, kids_source_type: null, website: null, facebook_url: null, latitude: null, longitude: null}
+        - {church_id: 2, scope_status: null, address: 2 Main St, zip_code: '94000', address_source_url: 'https://in-scope.example/address', address_source_type: own_site, phone: '555-0101', phone_source_url: 'https://in-scope.example/phone', phone_source_type: own_site, service_times: 'Sun 11:00', service_languages: English, service_source_url: 'https://in-scope.example/service', service_source_type: own_site, kids_program: Nursery, kids_source_url: 'https://in-scope.example/kids', kids_source_type: own_site, website: 'https://in-scope.example', facebook_url: null, latitude: null, longitude: null}
+
+  - name: pending_is_shown_but_not_visit_ready
+    description: >
+      D-1 undo: pending stays visible in the public API, but is_in_scope and
+      visit_ready exclude it just like the other non-visit-ready labels.
+    model: int_location_readiness
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 2, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+      - input: ref('int_scope')
+        rows:
+          - {church_id: 1, scope_status: pending}
+          - {church_id: 2, scope_status: in_scope}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 2, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: phone, is_verified: true}
+      - input: ref('fact_holds')
+        format: sql
+        rows: "select null::bigint as church_id, null::text as field, null::text as reason where false"
+      - input: ref('int_coordinate_clusters')
+        format: sql
+        rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
+      - input: ref('int_geocodes')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m where false"
+    expect:
+      rows:
+        - {church_id: 1, is_in_scope: false, address_displayable: true, visit_ready: false}
+        - {church_id: 2, is_in_scope: true, address_displayable: true, visit_ready: true}

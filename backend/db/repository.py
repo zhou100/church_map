@@ -133,6 +133,7 @@ _DIM_SELECT = f"""
         c.facebook_url,
         c.service_languages,
         c.display_tradition,
+        c.scope_status,
         c.verified_at,
         -- Where the facts behind the Verified badge were stated (own_site,
         -- denomination, fb_page): only for a church the publisher stamped.
@@ -167,10 +168,11 @@ _DIM_SELECT = f"""
     LEFT JOIN LATERAL {_VISITOR_REVIEWS_SQL} r ON TRUE
 """
 
-# Decision D-1: churches found out of scope (non-Christian places, convents,
-# businesses), duplicates and pending rows leave every public read, but are never
-# deleted. NULL is legacy (not yet reviewed) and stays visible.
-VISIBLE = "(c.scope_status IS NULL OR c.scope_status IN ('in_scope', 'in_scope_labeled'))"
+# Decision D-1: out_of_scope (non-Christian places), not_a_congregation
+# (convents, businesses) and duplicate rows leave every public read, but are never
+# deleted. NULL is legacy and stays visible; pending is shown until the church is
+# ruled out, but is not yet eligible for published facts or visit-ready.
+VISIBLE = "(c.scope_status IS NULL OR c.scope_status IN ('in_scope', 'in_scope_labeled', 'pending'))"
 
 # Per field, the OSM element an active fill (migration 0011) came from: only
 # while the column still holds exactly what the fill wrote, so a later edit or
@@ -742,6 +744,7 @@ class ChurchRepository:
                 c.state,
                 c.denomination,
                 c.extracted_denomination,
+                c.scope_status,
                 c.website,
                 c.phone,
                 c.website_summary,

@@ -1,7 +1,9 @@
 """Verified facts in the churches API (migration 0006), without a database.
 
-Every public read hides out-of-scope rows (D-1); the new fields come back as
-None/[] when a church has none; the detail endpoint carries fact_sources.
+Every public read hides out_of_scope, not_a_congregation and duplicate rows
+(D-1); legacy NULL, in_scope, in_scope_labeled and pending stay visible. The
+new fields come back as None/[] when a church has none; the detail endpoint
+carries fact_sources.
 """
 from __future__ import annotations
 
@@ -47,7 +49,7 @@ def _sql(call):
     return con.cursors[-1].sql
 
 
-def test_every_public_read_hides_out_of_scope_churches():
+def test_every_public_read_hides_the_hidden_scope_labels():
     reads = {
         "zip": lambda r: r.list_by_zip("94110", 5, 0),
         "city": lambda r: r.list_by_city_state("San Mateo", "CA", 5, 0),
@@ -60,9 +62,11 @@ def test_every_public_read_hides_out_of_scope_churches():
         assert VISIBLE in _sql(call), f"{name} does not apply the scope filter"
 
 
-def test_visibility_keeps_legacy_and_in_scope_rows_only():
+def test_visibility_keeps_legacy_in_scope_and_pending_rows_only():
     assert "c.scope_status IS NULL" in VISIBLE
-    assert "'in_scope', 'in_scope_labeled'" in VISIBLE
+    assert "'in_scope', 'in_scope_labeled', 'pending'" in VISIBLE
+    for hidden in ("out_of_scope", "not_a_congregation", "duplicate"):
+        assert hidden not in VISIBLE
 
 
 BASE = {"id": 7, "name": "Grace Church", "review_count": 0}
@@ -71,7 +75,8 @@ BASE = {"id": 7, "name": "Grace Church", "review_count": 0}
 def test_new_fields_default_to_empty():
     church = router_mod._row_to_church(dict(BASE))
     assert (church["kids_program"], church["facebook_url"], church["service_languages"],
-            church["display_tradition"], church["verified_at"]) == (None, None, [], None, None)
+            church["display_tradition"], church["scope_status"], church["verified_at"]) == (
+        None, None, [], None, None, None)
     assert church["kids_programs"] == []
 
 
@@ -80,10 +85,12 @@ def test_new_fields_are_mapped():
     church = router_mod._row_to_church({**BASE, "kids_program": "Sunday school 9:30am",
                                         "facebook_url": "https://www.facebook.com/grace",
                                         "service_languages": "Mandarin; English;",
-                                        "display_tradition": "Latter-day Saints", "verified_at": when})
+                                        "display_tradition": "Latter-day Saints",
+                                        "scope_status": "pending", "verified_at": when})
     assert church["service_languages"] == ["Mandarin", "English"]
     assert church["verified_at"] == "2026-10-21T18:00:00+00:00"
     assert church["kids_program"] == "Sunday school 9:30am"
+    assert church["scope_status"] == "pending"
 
 
 def test_detail_carries_fact_sources(monkeypatch):

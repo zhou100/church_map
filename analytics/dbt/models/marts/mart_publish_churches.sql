@@ -1,9 +1,11 @@
 -- Grain: one directory church that scripts/publish_verified.py writes to production.
 -- Only facts that pass the display rule (dim_church), each with the page it came
 -- from; a NULL value means "write nothing" (the publisher never blanks a field).
---   * scope: every church whose D-1 status isn't plain in_scope (the API hides the
---     out-of-scope ones; in_scope_labeled shows its tradition label);
---   * facts: only for in-scope churches;
+--   * scope: every church whose D-1 status isn't plain in_scope (the API hides
+--     out_of_scope, not_a_congregation and duplicate; in_scope_labeled shows its
+--     tradition label; pending is shown on the site until ruled out, but is not
+--     yet eligible for published facts);
+--   * facts: only for in-scope and in-scope-labeled churches, never pending;
 --   * pin: a usable Census pin replaces the directory pin only where Muse saw the pin
 --     at a different place and the new point is more than 50 m away (plan B2).
 with d as (

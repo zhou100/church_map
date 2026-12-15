@@ -2,10 +2,14 @@
 -- Precedence: Muse's verdict on the named entity > denomination mapping >
 -- name pattern (religious houses) > default in_scope. A Muse-confirmed duplicate
 -- record is hidden in favour of the record it duplicates.
--- A Muse `congregation` verdict settles a `pending` label (pending means "until
--- reviewed", D-1) but not an `out_of_scope` one, which is a ruling on the
--- tradition itself (Muse may call a Unitarian Universalist church a
--- congregation), nor `in_scope_labeled`, whose label must survive.
+-- D-1 visibility: `in_scope`, `in_scope_labeled` and `pending` are shown on the
+-- public site; `out_of_scope`, `not_a_congregation` and `duplicate` stay hidden.
+-- `pending` means "shown until the church is ruled out"; it is not yet eligible
+-- for published facts or visit-ready.
+-- A Muse `congregation` verdict settles a `pending` label but not an
+-- `out_of_scope` one, which is a ruling on the tradition itself (Muse may call
+-- a Unitarian Universalist church a congregation), nor `in_scope_labeled`,
+-- whose label must survive.
 with base as (
     select
         c.church_id,

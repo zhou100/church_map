@@ -45,6 +45,8 @@ joined as (
         m.muse_batch,
         coalesce(m.muse_batch in ('A_calibration', 'B_main'), false)  as in_muse_pilot,
         s.scope_status,
+        -- pending is shown on the public site until ruled out, but is not yet
+        -- eligible for published facts or visit-ready.
         s.scope_status in ('in_scope', 'in_scope_labeled')            as is_in_scope,
         c.street_text is not null                                     as has_street_text,
         c.has_house_number,
