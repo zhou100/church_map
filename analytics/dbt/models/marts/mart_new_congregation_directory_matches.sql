@@ -8,14 +8,15 @@
 -- directory side too: a later candidate can find one of them again. Only a
 -- candidate's own published row (external_id = candidate_id) is not a duplicate.
 -- Keys are computed per side first so the join is an equi-join on the name key.
--- Must be empty (tests/assert_new_congregations_are_not_in_the_directory.sql).
+-- Matched candidates are set aside from mart_new_congregations and listed here for
+-- dedup_review.py and tests/assert_new_congregations_are_not_in_the_directory.sql.
 with n as (
     select n.candidate_id,
            lower(regexp_replace(n.candidate_name, '[^[:alnum:]]', '', 'g'))                as name_key,
            case when n.display_street_address is not null
                 then {{ address_key('n.display_street_address', 'n.city', 'null') }} end  as addr_key,
            g.matched_address
-    from {{ ref('mart_new_congregations') }} n
+    from {{ ref('int_new_congregations') }} n
     left join {{ ref('int_geocodes') }} g
         on g.subject_type = 'candidate' and g.subject_id = n.candidate_id and g.pin_usable
 ),

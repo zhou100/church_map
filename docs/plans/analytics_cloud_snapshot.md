@@ -95,6 +95,8 @@ the selected R2 inputs are current or independently verified.
 4. Run dbt build --full-refresh with target job, threads=1, no retries, a 15-minute
    timeout and explicit today's America/Los_Angeles as_of_date. Both successful
    exit and nonempty run_results containing only success/pass are required.
+   A new congregation matched against the directory or a published Muse row is
+   set aside before the new-congregation marts; the rest of the build continues.
 5. Store an immutable build receipt and conditionally advance accepted.json.
 
 The job profile uses non-TLS only for its loopback service; production snapshot
@@ -104,9 +106,11 @@ stay under the new mode-0700 private directory; public output is counts/status
 only, on success and failure. Fixed GateError codes are public only when present
 in PUBLIC_GATE_CODES; all other exceptions (including unknown GateError strings)
 produce job_failed. For example snapshot_limit, count_drop, stale_snapshot and
-initial_baseline_required are distinguishable without exposing source data.
+initial_baseline_required are distinguishable without exposing source data. The
+public failure line also carries the fixed `stage` name (for example `capture`,
+`dbt_build`, `accept`); stage text is allowlisted, never exception text or data.
 Once the new private directory exists, failures write failure.json atomically with
-mode 0600, containing exception type, error code and traceback. This distinguishes
+mode 0600, containing exception type, error code, stage and traceback. This distinguishes
 reader authentication errors and R2 PreconditionFailed/CAS conflicts privately.
 Treat this file as sensitive: never upload it to public artifacts or print it.
 If directory creation or diagnostic writing itself fails, no diagnostic file is

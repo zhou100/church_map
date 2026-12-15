@@ -138,6 +138,14 @@ models:
       - name: candidate_id
         tests: [unique, not_null]
 
+  - name: int_new_congregations
+    description: >
+      New-congregation candidates before directory/published duplicate matches
+      are set aside by mart_new_congregations.
+    columns:
+      - name: candidate_id
+        tests: [unique, not_null]
+
   - name: int_scope
     description: Decision D-1 scope per church.
     columns:
@@ -209,8 +217,9 @@ models:
   - name: mart_new_congregation_directory_matches
     description: >
       New congregations with a directory church's name at its address (verified or raw
-      directory address, or the same Census match). Must be empty; tested by
-      assert_new_congregations_are_not_in_the_directory.
+      directory address, or the same Census match). These candidates are set aside
+      from mart_new_congregations and kept here for dedup routing and review; tested
+      by assert_new_congregations_are_not_in_the_directory.
 
   - name: mart_publish_churches
     description: >

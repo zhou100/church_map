@@ -27,6 +27,16 @@ from backend.scrapers_v2.r2 import R2Client
 PROJECT = Path(__file__).resolve().parents[1] / 'dbt'
 PRIVATE_SEEDS = frozenset({'muse_results.csv', 'muse_candidates.csv',
                            'quality_reviews.csv', 'source_checks.csv', 'geocodes.csv'})
+STAGES = frozenset({
+    'setup', 'arguments', 'private_dir', 'private_store', 'r2_client', 'job',
+    'target', 'revision', 'seeds', 'accepted_state', 'capture', 'validate_count',
+    'install', 'dbt_build', 'seeds_recheck', 'accept', 'report', 'accepted',
+})
+
+
+def public_stage(stage):
+    """Fixed stage name only; never exception text or data."""
+    return stage if isinstance(stage, str) and stage in STAGES else 'unknown'
 
 
 def seed_hashes():
@@ -125,60 +135,88 @@ def run_build(url, directory, as_of_date, visit_ready_coverage=None):
 
 
 def run_job(url, source_url, store, directory, baseline, revision):
-    job_connection(url)  # reject remote targets before any source/network work
-    if not re.fullmatch(r'[0-9a-f]{40}', revision):
-        raise snapshot.GateError('invalid_revision')
-    seeds = seed_hashes()  # fail before dbt or database/source work
-    previous, etag = store.read()
-    captured = snapshot.capture(source_url)
-    snapshot.validate_count(captured, previous_record(previous), baseline)
-    install(url, captured)
-    today = datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
-    run_build(url, directory, today)
-    if seed_hashes() != seeds:
-        raise snapshot.GateError('seed_changed')
-    # CAS prevents parallel jobs that read the same baseline overwriting each
-    # other. Only this success may proceed downstream; this code never publishes.
-    receipt = store.accept(captured, etag, uuid.uuid4().hex, revision, today, seeds)
-    snapshot.write_report(directory / 'accepted.json', receipt)
-    return len(captured.rows)
+    stage = 'target'
+    try:
+        job_connection(url)  # reject remote targets before any source/network work
+        stage = 'revision'
+        if not re.fullmatch(r'[0-9a-f]{40}', revision):
+            raise snapshot.GateError('invalid_revision')
+        stage = 'seeds'
+        seeds = seed_hashes()  # fail before dbt or database/source work
+        stage = 'accepted_state'
+        previous, etag = store.read()
+        stage = 'capture'
+        captured = snapshot.capture(source_url)
+        stage = 'validate_count'
+        snapshot.validate_count(captured, previous_record(previous), baseline)
+        stage = 'install'
+        install(url, captured)
+        stage = 'dbt_build'
+        today = datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
+        run_build(url, directory, today)
+        stage = 'seeds_recheck'
+        if seed_hashes() != seeds:
+            raise snapshot.GateError('seed_changed')
+        # CAS prevents parallel jobs that read the same baseline overwriting each
+        # other. Only this success may proceed downstream; this code never publishes.
+        stage = 'accept'
+        receipt = store.accept(captured, etag, uuid.uuid4().hex, revision, today, seeds)
+        stage = 'report'
+        snapshot.write_report(directory / 'accepted.json', receipt)
+        return len(captured.rows)
+    except Exception as error:
+        try:
+            error.job_stage = stage
+        except Exception:
+            pass
+        raise
 
 
 def main(argv=None):
     previous_logging = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     private_dir = None
+    outer_stage = 'setup'
     try:
         with open(os.devnull, 'w') as sink, redirect_stdout(sink), redirect_stderr(sink):
+            outer_stage = 'arguments'
             p = snapshot.SafeParser(description=__doc__)
             p.add_argument('--run', action='store_true', required=True)
             p.add_argument('--baseline', type=Path)
             p.add_argument('--private-dir', type=Path, required=True)
             p.add_argument('--revision', required=True)
             args = p.parse_args(argv)
+            outer_stage = 'private_dir'
             args.private_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
             private_dir = args.private_dir
+            outer_stage = 'private_store'
             if os.environ.get('R2_PRIVATE_CONFIRMED') != 'true':
                 raise snapshot.GateError('private_store_required')
+            outer_stage = 'r2_client'
             r2 = R2Client()
             store = AcceptanceStore(r2._ensure(), r2.bucket)
+            outer_stage = 'job'
             count = run_job(os.environ['ANALYTICS_DATABASE_URL'],
                             snapshot.source_url(), store,
                             args.private_dir, snapshot.load_json(args.baseline), args.revision)
-        print(json.dumps({'step': 'cloud_dbt', 'status': 'ok', 'rows': count}))
+        print(json.dumps({'step': 'cloud_dbt', 'status': 'ok', 'stage': 'accepted',
+                          'rows': count}))
         return 0
     except Exception as error:
         # Tracebacks may contain credentials or private rows; never print them.
+        stage = public_stage(getattr(error, 'job_stage', outer_stage))
         if private_dir is not None:
             try:
                 snapshot.write_report(private_dir / 'failure.json', {
                     'exception_type': type(error).__name__,
                     'error_code': snapshot.public_error_code(error),
+                    'stage': stage,
                     'traceback': ''.join(traceback.format_exception(error)),
                 })
             except Exception:
                 pass  # Filesystem failure must not leak the original exception.
         print(json.dumps({'step': 'cloud_dbt', 'status': 'failed',
+                          'stage': stage,
                           **snapshot.public_error_detail(error)}))
         return 1
     finally:

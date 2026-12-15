@@ -433,7 +433,8 @@ def test_missing_private_seed_fails_before_source_or_dbt(seeds,monkeypatch,name,
     monkeypatch.setenv('PROD_READONLY_DATABASE_URL','PRIVATE URL')
     assert d.main(['--run','--private-dir',str(tmp_path/'logs'),'--revision','a'*40])==1
     out=capsys.readouterr()
-    assert json.loads(out.out)=={'step':'cloud_dbt','status':'failed','error_code':'seed_missing'}
+    assert json.loads(out.out)=={'step':'cloud_dbt','status':'failed','stage':'seeds',
+                                 'error_code':'seed_missing'}
     assert out.err=='' and name not in out.out
 
 
@@ -504,10 +505,12 @@ def test_private_failure_diagnostics_and_public_redaction(monkeypatch,tmp_path,c
     out=capsys.readouterr();public=json.loads(out.out)
     assert out.err=='' and 'PRIVATE' not in out.out
     assert public['error_code']==('count_drop' if kind=='gate' else 'job_failed')
+    assert public['stage']=='job'
     path=directory/'failure.json'
     assert path.stat().st_mode & 0o777==0o600
     diagnostic=json.loads(path.read_text())
     assert diagnostic['exception_type']==type(errors[kind]).__name__
+    assert diagnostic['stage']=='job'
     assert str(errors[kind]) in diagnostic['traceback']
 
 
@@ -613,6 +616,48 @@ def test_public_error_detail_never_includes_the_message():
     class Private(Exception):
         sqlstate = 'x; secret'
     assert s.public_error_detail(Private('secret')) == {'error_code': 'job_failed'}
+
+
+def test_public_stage_is_fixed_and_dbt_failure_reports_the_stage(monkeypatch, tmp_path):
+    assert d.public_stage('dbt_build') == 'dbt_build'
+    assert d.public_stage('PRIVATE ROW') == 'unknown'
+    assert d.public_stage(None) == 'unknown'
+    monkeypatch.setattr(d, 'seed_hashes', lambda: {'fixture.csv': 'b' * 64})
+    store = state.AcceptanceStore(FakeS3(), 'private')
+    x = snap()
+    accepted(store, x)
+    monkeypatch.setattr(s, 'capture',
+                        lambda _: replace(x, taken_at=x.taken_at + timedelta(seconds=1)))
+    monkeypatch.setattr(d, 'install', lambda *args: None)
+    def incomplete(*args):
+        raise s.GateError('dbt_incomplete')
+    monkeypatch.setattr(d, 'run_build', incomplete)
+    with pytest.raises(s.GateError, match='dbt_incomplete') as found:
+        d.run_job('postgresql://job@localhost/churchmap_run_abcdef12', 'private',
+                  store, tmp_path, None, 'a' * 40)
+    assert found.value.job_stage == 'dbt_build'
+
+
+def test_failure_stage_never_echoes_unknown_text(monkeypatch, tmp_path, capsys):
+    class R2:
+        bucket = 'private'
+        def _ensure(self): return FakeS3()
+    monkeypatch.setattr(d, 'R2Client', R2)
+    monkeypatch.setenv('R2_PRIVATE_CONFIRMED', 'true')
+    for key in ('ANALYTICS_DATABASE_URL', 'PROD_READONLY_DATABASE_URL'):
+        monkeypatch.setenv(key, 'private')
+    def fail(*args):
+        error = RuntimeError('PRIVATE DETAIL')
+        error.job_stage = 'PRIVATE STAGE'
+        raise error
+    monkeypatch.setattr(d, 'run_job', fail)
+    assert d.main(['--run', '--private-dir', str(tmp_path / 'private'),
+                   '--revision', 'a' * 40]) == 1
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {'step': 'cloud_dbt', 'status': 'failed',
+                                   'stage': 'unknown', 'error_code': 'job_failed',
+                                   'exception_type': 'RuntimeError'}
+    assert 'PRIVATE' not in out.out and out.err == ''
 
 
 def test_cli_reports_url_problem_by_code(monkeypatch, tmp_path, capsys):
