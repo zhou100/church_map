@@ -21,8 +21,11 @@ Sections, as in the owner's review list:
   E  a directory church whose only change is filling an empty `scope_status` with
      a label that keeps it on the site. A label that hides it is never in a section.
 Anything else (coordinate moves, other replacements, several fields at once) stays
-with publish_verified's full review. --exclude-subjects leaves named rows of an
-approved section out; the approval records them.
+with publish_verified's full review. D-1 writes other than a fill from no label to
+pending are set aside by the gate with reason d1_write (rows.json d1_held) and are
+never in a routine section; they publish only when full-review-file names them.
+--exclude-subjects leaves named rows of an approved section out; the approval
+records them.
 
 --full-review-file names rows outside every section, one subject per line, that a
 reviewer checked one by one against their sources. Only rows of the reviewed run

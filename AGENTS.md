@@ -145,10 +145,12 @@ freshness budgets come from code/config; do not copy them into evergreen prose.
   inspect the changed fields; anything outside the approved subset remains
   pending explicit review. This authorizes the future checked path, not a
   direct `--apply` before the gate exists. Retain run IDs and publish logs.
-- Owner clarification (2026-11-06, PR B): personal-phone withholding does not
-  veto the publication gate; upstream D-2 withholding stays unchanged. An actual
-  `scope_status` or `display_tradition` write is a D-1 hit and makes the run pending,
-  with the two exceptions in the next rule.
+- Owner clarification (2026-11-06, PR B; narrowed 2026-12-17): personal-phone
+  withholding does not veto the publication gate; upstream D-2 withholding stays
+  unchanged. A `scope_status` or `display_tradition` write is a D-1 hit and sets
+  that row aside with reason `d1_write` (listed in `rows.json` as `d1_held`) for
+  approval by name; it does not make the whole run pending. A fill from no label
+  to `pending` is exempt, and Clear-held rows are set aside by the next rule.
   The publisher role may DELETE `churches` to preserve existing inserted-row
   revert behavior. Shadow remains dry-run-only; this does not activate apply.
 - Owner rule (2026-12-15): a visible church stays visible until there is clear proof
@@ -156,7 +158,8 @@ freshness budgets come from code/config; do not copy them into evergreen prose.
   one. A row that passes is held for approval by name and set aside, without vetoing
   the run; a row that fails keeps its visible label, or becomes `pending` if it had
   none. A fill from no label to `pending` does not veto the run either, and stops it
-  only above 2,000. Same street address alone never proves a duplicate.
+  only above 2,000. Same street address alone never proves a duplicate. Other D-1
+  writes are set aside row by row the same way and never enter a routine section.
 - The owner selected public-repository GitHub Actions for the Muse pipeline
   (D-H, same plan §1). Public logs must contain counts and step status only;
   keep returns, excerpts, notes, phone numbers, detailed diffs, and credentials

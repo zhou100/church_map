@@ -162,15 +162,50 @@ def test_real_readonly_dry_run_private_evidence(tmp_path, monkeypatch, capsys):
             con.execute('DELETE FROM churches WHERE church_id = %s', (directory_id,))
 
 
-@pytest.mark.parametrize('field', ['scope_status', 'display_tradition'])
-def test_d1_write_blocks_whole_run(field):
+@pytest.mark.parametrize('change', [
+    ('scope_status', 'replace', 'in_scope', 'pending'),
+    ('scope_status', 'replace', 'out_of_scope', 'duplicate'),
+    ('scope_status', 'fill', None, 'in_scope_labeled'),
+    ('display_tradition', 'fill', None, 'Example Tradition'),
+])
+def test_d1_write_is_set_aside_and_the_rest_is_evaluated(change):
     p = entry()
-    p['changes'].append((field, 'fill', None, 'pending'))
+    p.update(kind='update', church_id=1, subject='1')
+    p['changes'] = [change]
     result = gate([p, entry(2)])
-    assert result['run_reasons'] == ['d1_write']
-    assert result['summary']['publish_auto_rows'] == 0
-    assert all('d1_write' in r['reasons'] for r in result['rows'])
+    assert result['run_reasons'] == []
+    assert 'd1_write' in result['rows'][0]['reasons']
+    assert result['rows'][0]['decision'] == 'pending'
+    assert result['rows'][1]['decision'] == 'auto'
+    assert result['summary']['publish_reason_d1_write'] == 1
+    assert result['summary']['publish_auto_rows'] == 1
+    assert result['summary']['publish_gate'] == 'auto_eligible'
+    assert result['d1_held'] == [{'subject': '1', 'church_id': 1,
+                                  'fields': [change[0]], 'reason': 'd1_write'}]
     assert gate()['summary']['publish_gate'] == 'auto_eligible'
+
+
+def test_pending_fill_is_exempt_but_a_display_tradition_write_sets_the_row_aside():
+    p = entry()
+    p.update(kind='update', church_id=1, subject='1')
+    p['changes'] = [('scope_status', 'fill', None, 'pending')]
+    assert gate([p])['rows'][0]['decision'] == 'auto'
+    p['changes'].append(('display_tradition', 'fill', None, 'Example Tradition'))
+    result = gate([p, entry(2)])
+    assert result['run_reasons'] == []
+    assert 'd1_write' in result['rows'][0]['reasons']
+    assert result['rows'][1]['decision'] == 'auto'
+    assert result['d1_held'][0]['fields'] == ['display_tradition']
+
+
+def test_direct_publisher_helper_sets_aside_d1_rows():
+    from scripts import publish_verified as publisher
+    pending_fill = {'kind': 'update', 'changes': [('scope_status', 'fill', None, 'pending')]}
+    assert publisher.d1_held(pending_fill) is False
+    assert publisher.d1_held({'kind': 'update', 'changes': [('scope_status', 'replace', 'a', 'pending')]})
+    assert publisher.d1_held({'kind': 'update', 'changes': [('display_tradition', 'fill', None, 'X')]})
+    assert publisher.d1_held({'kind': 'update', 'changes': [
+        ('scope_status', 'fill', None, 'pending'), ('display_tradition', 'fill', None, 'X')]})
 
 
 @pytest.mark.parametrize('withheld', ['yes', 'no', True, False, None])

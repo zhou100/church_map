@@ -295,9 +295,12 @@ The read-only gate (`scripts/publish_gate.py`) runs first. The cycle then
 approves only sections **A, B and E** with `scripts/publish_approved.py`, checks
 that the approved counts equal the independent dry-run counts, checks production
 again, and only then applies. Section E holds only labels that keep a church on
-the site; a label that would hide one needs approval by name. C, D and every full-review row stay unapproved for
-a human/bot review. The cycle never calls `--revert`, so it never deletes a
-production row.
+the site; a label that would hide one needs approval by name. A `scope_status`
+replacement or `display_tradition` write other than a fill from no label to
+`pending` is set aside row by row (reason `d1_write`, listed in `rows.json` as
+`d1_held`) and also needs approval by name. C, D and every full-review row stay
+unapproved for a human/bot review. The cycle never calls `--revert`, so it never
+deletes a production row.
 
 ## If a launchd intake run hangs on Postgres
 
