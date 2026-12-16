@@ -168,3 +168,37 @@ def test_a_subject_goes_into_at_most_one_new_package_pool():
     kept = q.drop_used_subjects(rows, used)
     assert [r["subject_id"] for r in kept] == ["CH-2", "CH-3"]
     assert used == {"CH-1", "CH-2", "CH-3"}
+
+
+def _write_csv(path, header, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        f.write(",".join(header) + "\n")
+        for row in rows:
+            f.write(",".join(row) + "\n")
+
+
+def test_queued_subjects_reads_registry_status_and_only_keeps_unfinished(tmp_path, monkeypatch):
+    outbox = tmp_path / "outbox"
+    _write_csv(outbox / "WP-0001" / "verify_input.csv", ["church_id"], [["1"]])
+    _write_csv(outbox / "WP-0002" / "verify_input.csv", ["church_id"], [["2"]])
+    _write_csv(outbox / "WP-0003" / "recheck_input.csv", ["candidate_ref"], [["C3"]])
+    _write_csv(outbox / "WP-0004" / "recheck_input.csv", ["candidate_ref"], [["C4"]])
+    registry = tmp_path / "registry"
+    _write_csv(registry / "status.csv", ["wp_id", "state"], [
+        ["WP-0001", "ingested"], ["WP-0002", "started"],
+        ["WP-0003", "needs_fix"], ["WP-0004", "ingested"],
+    ])
+    monkeypatch.setenv("CHURCHMAP_REGISTRY_DIR", str(registry))
+    status = q.load_status()
+    assert set(status) == {"WP-0001", "WP-0002", "WP-0003", "WP-0004"}
+    assert q.queued_subjects(outbox, status) == {"2", "C3"}
+
+
+def test_load_status_falls_back_to_drive_when_registry_is_unset(tmp_path, monkeypatch):
+    drive = tmp_path / "drive"
+    _write_csv(drive / "status.csv", ["wp_id", "state"], [["WP-0009", "ingested"]])
+    monkeypatch.delenv("CHURCHMAP_REGISTRY_DIR", raising=False)
+    monkeypatch.setenv("CHURCHMAP_DRIVE", str(drive))
+    monkeypatch.setattr(q, "OUTBOX", tmp_path / "empty-outbox")
+    assert q.load_status()["WP-0009"]["state"] == "ingested"
