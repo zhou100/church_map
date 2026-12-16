@@ -7,7 +7,14 @@ select
     nullif(btrim(name), '')                                  as published_name,
     nullif(btrim(address), '')                               as published_street,
     nullif(btrim(city), '')                                  as city,
+    nullif(btrim(state), '')                                 as state,
     latitude,
-    longitude
+    longitude,
+    coalesce(
+        latitude between -15 and 72
+        and (longitude between -180 and -64 or longitude between 144 and 180)
+        and not (latitude = 0 and longitude = 0),
+        false)                                               as coords_ok,
+    nullif(btrim(denomination), '')                          as denomination
 from {{ source('raw', 'churches') }}
 where source = 'muse'

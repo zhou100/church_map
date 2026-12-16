@@ -14,9 +14,57 @@ with manifest as (
     from {{ ref('muse_manifest') }}
 ),
 r as (
-    select x.*, 'national' as geo_scope from {{ ref('int_location_readiness') }} x
+    select
+        'national'::text as geo_scope,
+        source,
+        in_muse,
+        is_in_scope,
+        scope_status,
+        has_street_text,
+        has_house_number,
+        has_routable_directory_address,
+        coords_ok,
+        in_repeated_cluster,
+        verified_active,
+        address_displayable,
+        kids_displayable,
+        visit_ready
+    from {{ ref('int_location_readiness') }}
     union all
-    select x.*, m.geo_scope from {{ ref('int_location_readiness') }} x join manifest m using (church_id)
+    select
+        'national'::text as geo_scope,
+        source,
+        in_muse,
+        is_in_scope,
+        scope_status,
+        street_text is not null as has_street_text,
+        has_house_number,
+        has_routable_directory_address,
+        coords_ok,
+        false as in_repeated_cluster,
+        verified_active,
+        address_displayable,
+        kids_displayable,
+        visit_ready
+    from {{ ref('int_published_candidate_readiness') }}
+    union all
+    select
+        m.geo_scope,
+        x.source,
+        x.in_muse,
+        x.is_in_scope,
+        x.scope_status,
+        x.has_street_text,
+        x.has_house_number,
+        x.has_routable_directory_address,
+        x.coords_ok,
+        x.in_repeated_cluster,
+        x.verified_active,
+        x.address_displayable,
+        x.kids_displayable,
+        x.visit_ready
+    from {{ ref('int_location_readiness') }} x
+    join manifest m using (church_id)
 ),
 meta as (
     select snapshot_source, snapshot_taken_at from {{ source('raw', 'snapshot_meta') }}

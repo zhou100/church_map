@@ -128,36 +128,45 @@ test('status page server-renders the visit-ready hero, funnel, metros, languages
   await withStatusModule(Status => {
     const markup = renderStatus(Status, SAMPLE_STATS, SAMPLE_COVERAGE)
 
-    // Hero: the national visit-ready count, labelled California, with its change.
-    assert.match(markup, /<strong class="coverage-hero-number">105<\/strong>/)
-    assert.ok(markup.includes('churches in California verified'))
-    assert.ok(markup.includes('+7 since last week (Dec 3, 2026)'))
-    assert.ok(markup.includes('California only for now'))
+    // Hero: the national visit-ready count with its change, and no California-only wording.
+    assert.match(markup, /<strong class="coverage-hero-number">5,953<\/strong>/)
+    assert.ok(markup.includes('US churches verified'))
+    assert.ok(markup.includes('+153 since last week (Dec 9, 2026)'))
+    assert.doesNotMatch(markup, /California only|Not measured yet/i)
 
-    // Funnel in order, visit ready tagged California only.
+    // Funnel in order, without a California-only scope tag.
     const order = ['All listings', 'In scope', 'Has map coordinates', 'Address verified',
       'Confirmed active', 'Visit ready']
     const positions = order.map(label => markup.indexOf(`<span class="funnel-label">${label}`))
     assert.ok(positions.every(p => p !== -1), 'every funnel step renders')
     assert.deepEqual([...positions].sort((a, b) => a - b), positions)
-    assert.ok(markup.includes('134,000'))
-    assert.match(markup, /Visit ready<span class="coverage-scope-tag">California only<\/span>/)
+    assert.ok(markup.includes('135,000'))
+    assert.doesNotMatch(markup, /coverage-scope-tag/)
 
-    // Metros: sortable headers; non-California metros are not measured, not 0%.
+    // Metros: sortable headers; metros outside California show their real numbers.
     assert.match(markup, /<th scope="col" aria-sort="ascending" class="numeric col-rank"><button type="button" class="sort-button">Rank/)
-    assert.ok(markup.includes('Not measured yet'))
+    assert.ok(markup.includes('9%'))
+    assert.ok(markup.includes('(112)'))
     assert.ok(markup.includes('12.4%'))
 
     // Languages, the rules anchor and the freshness footer.
     assert.ok(markup.includes('<th scope="row">Spanish</th>'))
     assert.ok(markup.includes('id="how-we-check"'))
     assert.ok(markup.includes('re-check found the cited words'))
-    assert.ok(markup.includes('data as of Dec 10, 2026'))
-    assert.ok(markup.includes('accepted analytics run c7e3223f'))
+    assert.ok(markup.includes('Data as of Dec 16, 2026'))
+    assert.ok(markup.includes('run c7e3223f'))
 
     // Directory counts and the collapsed pipeline are still there.
     assert.ok(markup.includes('133,026'))
     assert.doesNotMatch(markup, /<details[^>]*\bopen\b/)
+
+    // Coverage change between runs says the count now covers the whole US.
+    const switched = renderStatus(Status, SAMPLE_STATS, {
+      ...SAMPLE_COVERAGE,
+      previous_week: { status: 'coverage_changed', run_id: 'b'.repeat(32), as_of_date: '2026-12-10', visit_ready_coverage: 'california_only' },
+    })
+    assert.ok(switched.includes('Now covers the whole US'))
+    assert.ok(switched.includes('coverage-change-coverage_changed'))
   })
 })
 
@@ -166,8 +175,8 @@ test('status page without an analytics record says it is loading, never shows ze
     const markup = renderStatus(Status, SAMPLE_STATS, null)
     assert.ok(markup.includes('Loading the latest analytics run'))
     assert.doesNotMatch(markup, /coverage-hero-number/)
-    // A record under another coverage label is not shown as California numbers.
-    const relabelled = renderStatus(Status, SAMPLE_STATS, { schema: 'public_numbers_v1', visit_ready_coverage: 'national', funnel: [] })
+    // An older California-only record is not shown under national copy.
+    const relabelled = renderStatus(Status, SAMPLE_STATS, { schema: 'public_numbers_v1', visit_ready_coverage: 'california_only', funnel: [] })
     assert.doesNotMatch(relabelled, /coverage-hero-number/)
     // The accuracy rules do not depend on the record.
     assert.ok(markup.includes('How we keep it accurate'))

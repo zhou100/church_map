@@ -1948,6 +1948,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 }
 .coverage-hero-change { margin: 0 0 1rem; font-size: 0.9rem; font-weight: 600; color: var(--success); }
 .coverage-change-none,
+.coverage-change-coverage_changed,
 .coverage-change-unavailable { color: var(--text-2); font-weight: 500; }
 .coverage-note {
   max-width: 660px;

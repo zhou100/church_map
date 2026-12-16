@@ -297,29 +297,37 @@ LOGIN on `churchmap_snapshot_reader` is set up by the owner.
 
 The research trees (`muse_handoff/returns` with `received.csv` and recheck
 history, `muse_handoff/outbox`, `analytics/exports` with geocode history and
-ledger) are one immutable snapshot under `analytics_private/v1/runs/<run-id>/`
+ledger) are immutable snapshots under `analytics_private/v1/runs/<run-id>/`
 (`scripts/muse_state_store.py`). The 2026-05 SQLite snapshot exceeds that store's
 32 MiB file bound and is content-addressed at
-`analytics_private/v1/sqlite/blobs/<sha256>`. The owner refreshes the selected
-inputs, then updates `ANALYTICS_INPUTS_RUN_ID` (variable) and
-`ANALYTICS_INPUTS_MANIFEST_SHA256` (secret):
+`analytics_private/v1/sqlite/blobs/<sha256>`.
+
+To keep the weekly job on current research data without manual variable updates,
+the Mac intake (`muse_handoff/intake_cycle.sh`, after `dbt build` passes) runs
+`publish-inputs`. It skips when the local inventory hash matches the current
+verified pointer, otherwise uploads all blobs first, commits the immutable
+manifest, re-verifies the manifest hash in R2, and conditionally advances
+`analytics_private/v1/inputs/latest.json` via compare-and-swap (`IfNoneMatch` /
+`IfMatch`):
 
 ```
-python -m scripts.muse_state_store save --root <holyhub> --run-id analytics-inputs-<UTC>   --revision <sha> --receipt <private receipt>
+python -m analytics.scripts.private_inputs publish-inputs --root <holyhub> --revision <sha> --receipt <private receipt>
 python -m analytics.scripts.private_inputs save-sqlite --sqlite <holyhub.db> --receipt <private receipt>
 ```
 
-A clean checkout rebuilds the seeds from R2 alone, verifying every restored
-file's SHA-256 against the manifest before running `build_seeds.py`:
+A clean checkout resolves `latest.json` (or an explicit `--run-id` +
+`--manifest-sha256` pin), verifies the manifest's SHA-256 and inventory digest
+against the pointer, verifies every restored blob's SHA-256 against the manifest,
+and runs `build_seeds.py`:
 
 ```
-python -m analytics.scripts.private_inputs restore-seeds --run-id <id>   --manifest-sha256 <sha> --private-dir <new private dir>
+python -m analytics.scripts.private_inputs restore-seeds --latest --private-dir <new private dir>
+python -m analytics.scripts.private_inputs restore-seeds --run-id <id> --manifest-sha256 <sha> --private-dir <new private dir>
 python -m analytics.scripts.private_inputs restore-sqlite --sha256 <sha> --destination <new file>
 ```
 
 The cloud job reads production, not the SQLite snapshot; the SQLite object is
-kept for local and historical rebuilds. Selected inputs are fixed until the
-owner saves a new snapshot and updates the two settings.
+kept for local and historical rebuilds.
 
 ### Weekly workflow
 
@@ -336,13 +344,9 @@ runner-cancelled run opens or comments on one `analytics-alert` issue; the next
 successful run closes it. Archiving the private run directory to R2 is not
 automated yet.
 
-The owner paused the weekly analytics job on 2026-12-15 (#212) so the public
-visit-ready count stays as it is. `keepalive.yml` leaves `analytics.yml` off
-only while its GitHub state is `disabled_manually` (an
-`disabled_inactivity` workflow is still re-enabled). To resume analytics,
-remove `analytics.yml` from `PAUSED_WORKFLOWS` in
-`.github/scripts/keepalive_workflows.py` and run
-`gh workflow enable analytics.yml`.
+The owner resumed the weekly analytics job on 2026-12-16 with national
+visit-ready coverage (`analytics.yml` removed from `PAUSED_WORKFLOWS` in
+`.github/scripts/keepalive_workflows.py`; `keepalive.yml` keeps it enabled).
 
 First accepted run, once the reader login works:
 
@@ -360,10 +364,10 @@ funnel per geo_scope (`mart_coverage_snapshot`, summed over sources), the same
 funnel per priority metro (`backend/data/metro_demand.json`), stated-language
 supply (`mart_language_supply`, free-text labels bucketed), run id, revision,
 as_of_date, snapshot time and generation time, labelled with the
-`visit_ready_coverage` switch (default `california_only`; `national` only after
-the national pin re-run, #145). The same value is passed to dbt as
-`visit_ready_coverage` from the `VISIT_READY_COVERAGE` environment variable, so
-the count and its label cannot disagree. The record is validated by
+`visit_ready_coverage` switch (default `national` as of 2026-12-16;
+`california_only` remains valid for earlier records). The same value is passed
+to dbt as `visit_ready_coverage` from the `VISIT_READY_COVERAGE` environment
+variable, so the count and its label cannot disagree. The record is validated by
 `backend/public_numbers.py`, stored immutably at
 `analytics_private/v1/public_numbers/runs/<run_id>.json`, and
 `latest.json` is advanced by compare-and-swap only for a newer snapshot.

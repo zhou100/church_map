@@ -61,14 +61,9 @@ function Hero({ coverage }) {
     <section className="coverage-hero" aria-labelledby="coverage-hero-label">
       <strong className="coverage-hero-number">{countText(visitReady)}</strong>
       <p id="coverage-hero-label" className="coverage-hero-label">
-        churches in California verified. You can plan a visit from them.
+        US churches verified. You can plan a visit from them.
       </p>
       <p className={`coverage-hero-change coverage-change-${change.status}`}>{changeText(change)}</p>
-      <p className="coverage-note">
-        Visit-ready counts cover California only for now: the address checks and map pins behind
-        them have been done there first. Elsewhere a church is not yet measured, which is different
-        from not ready.
-      </p>
     </section>
   )
 }
@@ -78,19 +73,11 @@ function Funnel({ coverage }) {
   return (
     <section className="coverage-section" aria-labelledby="funnel-title">
       <h2 id="funnel-title">From listing to visit</h2>
-      <p className="coverage-note">
-        Each step is counted on its own, so the steps are not nested and the gap between two of them
-        is not the number lost there. Visit ready requires every step. Verified steps count only
-        churches our researchers have checked so far.
-      </p>
       <ol className="funnel">
         {steps.map(step => (
           <li key={step.key} className="funnel-step">
             <div className="funnel-head">
-              <span className="funnel-label">
-                {step.label}
-                {step.californiaOnly && <span className="coverage-scope-tag">California only</span>}
-              </span>
+              <span className="funnel-label">{step.label}</span>
               <span className="funnel-count">{countText(step.count)}</span>
             </div>
             <div className="funnel-bar" aria-hidden="true">
@@ -130,10 +117,7 @@ function Metros({ coverage }) {
   return (
     <section className="coverage-section" aria-labelledby="metros-title">
       <h2 id="metros-title">The 20 largest metro areas</h2>
-      <p className="coverage-note">
-        Share of the churches we list in each metro that are visit ready. Metros outside California
-        are not measured yet.
-      </p>
+      <p className="coverage-note">Share of listed churches in each metro that are visit ready.</p>
       <div className="coverage-table-wrap">
         <table className="coverage-table">
           <thead>
@@ -162,9 +146,7 @@ function Metros({ coverage }) {
                 <th scope="row">{row.name}</th>
                 <td className="numeric">{countText(row.inScope)}</td>
                 <td className="numeric">
-                  {!row.covered ? (
-                    <span className="coverage-muted">Not measured yet</span>
-                  ) : row.share === null ? UNKNOWN : (
+                  {row.share === null ? UNKNOWN : (
                     <>
                       {formatPct(row.share)}
                       <span className="coverage-muted"> ({formatCount(row.visitReady)})</span>
@@ -215,10 +197,7 @@ function Languages({ coverage }) {
     <section className="coverage-section" aria-labelledby="languages-title">
       <h2 id="languages-title">Services by language</h2>
       <p className="coverage-note">
-        Languages exactly as congregations state them; we never infer one from a church’s name.
-        These are churches our researchers have checked, including congregations they found that are
-        not yet in the directory. A congregation with services in two languages counts under each.
-        Visit ready is California only.
+        Languages as congregations state them. A church offering two languages counts under each.
       </p>
       <LanguageTable rows={rows.slice(0, LANGUAGES_SHOWN)} />
       {rest.length > 0 && (
@@ -244,9 +223,7 @@ function AccuracyRules() {
         ))}
       </ul>
       <p className="coverage-note">
-        Each rule is an automated check that runs with every analytics build. A build that fails any
-        of them is not accepted, so the numbers on this page do not move until it passes. Profiles
-        whose facts passed these checks carry a Verified badge with its source and date.
+        Checked automatically on every weekly build. Verified profiles show their source and date.
       </p>
     </section>
   )
@@ -454,12 +431,12 @@ export default function Status({ initialStats = null, initialCoverage = null }) 
       <footer className="coverage-freshness">
         {fresh ? (
           <p>
-            Visit-ready, funnel, metro and language numbers: data as of {fresh.asOf ?? UNKNOWN}
-            {fresh.snapshotAt && <>, from the snapshot taken {fresh.snapshotAt}</>}
-            {fresh.run && <> (accepted analytics run {fresh.run})</>}. They update when a weekly run is accepted.
+            Data as of {fresh.asOf ?? UNKNOWN}
+            {fresh.snapshotAt && <> · snapshot {fresh.snapshotAt}</>}
+            {fresh.run && <> · run {fresh.run}</>}. Updated weekly.
           </p>
         ) : (
-          <p>Visit-ready numbers come from the latest accepted weekly analytics run.</p>
+          <p>Visit-ready numbers update weekly.</p>
         )}
         <p>Directory counts and pipeline health are live from the API.</p>
       </footer>

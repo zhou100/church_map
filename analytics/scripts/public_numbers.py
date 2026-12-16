@@ -45,16 +45,28 @@ order by geo_scope
 """
 
 CITY_SQL = f"""
-select {city_key_sql('c.city')} as city_key, {state_key_sql('c.state')} as state_key,
+with all_churches as (
+    select c.city, c.state,
+           r.is_in_scope, r.verified_active, r.address_displayable,
+           r.coords_ok, r.visit_ready
+    from analytics.int_location_readiness r
+    join analytics.stg_churches c using (church_id)
+    where c.city is not null and c.state is not null
+    union all
+    select p.city, p.state,
+           p.is_in_scope, p.verified_active, p.address_displayable,
+           p.coords_ok, p.visit_ready
+    from analytics.int_published_candidate_readiness p
+    where p.city is not null and p.state is not null
+)
+select {city_key_sql('city')} as city_key, {state_key_sql('state')} as state_key,
        count(*)::bigint,
-       count(*) filter (where r.is_in_scope)::bigint,
-       count(*) filter (where r.verified_active)::bigint,
-       count(*) filter (where r.address_displayable)::bigint,
-       count(*) filter (where r.coords_ok)::bigint,
-       count(*) filter (where r.visit_ready)::bigint
-from analytics.int_location_readiness r
-join analytics.stg_churches c using (church_id)
-where c.city is not null and c.state is not null
+       count(*) filter (where is_in_scope)::bigint,
+       count(*) filter (where verified_active)::bigint,
+       count(*) filter (where address_displayable)::bigint,
+       count(*) filter (where coords_ok)::bigint,
+       count(*) filter (where visit_ready)::bigint
+from all_churches
 group by 1, 2
 """
 

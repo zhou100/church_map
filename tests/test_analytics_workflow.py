@@ -39,10 +39,22 @@ def test_missing_configuration_fails_first_and_by_name():
     first = data["jobs"]["run"]["steps"][0]
     assert first["name"] == "Require secrets and variables"
     for name in ("PROD_READONLY_DATABASE_URL", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
-                 "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "ANALYTICS_INPUTS_MANIFEST_SHA256",
-                 "ANALYTICS_INPUTS_RUN_ID", "R2_PRIVATE_CONFIRMED"):
+                 "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_PRIVATE_CONFIRMED"):
         assert name in first["run"]
+    assert "ANALYTICS_INPUTS_RUN_ID" not in first["run"]
+    assert "ANALYTICS_INPUTS_MANIFEST_SHA256" not in first["run"]
     assert "exit 1" in first["run"]
+
+
+def test_restore_uses_latest_verified_inputs_and_national_default():
+    data, _ = load()
+    env = data["jobs"]["run"]["env"]
+    assert "national" in env["VISIT_READY_COVERAGE"]
+    assert "california_only" not in env["VISIT_READY_COVERAGE"]
+    restore_step = next(s for s in data["jobs"]["run"]["steps"]
+                        if s.get("name") == "Restore private inputs from R2 and rebuild seeds")
+    assert "--latest" in restore_step["run"]
+    assert "--run-id" not in restore_step["run"]
 
 
 def test_production_url_only_reaches_capture_steps():

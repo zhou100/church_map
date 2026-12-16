@@ -9,11 +9,12 @@ state snapshot (``scripts/muse_state_store.py``, prefix
 per-file bound, so it is kept content-addressed under
 ``analytics_private/v1/sqlite/blobs/<sha256>``.
 
-    # Owner, once per input refresh (reads the working tree, writes R2 only):
-    python -m scripts.muse_state_store save --root <holyhub> --run-id <id> --revision <sha> --receipt <file>
+    # Mac intake (uploads a new immutable snapshot + advances latest.json via CAS):
+    python -m analytics.scripts.private_inputs publish-inputs --root <holyhub> --revision <sha> --receipt <file>
     python -m analytics.scripts.private_inputs save-sqlite --sqlite <holyhub.db> --receipt <file>
 
-    # Clean checkout (CI or a new machine): restore, verify, rebuild seeds
+    # Clean checkout (CI or a new machine): restore newest complete snapshot or a pinned one
+    python -m analytics.scripts.private_inputs restore-seeds --latest --private-dir <new dir>
     python -m analytics.scripts.private_inputs restore-seeds --run-id <id> \
         --manifest-sha256 <sha> --private-dir <new dir>
     python -m analytics.scripts.private_inputs restore-sqlite --sha256 <sha> --destination <new file>
@@ -23,21 +24,31 @@ Public output is counts and status only. Hashes go to the private receipt.
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
+import re
+import secrets
 import shutil
 import subprocess
 import sys
 
-from scripts.muse_state_store import (ROOTS, SHA, MAX_MANIFEST, SafeParser, Store, digest,
-                                      inventory, manifest_key, restore)
+from scripts.muse_state_store import (EXCLUSIONS, MAX_FILE, MAX_FILES, MAX_MANIFEST,
+                                      MAX_TOTAL, PREFIX, ROOTS, SHA, SafeParser, Store,
+                                      digest, inventory, manifest_key, restore, safe_path)
 
 ROOT = Path(__file__).resolve().parents[2]
 SQLITE_PREFIX = "analytics_private/v1/sqlite"
 MAX_SQLITE = 256 * 1024 * 1024
+LATEST_INPUTS_KEY = f"{PREFIX}/inputs/latest.json"
+LATEST_INPUTS_SCHEMA = "inputs_latest_v1"
+LATEST_INPUTS_KEYS = {"schema", "run_id", "manifest_sha256", "inventory_sha256",
+                      "revision", "created_at", "files", "bytes"}
+MAX_LATEST_INPUTS = 16 * 1024
+REVISION = re.compile(r"[0-9a-f]{40}\Z")
 PRIVATE_SEEDS = ("geocodes.csv", "muse_candidates.csv", "muse_results.csv",
                  "quality_reviews.csv", "source_checks.csv")
 
@@ -125,6 +136,227 @@ def rebuild_seeds(checkout: Path, log_path: Path) -> dict:
     return seed_hashes(checkout)
 
 
+def _read_stable_file(path: Path) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("invalid state file")
+    if path.stat().st_size > MAX_FILE:
+        raise ValueError("invalid state file")
+    before = path.stat()
+    data = path.read_bytes()
+    after = path.stat()
+    if (before.st_ino, before.st_size, before.st_mtime_ns) != (
+            after.st_ino, after.st_size, after.st_mtime_ns):
+        raise ValueError("state changed during capture")
+    if len(data) > MAX_FILE:
+        raise ValueError("state limits exceeded")
+    return data
+
+
+def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> list[tuple[str, bytes]]:
+    """Capture the three private state trees, including received.csv from registry_dir if used.
+
+    Preserves muse_state_store.inventory's symlink, size, and concurrent-mutation
+    guards. When ``registry_dir`` is provided (the Mac intake layout), only the
+    exact ``muse_handoff/returns/received.csv`` entry may be read from
+    ``registry_dir/received.csv`` (or followed if it is a direct symlink there);
+    every other symlink anywhere in the trees is still rejected.
+    """
+    root = Path(root).resolve()
+    registry_received = None
+    if registry_dir is not None:
+        candidate = Path(registry_dir) / "received.csv"
+        if candidate.exists() or candidate.is_symlink():
+            if candidate.is_symlink() or not candidate.is_file():
+                raise ValueError("invalid registry received.csv")
+            registry_received = candidate.resolve()
+
+    files, total = [], 0
+    saw_received = False
+    for scope in ROOTS:
+        directory = root / scope
+        if not directory.exists():
+            continue
+        if directory.is_symlink() or directory.parent.is_symlink() or not directory.is_dir():
+            raise ValueError("unsafe state directory")
+        for path in sorted(directory.rglob("*")):
+            name = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                if (name == "muse_handoff/returns/received.csv"
+                        and registry_received is not None
+                        and path.resolve() == registry_received):
+                    data = _read_stable_file(registry_received)
+                    saw_received = True
+                else:
+                    raise ValueError("state symlink")
+            elif path.is_dir():
+                continue
+            else:
+                safe_path(name)
+                if name in EXCLUSIONS:
+                    continue
+                data = _read_stable_file(path)
+                if name == "muse_handoff/returns/received.csv":
+                    saw_received = True
+            total += len(data)
+            if total > MAX_TOTAL or len(files) >= MAX_FILES:
+                raise ValueError("state limits exceeded")
+            files.append((name, data))
+
+    if registry_received is not None and not saw_received:
+        data = _read_stable_file(registry_received)
+        total += len(data)
+        if total > MAX_TOTAL or len(files) >= MAX_FILES:
+            raise ValueError("state limits exceeded")
+        files.append(("muse_handoff/returns/received.csv", data))
+
+    if not files:
+        raise ValueError("empty snapshot")
+    files.sort(key=lambda item: item[0])
+    return files
+
+
+def inventory_digest(entries: list[dict]) -> str:
+    canonical = [{"path": e["path"], "size": e["size"], "sha256": e["sha256"]} for e in entries]
+    return digest(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode())
+
+
+def validate_latest_inputs(record) -> dict:
+    if not isinstance(record, dict) or set(record) != LATEST_INPUTS_KEYS:
+        raise ValueError("invalid latest inputs pointer")
+    if record["schema"] != LATEST_INPUTS_SCHEMA:
+        raise ValueError("invalid latest inputs schema")
+    manifest_key(record["run_id"])
+    if not (isinstance(record["manifest_sha256"], str) and SHA.fullmatch(record["manifest_sha256"])):
+        raise ValueError("invalid manifest hash")
+    if not (isinstance(record["inventory_sha256"], str) and SHA.fullmatch(record["inventory_sha256"])):
+        raise ValueError("invalid inventory hash")
+    if not (isinstance(record["revision"], str) and REVISION.fullmatch(record["revision"])):
+        raise ValueError("invalid revision")
+    if not isinstance(record["created_at"], str):
+        raise ValueError("invalid created_at")
+    parsed = datetime.fromisoformat(record["created_at"])
+    if parsed.tzinfo is None:
+        raise ValueError("invalid created_at")
+    if type(record["files"]) is not int or not 0 < record["files"] <= MAX_FILES:
+        raise ValueError("invalid file count")
+    if type(record["bytes"]) is not int or not 0 <= record["bytes"] <= MAX_TOTAL:
+        raise ValueError("invalid byte count")
+    return record
+
+
+def read_latest_inputs(store: Store) -> tuple[dict | None, str | None]:
+    try:
+        response = store.client.get_object(Bucket=store.bucket, Key=LATEST_INPUTS_KEY)
+    except Exception as error:
+        if getattr(error, "response", {}).get("Error", {}).get("Code") == "NoSuchKey":
+            return None, None
+        raise
+    body = response["Body"]
+    try:
+        data = body.read(MAX_LATEST_INPUTS + 1)
+    finally:
+        body.close()
+    if len(data) > MAX_LATEST_INPUTS or not response.get("ETag"):
+        raise ValueError("invalid latest inputs object")
+    return validate_latest_inputs(json.loads(data)), response["ETag"]
+
+
+def _verify_pointer_against_manifest(store: Store, pointer: dict) -> dict:
+    raw = store.get(manifest_key(pointer["run_id"]), MAX_MANIFEST)
+    if digest(raw) != pointer["manifest_sha256"]:
+        raise ValueError("manifest hash mismatch")
+    manifest = json.loads(raw)
+    if (manifest.get("version") != 1
+            or manifest.get("run_id") != pointer["run_id"]
+            or manifest.get("revision") != pointer["revision"]
+            or manifest.get("roots") != list(ROOTS)):
+        raise ValueError("manifest identity mismatch")
+    entries = manifest.get("files")
+    if (not isinstance(entries, list)
+            or len(entries) != pointer["files"]
+            or sum(e["size"] for e in entries) != pointer["bytes"]
+            or inventory_digest(entries) != pointer["inventory_sha256"]):
+        raise ValueError("manifest inventory mismatch")
+    return manifest
+
+
+def publish_inputs(store: Store, root: Path, revision: str, *, run_id: str | None = None,
+                   registry_dir: Path | None = None, now: datetime | None = None) -> dict:
+    """Upload a complete private-inputs snapshot to R2 and advance latest.json via CAS.
+
+    Skips upload when the current verified ``latest.json`` already matches the
+    local file inventory. Blobs are committed first, then the immutable
+    manifest, then ``latest.json`` is conditionally updated with IfMatch/IfNoneMatch.
+    """
+    if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+        raise ValueError("expected full code revision")
+    files = collect_inputs_inventory(root, registry_dir=registry_dir)
+    entries = [{"path": name, "size": len(data), "sha256": digest(data)} for name, data in files]
+    inv_sha = inventory_digest(entries)
+    total_bytes = sum(e["size"] for e in entries)
+
+    current, etag = read_latest_inputs(store)
+    if current is not None and current["inventory_sha256"] == inv_sha:
+        _verify_pointer_against_manifest(store, current)
+        return {
+            "action": "unchanged",
+            "run_id": current["run_id"],
+            "manifest_sha256": current["manifest_sha256"],
+            "inventory_sha256": inv_sha,
+            "files": current["files"],
+            "bytes": current["bytes"],
+        }
+
+    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if current is not None and ts <= datetime.fromisoformat(current["created_at"]):
+        raise ValueError("snapshot timestamp not increasing")
+
+    chosen_run_id = run_id or f"intake-{ts.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(4)}"
+    key = manifest_key(chosen_run_id)
+    manifest = json.dumps({
+        "version": 1, "run_id": chosen_run_id, "revision": revision,
+        "roots": list(ROOTS), "files": entries,
+        "exclusion_policy": EXCLUSIONS,
+    }, sort_keys=True, separators=(",", ":")).encode()
+    if len(manifest) > MAX_MANIFEST:
+        raise ValueError("manifest too large")
+
+    for (_, data), entry in zip(files, entries):
+        store.put_once(f"{PREFIX}/blobs/{entry['sha256']}", data)
+    store.put_once(key, manifest)
+
+    manifest_sha = digest(manifest)
+    if digest(store.get(key, MAX_MANIFEST)) != manifest_sha:
+        raise ValueError("manifest verification failed")
+
+    pointer = validate_latest_inputs({
+        "schema": LATEST_INPUTS_SCHEMA,
+        "run_id": chosen_run_id,
+        "manifest_sha256": manifest_sha,
+        "inventory_sha256": inv_sha,
+        "revision": revision,
+        "created_at": ts.isoformat(),
+        "files": len(entries),
+        "bytes": total_bytes,
+    })
+    pointer_bytes = json.dumps(pointer, sort_keys=True, separators=(",", ":")).encode()
+    if len(pointer_bytes) > MAX_LATEST_INPUTS:
+        raise ValueError("latest pointer too large")
+    condition = {"IfMatch": etag} if etag is not None else {"IfNoneMatch": "*"}
+    store.client.put_object(Bucket=store.bucket, Key=LATEST_INPUTS_KEY, Body=pointer_bytes,
+                            ContentType="application/json", **condition)
+    return {"action": "uploaded", **pointer}
+
+
+def restore_latest_seeds(store: Store, checkout: Path, private_dir: Path) -> dict:
+    """Resolve latest.json, verify its manifest hash and inventory, and rebuild seeds."""
+    latest, _ = read_latest_inputs(store)
+    if latest is None:
+        raise ValueError("no latest inputs snapshot")
+    _verify_pointer_against_manifest(store, latest)
+    return restore_seeds(store, checkout, private_dir, latest["run_id"], latest["manifest_sha256"])
+
+
 def restore_seeds(store: Store, checkout: Path, private_dir: Path, run_id: str,
                   manifest_sha256: str) -> dict:
     restored = private_dir / "restored"
@@ -149,12 +381,23 @@ def main(argv=None):
     get = sub.add_parser("restore-sqlite")
     get.add_argument("--sha256", required=True)
     get.add_argument("--destination", type=Path, required=True)
+    pub = sub.add_parser("publish-inputs")
+    pub.add_argument("--root", type=Path, default=ROOT)
+    pub.add_argument("--revision", required=True)
+    pub.add_argument("--receipt", type=Path, required=True)
+    pub.add_argument("--run-id")
+    pub.add_argument("--registry-dir", type=Path)
     seeds = sub.add_parser("restore-seeds")
-    seeds.add_argument("--run-id", required=True)
-    seeds.add_argument("--manifest-sha256", required=True)
+    seeds.add_argument("--latest", action="store_true")
+    seeds.add_argument("--run-id")
+    seeds.add_argument("--manifest-sha256")
     seeds.add_argument("--private-dir", type=Path, required=True)
     seeds.add_argument("--checkout", type=Path, default=ROOT)
     args = parser.parse_args(argv)
+    if args.command == "restore-seeds":
+        has_pin = bool(args.run_id or args.manifest_sha256)
+        if args.latest == has_pin or (has_pin and not (args.run_id and args.manifest_sha256)):
+            parser.error("use either --latest or both --run-id and --manifest-sha256")
     step = "private_inputs_" + args.command.replace("-", "_")
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
@@ -173,10 +416,23 @@ def main(argv=None):
                 result = {"bytes": result["bytes"]}
             elif args.command == "restore-sqlite":
                 result = restore_sqlite(store, args.sha256, args.destination)
+            elif args.command == "publish-inputs":
+                if args.receipt.exists() or args.receipt.is_symlink():
+                    raise ValueError("receipt must be new")
+                reg = args.registry_dir
+                if reg is None and os.environ.get("CHURCHMAP_REGISTRY_DIR"):
+                    reg = Path(os.environ["CHURCHMAP_REGISTRY_DIR"])
+                full = publish_inputs(store, args.root.resolve(), args.revision,
+                                      run_id=args.run_id, registry_dir=reg)
+                write_private(args.receipt, full)
+                result = {"action": full["action"], "files": full["files"], "bytes": full["bytes"]}
             else:
                 args.private_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
-                result = restore_seeds(store, args.checkout.resolve(), args.private_dir,
-                                       args.run_id, args.manifest_sha256)
+                if args.latest:
+                    result = restore_latest_seeds(store, args.checkout.resolve(), args.private_dir)
+                else:
+                    result = restore_seeds(store, args.checkout.resolve(), args.private_dir,
+                                           args.run_id, args.manifest_sha256)
     except Exception:
         print(json.dumps({"step": step, "status": "failed"}))
         return 1

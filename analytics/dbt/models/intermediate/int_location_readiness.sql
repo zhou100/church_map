@@ -129,6 +129,9 @@ select
         and coalesce(address_is_worship_location, '') = 'yes'
         and coords_ok
         and coalesce(pin_check, 'unknown') <> 'off'
+        -- A usable Census pin more than 1,000 m away means the directory pin is
+        -- too far from the verified worship location to offer for a visit.
+        and coalesce(proposed_pin_moves_m, 0) <= 1000
         and (website_verified or (fb_page_linkable and fb_page_fresh) or phone_displayable)
                                                                       as visit_ready
 from rules

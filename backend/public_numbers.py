@@ -8,9 +8,9 @@ the endpoint never relays an object it would not have written.
 The record holds counts only: funnel counts per scope, per priority metro and
 per stated service language, plus the run's times. No church rows, names,
 addresses, phones, URLs or excerpts. ``visit_ready_coverage`` says which area
-the counts cover: ``california_only`` is the published default until national
-Census pin acceptance is re-run (owner decision 2026-12-10, #124; #145), and
-``national`` is written only when the analytics build sets the same switch.
+the counts cover: ``national`` is the published default (owner decision
+2026-12-16); ``california_only`` remains valid so earlier per-run objects still
+validate.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import re
 from typing import Any
 
 SCHEMA = "public_numbers_v1"
-VISIT_READY_COVERAGE = "california_only"  # default switch position
+VISIT_READY_COVERAGE = "national"  # default switch position
 VISIT_READY_COVERAGES = ("california_only", "national")
 PREFIX = "analytics_private/v1/public_numbers"
 LATEST_KEY = PREFIX + "/latest.json"
@@ -47,9 +47,8 @@ class InvalidPublicNumbers(ValueError):
 def coverage_from_env(environ: dict | None = None) -> str:
     """The one switch shared by the dbt build and the public record writer.
 
-    ``VISIT_READY_COVERAGE`` is unset by default, which keeps the published
-    label ``california_only``. Set it to ``national`` only after the national
-    pin re-run has been reviewed.
+    ``VISIT_READY_COVERAGE`` defaults to ``national`` (owner decision
+    2026-12-16). ``california_only`` remains accepted when explicitly set.
     """
     value = (environ if environ is not None else os.environ).get("VISIT_READY_COVERAGE") or VISIT_READY_COVERAGE
     if value not in VISIT_READY_COVERAGES:
@@ -169,11 +168,31 @@ def in_previous_week(latest: dict, earlier: dict) -> bool:
 
 
 def previous_week(latest: dict, earlier_records: list[dict]) -> dict:
-    """The newest validated record in last week's window, as the page shows it."""
+    """The newest validated record in last week's window, as the page shows it.
+
+    Compares only runs with the same ``visit_ready_coverage``. When every run in
+    last week's window used a different coverage (for example California-only
+    before switching to national), returns ``coverage_changed`` without a
+    previous count so the page never presents a scope change as weekly growth.
+    """
     matches = [r for r in earlier_records if in_previous_week(latest, r)]
     if not matches:
         return {"status": "none"}
-    best = max(matches, key=_taken)
+    same_coverage = [
+        r for r in matches
+        if r["visit_ready_coverage"] == latest["visit_ready_coverage"]
+    ]
+    if not same_coverage:
+        best = max(matches, key=_taken)
+        return {
+            "status": "coverage_changed",
+            "run_id": best["run_id"],
+            "as_of_date": best["as_of_date"],
+            "snapshot_taken_at": best["snapshot_taken_at"],
+            "visit_ready_coverage": best["visit_ready_coverage"],
+        }
+    best = max(same_coverage, key=_taken)
     return {"status": "found", "run_id": best["run_id"], "as_of_date": best["as_of_date"],
             "snapshot_taken_at": best["snapshot_taken_at"],
-            "visit_ready": national(best)["visit_ready"]}
+            "visit_ready": national(best)["visit_ready"],
+            "visit_ready_coverage": best["visit_ready_coverage"]}

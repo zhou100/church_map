@@ -3,14 +3,14 @@
 // run (backend/public_numbers.py) plus `previous_week`. Anything missing or
 // malformed is unknown (null), never zero.
 //
-// visit_ready covers California only (owner decision 2026-12-10, #124): the
-// record says so in `visit_ready_coverage`, and every place this page shows a
-// visit-ready count says so too.
+// visit_ready covers the whole US (owner decision 2026-12-16): the record says
+// so in `visit_ready_coverage`, and an older California-only record is never
+// displayed under national copy.
 
 import { buildStatusSeo, formatCount, formatUtcTimestamp } from './directoryCounts.js'
 
 export const COVERAGE_SCHEMA = 'public_numbers_v1'
-export const CALIFORNIA_ONLY = 'california_only'
+export const NATIONAL = 'national'
 
 function count(value) {
   return Number.isInteger(value) && value >= 0 ? value : null
@@ -36,20 +36,28 @@ export function formatPct(value) {
 export function readCoverage(record) {
   if (!record || typeof record !== 'object') return null
   if (record.schema !== COVERAGE_SCHEMA) return null
-  if (record.visit_ready_coverage !== CALIFORNIA_ONLY) return null
+  if (record.visit_ready_coverage !== NATIONAL) return null
   if (!Array.isArray(record.funnel)) return null
   const national = record.funnel.find(row => row?.geo_scope === 'national')
   if (!national) return null
   return { ...record, national }
 }
 
-// "N churches verified — you can plan a visit from them", and its change.
+// "N US churches verified — you can plan a visit from them", and its change.
 export function heroNumber(coverage) {
   const visitReady = count(coverage?.national?.visit_ready)
   const previous = coverage?.previous_week
   let change = { status: 'unavailable' }
-  if (previous?.status === 'none') change = { status: 'none' }
-  if (previous?.status === 'found' && visitReady !== null && count(previous.visit_ready) !== null) {
+  if (previous?.status === 'none') {
+    change = { status: 'none' }
+  } else if (
+    previous?.status === 'coverage_changed'
+    || (previous?.status === 'found'
+      && previous.visit_ready_coverage
+      && previous.visit_ready_coverage !== coverage?.visit_ready_coverage)
+  ) {
+    change = { status: 'coverage_changed' }
+  } else if (previous?.status === 'found' && visitReady !== null && count(previous.visit_ready) !== null) {
     change = {
       status: 'found',
       delta: visitReady - previous.visit_ready,
@@ -65,47 +73,43 @@ export function changeText(change) {
     const amount = delta === 0 ? 'No change' : `${delta > 0 ? '+' : '−'}${formatCount(Math.abs(delta))}`
     return `${amount} since last week${since ? ` (${since})` : ''}`
   }
-  if (change.status === 'none') return 'First weekly count, so there is no earlier week to compare with yet.'
+  if (change.status === 'coverage_changed') return 'Now covers the whole US; weekly change starts next week.'
+  if (change.status === 'none') return 'No earlier week to compare with yet.'
   return 'Change since last week is unavailable right now.'
 }
 
-// The national funnel in the record's own order. The marts count each step on
-// its own (a church can have a verified address before it is confirmed
-// active, and directory coordinates exist for nearly every listing), so the
-// steps are not nested: the difference between two steps is not the number
-// lost there. Each step is shown against all listings instead, and only
-// visit-ready requires every other step.
+// The national funnel in step order. Each step is counted independently against
+// all listings; visit ready requires all of them.
 export const FUNNEL_STEPS = [
   {
     key: 'records',
     label: 'All listings',
-    detail: 'Every church record in the directory.',
+    detail: 'Church records listed on the site.',
   },
   {
     key: 'in_scope',
     label: 'In scope',
-    detail: 'Christian congregations we list. Closed places, duplicates and non-congregations are hidden.',
+    detail: 'Christian congregations we list (closed places and duplicates hidden).',
   },
   {
     key: 'coords_ok',
     label: 'Has map coordinates',
-    detail: 'Directory coordinates inside the US. They place a pin; they do not confirm where a church meets.',
+    detail: 'Valid US coordinates.',
   },
   {
     key: 'verified_address',
     label: 'Address verified',
-    detail: 'An address we can show, stated on a source we checked.',
+    detail: 'Address confirmed from a checked source.',
   },
   {
     key: 'verified_active',
     label: 'Confirmed active',
-    detail: 'Recent evidence of activity on the church’s own site, its denomination or its Facebook Page.',
+    detail: 'Recent activity on the church’s site, denomination or Facebook Page.',
   },
   {
     key: 'visit_ready',
     label: 'Visit ready',
-    detail: 'Active, in scope, meets at the verified address, a usable pin and a way to get in touch. California only for now.',
-    californiaOnly: true,
+    detail: 'Active, in scope, meets at the verified address, accurate pin and a way to get in touch.',
   },
 ]
 
@@ -118,27 +122,18 @@ export function funnelSteps(coverage) {
   })
 }
 
-// Census metro names end in their states ("San Francisco-Oakland-Berkeley,
-// CA"). Visit-ready is measured only where California is one of them.
-export function metroStates(name) {
-  const tail = typeof name === 'string' ? name.split(',').at(-1) : ''
-  return tail.split('-').map(part => part.trim()).filter(part => /^[A-Z]{2}$/.test(part))
-}
-
 export function metroRows(coverage) {
   if (!Array.isArray(coverage?.metros)) return []
   return coverage.metros.map(row => {
     const inScope = count(row.in_scope)
     const visitReady = count(row.visit_ready)
-    const covered = metroStates(row.name).includes('CA')
     return {
       slug: row.slug,
       name: row.name,
       rank: row.rank,
       inScope,
-      visitReady: covered ? visitReady : null,
-      share: covered ? pct(visitReady, inScope) : null,
-      covered,
+      visitReady,
+      share: pct(visitReady, inScope),
     }
   })
 }
@@ -245,16 +240,15 @@ export function freshness(coverage) {
   }
 }
 
-// Title and description for /status link previews: the visit-ready number
-// (labelled California) when the analytics record is readable, then the
-// directory counts from /api/stats as before.
+// Title and description for /status link previews: the national visit-ready
+// number when the analytics record is readable, then directory counts.
 export function buildCoverageSeo(stats, coverage) {
   const directory = buildStatusSeo(stats)
   const visitReady = count(coverage?.national?.visit_ready)
   const asOf = formatDate(coverage?.as_of_date)
   const lead = visitReady === null
     ? ''
-    : `${formatCount(visitReady)} California churches verified so you can plan a visit`
+    : `${formatCount(visitReady)} US churches verified so you can plan a visit`
       + `${asOf ? ` (data as of ${asOf})` : ''}. `
   return {
     title: 'Coverage & data quality',

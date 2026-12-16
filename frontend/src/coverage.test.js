@@ -10,36 +10,48 @@ import {
   heroNumber,
   languageRows,
   metroRows,
-  metroStates,
   readCoverage,
   sortMetros,
 } from './coverage.js'
 import { verifiedBadge } from './churchProfile.js'
 import { SAMPLE_COVERAGE, funnelRow } from './coverage.fixture.js'
 
-test('readCoverage accepts only the California-only public_numbers_v1 record', () => {
-  assert.equal(readCoverage(SAMPLE_COVERAGE).national.visit_ready, 105)
+test('readCoverage accepts only the national public_numbers_v1 record', () => {
+  assert.equal(readCoverage(SAMPLE_COVERAGE).national.visit_ready, 5953)
   assert.equal(readCoverage(null), null)
   assert.equal(readCoverage({ ...SAMPLE_COVERAGE, schema: 'public_numbers_v2' }), null)
-  // A record relabelled national must not appear under California-only copy.
-  assert.equal(readCoverage({ ...SAMPLE_COVERAGE, visit_ready_coverage: 'national' }), null)
+  // An older California-only record must not appear under national copy.
+  assert.equal(readCoverage({ ...SAMPLE_COVERAGE, visit_ready_coverage: 'california_only' }), null)
   assert.equal(readCoverage({ ...SAMPLE_COVERAGE, funnel: [SAMPLE_COVERAGE.funnel[0]] }), null)
 })
 
 test('hero shows the national visit-ready count and its change since last week', () => {
   const coverage = readCoverage(SAMPLE_COVERAGE)
   const hero = heroNumber(coverage)
-  assert.equal(hero.visitReady, 105)
-  assert.deepEqual(hero.change, { status: 'found', delta: 7, since: 'Dec 3, 2026' })
-  assert.equal(changeText(hero.change), '+7 since last week (Dec 3, 2026)')
-  assert.equal(changeText({ status: 'found', delta: -3, since: 'Dec 3, 2026' }), '−3 since last week (Dec 3, 2026)')
+  assert.equal(hero.visitReady, 5953)
+  assert.deepEqual(hero.change, { status: 'found', delta: 153, since: 'Dec 9, 2026' })
+  assert.equal(changeText(hero.change), '+153 since last week (Dec 9, 2026)')
+  assert.equal(changeText({ status: 'found', delta: -3, since: 'Dec 9, 2026' }), '−3 since last week (Dec 9, 2026)')
   assert.equal(changeText({ status: 'found', delta: 0, since: null }), 'No change since last week')
+})
+
+test('coverage change between weeks says the count now covers the whole US, never weekly growth', () => {
+  for (const previous of [
+    { status: 'coverage_changed', run_id: 'b'.repeat(32), as_of_date: '2026-12-10', visit_ready_coverage: 'california_only' },
+    { status: 'found', run_id: 'b'.repeat(32), as_of_date: '2026-12-10', visit_ready: 105, visit_ready_coverage: 'california_only' },
+  ]) {
+    const hero = heroNumber(readCoverage({ ...SAMPLE_COVERAGE, previous_week: previous }))
+    assert.deepEqual(hero.change, { status: 'coverage_changed' })
+    const text = changeText(hero.change)
+    assert.match(text, /whole US/)
+    assert.doesNotMatch(text, /\+5,848|since last week|California/i)
+  }
 })
 
 test('a missing or failed comparison is unknown, never zero change', () => {
   const none = heroNumber(readCoverage({ ...SAMPLE_COVERAGE, previous_week: { status: 'none' } }))
   assert.equal(none.change.status, 'none')
-  assert.match(changeText(none.change), /no earlier week/)
+  assert.match(changeText(none.change), /No earlier week/)
   for (const previous of [undefined, { status: 'unavailable' }, { status: 'found', visit_ready: -1 }]) {
     const hero = heroNumber(readCoverage({ ...SAMPLE_COVERAGE, previous_week: previous }))
     assert.equal(hero.change.status, 'unavailable')
@@ -52,16 +64,14 @@ test('funnel reads the national row in step order against all listings', () => {
   const steps = funnelSteps(readCoverage(SAMPLE_COVERAGE))
   assert.deepEqual(steps.map(s => s.key),
     ['records', 'in_scope', 'coords_ok', 'verified_address', 'verified_active', 'visit_ready'])
-  assert.deepEqual(steps.map(s => s.count), [134000, 132000, 133900, 250, 200, 105])
+  assert.deepEqual(steps.map(s => s.count), [135000, 108000, 134900, 7400, 7200, 5953])
   assert.equal(steps[0].pctOfAll, 100)
-  // 133,900 of 134,000 rounds to 99.9, never to a full 100%.
+  // 134,900 of 135,000 rounds to 99.9, never to a full 100%.
   assert.equal(steps[2].pctOfAll, 99.9)
   assert.equal(funnelSteps({ national: { records: 50000, visit_ready: 3 } }).at(-1).pctOfAll, 0.04)
   assert.equal(formatPct(0.04), '<0.1%')
-  assert.equal(steps.at(-1).pctOfAll, 0.1)
-  assert.equal(steps.at(-1).californiaOnly, true)
-  // Only visit-ready is labelled California-only; no other step claims it.
-  assert.equal(steps.filter(s => s.californiaOnly).length, 1)
+  assert.equal(steps.at(-1).pctOfAll, 4.4)
+  assert.ok(steps.every(s => !/California/i.test(s.detail)))
   // A malformed count is unknown, not 0.
   const broken = readCoverage({ ...SAMPLE_COVERAGE, funnel: [funnelRow('national', { records: 10, in_scope: 'x' })] })
   const inScope = funnelSteps(broken).find(s => s.key === 'in_scope')
@@ -69,29 +79,26 @@ test('funnel reads the national row in step order against all listings', () => {
   assert.equal(inScope.pctOfAll, null)
 })
 
-test('metro visit-ready share is measured only in California metros', () => {
-  assert.deepEqual(metroStates('Philadelphia-Camden-Wilmington, PA-NJ-DE-MD'), ['PA', 'NJ', 'DE', 'MD'])
-  assert.deepEqual(metroStates('San Francisco-Oakland-Berkeley, CA'), ['CA'])
+test('metro visit-ready share is measured in every metro nationwide', () => {
   const rows = metroRows(readCoverage(SAMPLE_COVERAGE))
   const ny = rows.find(r => r.slug === 'new-york')
-  assert.equal(ny.covered, false)
-  assert.equal(ny.share, null)        // outside coverage, not 0%
-  assert.equal(ny.visitReady, null)
+  assert.equal(ny.visitReady, 112)
+  assert.equal(ny.share, 9)
   const la = rows.find(r => r.slug === 'los-angeles')
-  assert.equal(la.share, 0)           // covered and measured: a real 0
+  assert.equal(la.share, 0)
   const sf = rows.find(r => r.slug === 'san-francisco')
   assert.equal(sf.share, 12.4)
   assert.equal(formatPct(sf.share), '12.4%')
   assert.equal(formatPct(0.04), '<0.1%')
 })
 
-test('metros sort by any column, keeping uncovered metros last', () => {
+test('metros sort by any column, keeping unknown shares last', () => {
   const rows = metroRows(readCoverage(SAMPLE_COVERAGE))
   assert.deepEqual(sortMetros(rows).map(r => r.rank), [1, 2, 12])
   assert.deepEqual(sortMetros(rows, 'share', 'descending').map(r => r.slug),
-    ['san-francisco', 'los-angeles', 'new-york'])
+    ['san-francisco', 'new-york', 'los-angeles'])
   assert.deepEqual(sortMetros(rows, 'share', 'ascending').map(r => r.slug),
-    ['los-angeles', 'san-francisco', 'new-york'])
+    ['los-angeles', 'new-york', 'san-francisco'])
   assert.deepEqual(sortMetros(rows, 'name').map(r => r.slug),
     ['los-angeles', 'new-york', 'san-francisco'])
   assert.deepEqual(sortMetros(rows, 'in_scope', 'descending').map(r => r.slug),
@@ -119,8 +126,8 @@ test('every accuracy rule names a dbt test that exists', () => {
 
 test('freshness carries the analytics as-of date and snapshot time', () => {
   assert.deepEqual(freshness(readCoverage(SAMPLE_COVERAGE)), {
-    asOf: 'Dec 10, 2026',
-    snapshotAt: 'Dec 11, 2026, 6:01 AM UTC',
+    asOf: 'Dec 16, 2026',
+    snapshotAt: 'Dec 16, 2026, 11:30 AM UTC',
     run: 'c7e3223f',
   })
   assert.equal(freshness(null), null)
@@ -139,10 +146,10 @@ test('Verified badge only for a stamped church, naming its sources and date', ()
   assert.equal(dateOnly.text, 'Verified · Oct 21, 2026')
 })
 
-test('link preview leads with the California visit-ready number when known', async () => {
+test('link preview leads with the national visit-ready number when known', async () => {
   const { buildCoverageSeo } = await import('./coverage.js')
   const seo = buildCoverageSeo(null, readCoverage(SAMPLE_COVERAGE))
   assert.equal(seo.title, 'Coverage & data quality')
-  assert.match(seo.description, /^105 California churches verified so you can plan a visit \(data as of Dec 10, 2026\)\. /)
+  assert.match(seo.description, /^5,953 US churches verified so you can plan a visit \(data as of Dec 16, 2026\)\. /)
   assert.doesNotMatch(buildCoverageSeo(null, null).description, /verified/)
 })

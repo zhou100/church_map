@@ -466,6 +466,37 @@ if [[ -z ${CHURCHMAP_RECEIPT:-} ]]; then
     chmod 600 "$receipt" 2>/dev/null || true
 fi
 
+# --- 3b. upload private research inputs snapshot to R2 ---------------------
+# Keeps the weekly cloud analytics job on current research data without manual
+# run-id / hash updates. Only runs when R2_* credentials and R2_PRIVATE_CONFIRMED
+# are configured; skips when nothing changed; a transient failure is logged and
+# never interrupts local publishing or leaves an incomplete pointer in R2.
+step r2_inputs "uploading private research inputs to R2"
+if [[ -n ${R2_ACCOUNT_ID:-} && -n ${R2_ACCESS_KEY_ID:-} \
+        && -n ${R2_SECRET_ACCESS_KEY:-} && -n ${R2_BUCKET:-} \
+        && ${R2_PRIVATE_CONFIRMED:-} == true ]]; then
+    full_revision="$("$GIT_BIN" -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
+    if [[ $full_revision =~ ^[0-9a-f]{40}$ ]]; then
+        mkdir -p "$PRIVATE/inputs" 2>/dev/null || true
+        chmod 700 "$PRIVATE/inputs" 2>/dev/null || true
+        r2_receipt="$PRIVATE/inputs/snapshot-$(date -u +%Y%m%dT%H%M%SZ)-$$.json"
+        r2_args=(-m analytics.scripts.private_inputs publish-inputs
+            --root "$REPO" --revision "$full_revision" --receipt "$r2_receipt")
+        if [[ -n ${CHURCHMAP_REGISTRY_DIR:-} ]]; then
+            r2_args+=(--registry-dir "$CHURCHMAP_REGISTRY_DIR")
+        fi
+        if r2_out="$("$PY" "${r2_args[@]}" 2>>"$LOG")"; then
+            log "r2_inputs: $r2_out"
+        else
+            log "r2_inputs: upload failed (rc=$?); continuing intake"
+        fi
+    else
+        log "r2_inputs: skipped (could not resolve 40-char git revision)"
+    fi
+else
+    log "r2_inputs: skipped (R2_* or R2_PRIVATE_CONFIRMED not set)"
+fi
+
 # --- 4-5. read-only publication gate, then routine sections ----------------
 approved=0
 written=0

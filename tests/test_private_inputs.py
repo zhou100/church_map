@@ -18,15 +18,29 @@ from scripts import muse_state_store as m
 class MemoryS3:
     def __init__(self):
         self.objects = {}
+        self.etags = {}
+        self.version = 0
+        self.puts = []
+        self.conflict_latest = False
 
-    def put_object(self, *, Bucket, Key, Body, IfNoneMatch, **kw):
-        assert IfNoneMatch == "*" and Key.startswith("analytics_private/v1/")
-        if Key in self.objects:
+    def put_object(self, *, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, **kw):
+        assert Key.startswith("analytics_private/v1/")
+        assert IfNoneMatch or IfMatch, "every write must be conditional"
+        if self.conflict_latest and Key == pi.LATEST_INPUTS_KEY:
             raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+        if IfNoneMatch == "*" and Key in self.objects:
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+        if IfMatch is not None and self.etags.get(Key) != IfMatch:
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+        self.version += 1
         self.objects[Key] = Body
+        self.etags[Key] = f'"{self.version}"'
+        self.puts.append(Key)
 
     def get_object(self, *, Bucket, Key):
-        return {"Body": io.BytesIO(self.objects[Key])}
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        return {"Body": io.BytesIO(self.objects[Key]), "ETag": self.etags[Key]}
 
 
 STATE = {"muse_handoff/returns/received.csv": b"file,received_at\nresults_A.csv,2026-05-01\n",
@@ -201,6 +215,172 @@ def test_cli_output_is_status_only(tmp_path, monkeypatch, capsys):
                     "--private-dir", str(tmp_path / "p")]) == 1
     assert json.loads(capsys.readouterr().out) == {"step": "private_inputs_restore_seeds",
                                                    "status": "failed"}
+
+
+# --- fresh inputs pointer (publish-inputs + restore-seeds --latest) ----------
+
+def test_publish_inputs_and_restore_latest_roundtrip(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    client = MemoryS3()
+    store = m.Store(client, "private")
+    root = owner_tree(tmp_path)
+    t1 = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+
+    first = pi.publish_inputs(store, root, "a" * 40, now=t1)
+    assert first["action"] == "uploaded"
+    assert pi.LATEST_INPUTS_KEY in client.objects
+
+    # Unchanged local tree performs zero R2 writes.
+    puts_after_first = len(client.puts)
+    same = pi.publish_inputs(store, root, "a" * 40, now=t1 + timedelta(hours=2))
+    assert same["action"] == "unchanged"
+    assert same["run_id"] == first["run_id"]
+    assert len(client.puts) == puts_after_first
+
+    # Mutating a return file uploads a new immutable run and advances latest.json via CAS.
+    (root / "muse_handoff/returns/received.csv").write_bytes(
+        b"file,received_at\nresults_A.csv,2026-05-01\nresults_B.csv,2026-12-16\n"
+    )
+    second = pi.publish_inputs(store, root, "b" * 40, now=t1 + timedelta(hours=4))
+    assert second["action"] == "uploaded"
+    assert second["run_id"] != first["run_id"]
+
+    # Clean checkout restores the newest snapshot via --latest and verifies every hash.
+    monkeypatch.setattr(pi, "rebuild_seeds", fake_build)
+    checkout, private = clean_checkout(tmp_path), tmp_path / "private"
+    private.mkdir()
+    result = pi.restore_latest_seeds(store, checkout, private)
+    assert result == {"files": len(STATE), "matched": len(STATE), "seeds": len(pi.PRIVATE_SEEDS)}
+    assert b"results_B.csv" in (checkout / "muse_handoff/returns/received.csv").read_bytes()
+    inputs = json.loads((private / "inputs.json").read_text())
+    assert inputs["state_run_id"] == second["run_id"]
+    assert inputs["manifest_sha256"] == second["manifest_sha256"]
+
+
+def test_publish_inputs_conflict_and_monotonic_timestamp_fail_closed(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    client = MemoryS3()
+    store = m.Store(client, "private")
+    root = owner_tree(tmp_path)
+    t1 = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+    first = pi.publish_inputs(store, root, "a" * 40, now=t1)
+
+    (root / "analytics/exports/geocode_ledger.csv").write_bytes(b"geo_id\n1\n")
+    with pytest.raises(ValueError, match="timestamp not increasing"):
+        pi.publish_inputs(store, root, "a" * 40, now=t1)
+
+    client.conflict_latest = True
+    with pytest.raises(ClientError):
+        pi.publish_inputs(store, root, "a" * 40, now=t1 + timedelta(hours=1))
+    # Previous complete pointer stays intact on CAS conflict.
+    latest, _ = pi.read_latest_inputs(store)
+    assert latest["run_id"] == first["run_id"]
+
+
+def test_publish_inputs_reads_registry_received_and_rejects_other_symlinks(tmp_path):
+    from datetime import datetime, timezone
+    root = owner_tree(tmp_path)
+    (root / "muse_handoff/returns/received.csv").unlink()
+    reg = tmp_path / "registries"
+    reg.mkdir()
+    (reg / "received.csv").write_bytes(b"file,received_at\nresults_WP0100.csv,2026-12-16\n")
+
+    # Absent in returns/: pulled cleanly from registry_dir.
+    client = MemoryS3()
+    store = m.Store(client, "private")
+    rec = pi.publish_inputs(store, root, "a" * 40, registry_dir=reg,
+                            now=datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc))
+    assert rec["files"] == len(STATE)
+
+    # Direct symlink returns/received.csv -> registry_dir/received.csv is allowed.
+    (root / "muse_handoff/returns/received.csv").symlink_to(reg / "received.csv")
+    rec2 = pi.publish_inputs(store, root, "a" * 40, registry_dir=reg,
+                             now=datetime(2026, 12, 16, 21, 0, tzinfo=timezone.utc))
+    assert rec2["action"] == "unchanged"
+
+    # Any other symlink is still rejected.
+    secret = tmp_path / "secret.txt"
+    secret.write_text("do-not-upload")
+    (root / "muse_handoff/returns/leak.csv").symlink_to(secret)
+    with pytest.raises(ValueError, match="state symlink"):
+        pi.publish_inputs(store, root, "a" * 40, registry_dir=reg,
+                          now=datetime(2026, 12, 16, 22, 0, tzinfo=timezone.utc))
+
+
+def test_restore_latest_fails_closed_on_missing_or_tampered_pointer_or_manifest(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    client = MemoryS3()
+    store = m.Store(client, "private")
+    checkout, private = clean_checkout(tmp_path), tmp_path / "p0"
+    private.mkdir()
+    with pytest.raises(ValueError, match="no latest inputs"):
+        pi.restore_latest_seeds(store, checkout, private)
+
+    rec = pi.publish_inputs(store, owner_tree(tmp_path), "a" * 40,
+                            now=datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc))
+    # Tampered manifest hash in pointer fails before touching checkout.
+    bad_pointer = json.loads(client.objects[pi.LATEST_INPUTS_KEY])
+    bad_pointer["manifest_sha256"] = "0" * 64
+    client.objects[pi.LATEST_INPUTS_KEY] = json.dumps(bad_pointer).encode()
+    p1 = tmp_path / "p1"
+    p1.mkdir()
+    with pytest.raises(ValueError, match="manifest hash mismatch"):
+        pi.restore_latest_seeds(store, checkout, p1)
+    assert not (checkout / "muse_handoff").exists()
+
+    # Restoring pointer, then tampering with a blob fails integrity check too.
+    bad_pointer["manifest_sha256"] = rec["manifest_sha256"]
+    client.objects[pi.LATEST_INPUTS_KEY] = json.dumps(bad_pointer).encode()
+    manifest = json.loads(client.objects[m.manifest_key(rec["run_id"])])
+    blob_key = f"{m.PREFIX}/blobs/{manifest['files'][0]['sha256']}"
+    client.objects[blob_key] = b"x" * manifest["files"][0]["size"]
+    p2 = tmp_path / "p2"
+    p2.mkdir()
+    with pytest.raises(ValueError, match="blob integrity"):
+        pi.restore_latest_seeds(store, checkout, p2)
+    assert not (checkout / "muse_handoff").exists()
+
+
+def test_cli_publish_and_restore_latest_are_status_only_and_reject_mixed_args(tmp_path, monkeypatch, capsys):
+    client = MemoryS3()
+
+    class FakeR2:
+        bucket = "private"
+        def _ensure(self):
+            return client
+
+    monkeypatch.setenv("R2_PRIVATE_CONFIRMED", "true")
+    import backend.scrapers_v2.r2 as r2_mod
+    monkeypatch.setattr(r2_mod, "R2Client", FakeR2)
+    monkeypatch.setattr(pi, "rebuild_seeds", fake_build)
+
+    root = owner_tree(tmp_path)
+    receipt = tmp_path / "upload.json"
+    rc = pi.main(["publish-inputs", "--root", str(root), "--revision", "a" * 40,
+                  "--receipt", str(receipt)])
+    assert rc == 0
+    pub_out = json.loads(capsys.readouterr().out)
+    assert pub_out == {"step": "private_inputs_publish_inputs", "status": "ok",
+                       "action": "uploaded", "files": len(STATE),
+                       "bytes": sum(len(v) for v in STATE.values())}
+    saved = json.loads(receipt.read_text())
+    assert saved["manifest_sha256"] not in json.dumps(pub_out)
+
+    checkout = clean_checkout(tmp_path)
+    rc2 = pi.main(["restore-seeds", "--latest", "--checkout", str(checkout),
+                   "--private-dir", str(tmp_path / "priv")])
+    assert rc2 == 0
+    rest_out = json.loads(capsys.readouterr().out)
+    assert rest_out == {"step": "private_inputs_restore_seeds", "status": "ok",
+                        "files": len(STATE), "matched": len(STATE),
+                        "seeds": len(pi.PRIVATE_SEEDS)}
+
+    # Mixing --latest and --run-id fails argument validation.
+    with pytest.raises(SystemExit) as err:
+        pi.main(["restore-seeds", "--latest", "--run-id", "x",
+                 "--private-dir", str(tmp_path / "bad")])
+    assert err.value.code == 2
+    assert json.loads(capsys.readouterr().out) == {"step": "state_arguments", "status": "failed"}
 
 
 # --- first baseline -----------------------------------------------------------

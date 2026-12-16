@@ -17,11 +17,9 @@ name: analytics
 # Required configuration (the first step fails and names any that is missing):
 #   secrets  PROD_READONLY_DATABASE_URL       churchmap_snapshot_reader login
 #            R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
-#            ANALYTICS_INPUTS_MANIFEST_SHA256 manifest hash of the input snapshot
-#   vars     ANALYTICS_INPUTS_RUN_ID          run id of that snapshot
-#            R2_PRIVATE_CONFIRMED=true
+#   vars     R2_PRIVATE_CONFIRMED=true
 #            VISIT_READY_COVERAGE             optional coverage switch (#145):
-#                                             california_only (default) or national
+#                                             national (default) or california_only
 
 on:
   schedule:
@@ -63,10 +61,8 @@ jobs:
           --health-interval 10s --health-timeout 5s --health-retries 5
     env:
       R2_PRIVATE_CONFIRMED: ${{ vars.R2_PRIVATE_CONFIRMED }}
-      ANALYTICS_INPUTS_RUN_ID: ${{ vars.ANALYTICS_INPUTS_RUN_ID }}
-      # National-geocoding switch (#145): leave unset for california_only; set the
-      # repository variable to national only after the national pin re-run is reviewed.
-      VISIT_READY_COVERAGE: ${{ vars.VISIT_READY_COVERAGE || 'california_only' }}
+      # Coverage switch (#145; owner decision 2026-12-16: national by default).
+      VISIT_READY_COVERAGE: ${{ vars.VISIT_READY_COVERAGE || 'national' }}
     steps:
       - name: Require secrets and variables
         env:
@@ -75,14 +71,12 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          ANALYTICS_INPUTS_MANIFEST_SHA256: ${{ secrets.ANALYTICS_INPUTS_MANIFEST_SHA256 }}
           BASELINE_ROWS: ${{ inputs.baseline_rows }}
         run: |
           set -euo pipefail
           missing=()
           for name in PROD_READONLY_DATABASE_URL R2_ACCOUNT_ID R2_ACCESS_KEY_ID \
-                      R2_SECRET_ACCESS_KEY R2_BUCKET ANALYTICS_INPUTS_MANIFEST_SHA256 \
-                      ANALYTICS_INPUTS_RUN_ID; do
+                      R2_SECRET_ACCESS_KEY R2_BUCKET; do
             [ -n "${!name:-}" ] || missing+=("$name")
           done
           [ "${R2_PRIVATE_CONFIRMED:-}" = "true" ] || missing+=("R2_PRIVATE_CONFIRMED")
@@ -133,11 +127,9 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          ANALYTICS_INPUTS_MANIFEST_SHA256: ${{ secrets.ANALYTICS_INPUTS_MANIFEST_SHA256 }}
         run: |
           python -m analytics.scripts.private_inputs restore-seeds \
-            --run-id "$ANALYTICS_INPUTS_RUN_ID" \
-            --manifest-sha256 "$ANALYTICS_INPUTS_MANIFEST_SHA256" \
+            --latest \
             --private-dir "$ANALYTICS_PRIVATE/inputs"
 
       - name: First run only — write the private baseline

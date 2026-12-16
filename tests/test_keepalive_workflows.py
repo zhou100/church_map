@@ -18,17 +18,27 @@ def wf(name, state):
     return {"path": f".github/workflows/{name}", "state": state}
 
 
-def test_paused_analytics_disabled_manually_is_skipped():
-    enable, skipped = kw.select_workflows([wf("analytics.yml", "disabled_manually")])
+def test_analytics_is_no_longer_paused_and_is_re_enabled():
+    assert "analytics.yml" not in kw.PAUSED_WORKFLOWS
+    for state in ("disabled_manually", "disabled_inactivity"):
+        enable, skipped = kw.select_workflows([wf("analytics.yml", state)])
+        assert enable == [{"path": ".github/workflows/analytics.yml", "state": state}]
+        assert skipped == []
+
+
+def test_explicit_paused_workflow_disabled_manually_is_skipped():
+    paused = {"example.yml": "Paused intentionally. Resume: gh workflow enable example.yml."}
+    enable, skipped = kw.select_workflows([wf("example.yml", "disabled_manually")], paused=paused)
     assert enable == []
-    assert [item["path"] for item in skipped] == [".github/workflows/analytics.yml"]
+    assert [item["path"] for item in skipped] == [".github/workflows/example.yml"]
     assert skipped[0]["state"] == "disabled_manually"
-    assert "gh workflow enable analytics.yml" in skipped[0]["reason"]
+    assert "gh workflow enable example.yml" in skipped[0]["reason"]
 
 
-def test_inactivity_disabled_analytics_is_re_enabled():
-    enable, skipped = kw.select_workflows([wf("analytics.yml", "disabled_inactivity")])
-    assert enable == [{"path": ".github/workflows/analytics.yml",
+def test_inactivity_disabled_paused_workflow_is_re_enabled():
+    paused = {"example.yml": "Paused intentionally."}
+    enable, skipped = kw.select_workflows([wf("example.yml", "disabled_inactivity")], paused=paused)
+    assert enable == [{"path": ".github/workflows/example.yml",
                        "state": "disabled_inactivity"}]
     assert skipped == []
 
@@ -48,8 +58,12 @@ def test_all_active_does_nothing():
 
 
 def test_several_at_once(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(kw, "PAUSED_WORKFLOWS", {
+        "paused.yml": "Paused for test. Resume: gh workflow enable paused.yml.",
+    })
     workflows = [
         wf("keepalive.yml", "active"),
+        wf("paused.yml", "disabled_manually"),
         wf("analytics.yml", "disabled_manually"),
         wf("crawl.yml", "disabled_manually"),
         wf("tests.yml", "disabled_inactivity"),
@@ -64,12 +78,15 @@ def test_several_at_once(monkeypatch, tmp_path, capsys):
     assert kw.main([str(source)]) == 0
 
     out = capsys.readouterr().out
-    assert "paused workflow .github/workflows/analytics.yml is disabled_manually — skipped." in out
-    assert "analytics.yml" in out and "gh workflow enable analytics.yml" in out
-    assert "::warning::.github/workflows/analytics.yml" not in out
+    assert "paused workflow .github/workflows/paused.yml is disabled_manually — skipped." in out
+    assert "paused.yml" in out and "gh workflow enable paused.yml" in out
+    assert "::warning::.github/workflows/paused.yml" not in out
+    assert "::warning::.github/workflows/analytics.yml was disabled_manually — re-enabling" in out
     assert "::warning::.github/workflows/crawl.yml was disabled_manually — re-enabling" in out
     assert "::warning::.github/workflows/tests.yml was disabled_inactivity — re-enabling" in out
     assert calls == [
+        ((["gh", "api", "-X", "PUT",
+           "repos/owner/repo/actions/workflows/analytics.yml/enable"],), {"check": True}),
         ((["gh", "api", "-X", "PUT",
            "repos/owner/repo/actions/workflows/crawl.yml/enable"],), {"check": True}),
         ((["gh", "api", "-X", "PUT",
@@ -78,8 +95,11 @@ def test_several_at_once(monkeypatch, tmp_path, capsys):
 
 
 def test_paused_only_logs_plain_notice_without_calling_gh(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(kw, "PAUSED_WORKFLOWS", {
+        "paused.yml": "Paused for test. Resume: gh workflow enable paused.yml.",
+    })
     source = tmp_path / "workflows.json"
-    source.write_text(json.dumps({"workflows": [wf("analytics.yml", "disabled_manually")]}),
+    source.write_text(json.dumps({"workflows": [wf("paused.yml", "disabled_manually")]}),
                       encoding="utf-8")
     monkeypatch.setattr(kw.subprocess, "run", lambda *args, **kwargs: (_ for _ in ()).throw(
         AssertionError("must not call gh")))
@@ -87,8 +107,8 @@ def test_paused_only_logs_plain_notice_without_calling_gh(monkeypatch, tmp_path,
     assert kw.main([str(source)]) == 0
 
     out = capsys.readouterr().out
-    assert out.startswith("paused workflow .github/workflows/analytics.yml is disabled_manually")
-    assert "gh workflow enable analytics.yml" in out
+    assert out.startswith("paused workflow .github/workflows/paused.yml is disabled_manually")
+    assert "gh workflow enable paused.yml" in out
     assert "::warning::" not in out
 
 
