@@ -562,6 +562,19 @@ def queued_subjects(outbox: Path, status: dict) -> set[str]:
     return queued
 
 
+def drop_used_subjects(rows: list[dict], used: set[str]) -> list[dict]:
+    """Keep one open package per subject: skip rows whose subject is already used."""
+    kept = []
+    for row in rows:
+        sid = str(row.get("subject_id") or "").strip()
+        if sid and sid in used:
+            continue
+        if sid:
+            used.add(sid)
+        kept.append(row)
+    return kept
+
+
 def load_history(path: Path | None) -> dict[str, dict]:
     latest: dict[str, dict] = {}
     if path is None or not Path(path).exists():
@@ -877,8 +890,9 @@ def run(args) -> dict:
 
     ua_rows = cand_order(ua_rows)
     un_rows = cand_order(un_rows)
-    service = service_pool(index, sent)
-    worship = worship_pool(index, sent)
+    recheck_used = {str(r["candidate_ref"]) for r in ua_rows + un_rows}
+    service = drop_used_subjects(service_pool(index, sent), set(recheck_used))
+    worship = drop_used_subjects(worship_pool(index, sent), set(recheck_used))
     reserved = len(ua_rows) + len(un_rows) + len(service) + len(worship)
 
     plan = plan_queue(churches, index, sent, sample, i123, osm, args.target, reserved)
@@ -887,6 +901,10 @@ def run(args) -> dict:
     plan["phases"] = [[x for x in phase if not recently_dispatched(x, history, args.recent_days)]
                       for phase in plan["phases"]]
     fb_items = [x for x in plan["fb"] if not recently_dispatched(x, history, args.recent_days)]
+    used = {str(it["church_id"]) for phase in plan["phases"] for it in phase}
+    used |= {str(it["church_id"]) for it in fb_items}
+    service = drop_used_subjects(service, used)
+    worship = drop_used_subjects(worship, used)
 
     summary = {
         "eligible_top20": plan["counts"]["top20_eligible"],
