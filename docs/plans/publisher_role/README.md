@@ -5,10 +5,14 @@ Owner decisions confirmed on 2026-11-06:
 - A `scope_status` or `display_tradition` write is a D-1 hit and is set aside
   row by row with reason `d1_write`, listed in `rows.json` as `d1_held`, and
   published only after approval by name; it no longer makes the entire run
-  pending. Phone-related evidence does **not** veto the gate; upstream
-  personal-phone withholding stays unchanged. This supersedes the original plan's
-  D-2 gate condition, not its display/privacy rules. Rows held by the Clear test
-  are set aside and fills from no label to `pending` pass; see
+  pending. A directory church's fill from no label to a visible label
+  (`in_scope`, `in_scope_labeled` or `pending`) stays routine in section E,
+  gets no `d1_write` reason and, except `pending`, counts towards the 200-row
+  limit; replacements, fills to a hiding label, every `display_tradition` write
+  and D-1 writes by new churches stay set aside. Phone-related evidence does
+  **not** veto the gate; upstream personal-phone withholding stays unchanged.
+  This supersedes the original plan's D-2 gate condition, not its display/privacy
+  rules. Rows held by the Clear test are set aside; see
   [plan §2](../crawler_visit_facts_plan.md).
 - `churches DELETE` is authorized to preserve existing inserted-row revert.
   This is table-level DELETE; it is not restricted by ACL to a particular run.

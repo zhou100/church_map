@@ -28,9 +28,11 @@ Write rules:
   * this command never hides a church visitors can see: such a row is set aside and
     counted. It needs the Clear test (scripts/publish_gate.py) and a person's
     approval by name (scripts/publish_approved.py --full-review-file).
-  * a D-1 write (`scope_status` replacement or `display_tradition` write, except a
-    fill from no label to `pending`) is likewise set aside and counted; it needs a
-    person's approval by name.
+  * a D-1 write (a `scope_status` replacement, a fill to a hiding label, or any
+    `display_tradition` write) is likewise set aside and counted; it needs a
+    person's approval by name. A directory church's fill from no label to a
+    visible label (including `pending`) stays routine in section E and is not
+    set aside here.
 
 This is an out-of-band script like scripts/migrate_data.py, so it uses psycopg
 directly; routers never do.
@@ -242,13 +244,16 @@ def build_plan(prod, churches: list[dict], new: list[dict]) -> list[dict]:
 
 
 def d1_held(entry: dict) -> bool:
-    """True when a direct publisher plan entry writes a D-1 field other than a fill
-    from no label to pending. Those rows need approval by name through the gate."""
+    """True when a direct publisher plan entry writes a D-1 field outside the
+    routine fills: pending or a directory church's fill to a visible label.
+    Those rows need approval by name through the gate."""
     for field, action, old, new in entry.get("changes") or []:
         if field not in ("scope_status", "display_tradition"):
             continue
         if (entry.get("kind") == "update" and field == "scope_status"
                 and action == "fill" and _blank(old) and new == "pending"):
+            continue
+        if scope_clear.is_directory_visible_fill(entry, (field, action, old, new)):
             continue
         return True
     return False

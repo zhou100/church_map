@@ -73,9 +73,13 @@ def _section(row: dict, run_reasons: set[str]) -> str:
         directory = row.get("subject") == str(row.get("church_id"))
         if fields == [("denomination", "replace")] and own == {"replace"} and not directory:
             return "D"
+        new_label = row["changes"][0][3]
+        new_label = new_label.strip() if isinstance(new_label, str) else new_label
         if fields == [("scope_status", "fill")] and not own and directory \
-                and row["changes"][0][3] in ("in_scope", "in_scope_labeled", "pending"):
-            return "E"  # a label that hides the church is never routine
+                and new_label in ("in_scope", "in_scope_labeled", "pending"):
+            # Visible-label fills are routine and have no d1_write reason; a label
+            # that hides the church is never routine.
+            return "E"
     return "full_review"
 
 
