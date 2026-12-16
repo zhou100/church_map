@@ -541,8 +541,25 @@ def _wp_from(stdout: str) -> str:
     return m.group(1) if m else ""
 
 
+def status_file() -> Path:
+    """The status registry in the private store, falling back to the older local
+    and Drive mirrors (same lookup as topup_queue.sh)."""
+    candidates = []
+    registry = os.environ.get("CHURCHMAP_REGISTRY_DIR")
+    if registry:
+        candidates.append(Path(registry) / "status.csv")
+    candidates.append(OUTBOX / "status.csv")
+    drive = os.environ.get("CHURCHMAP_DRIVE")
+    if drive:
+        candidates.append(Path(drive) / "status.csv")
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[0]
+
+
 def load_status() -> dict[str, dict]:
-    return {r.get("wp_id", ""): r for r in read_csv(OUTBOX / "status.csv")}
+    return {r.get("wp_id", ""): r for r in read_csv(status_file())}
 
 
 def queued_subjects(outbox: Path, status: dict) -> set[str]:
