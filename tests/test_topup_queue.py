@@ -144,3 +144,38 @@ def test_topup_falls_back_to_drive_status_when_registry_is_unset(tmp_path):
                             env_extra={"CHURCHMAP_REGISTRY_DIR": ""})
     assert calls == ["WP-0004"]
     assert "published 1 package(s), 6 row(s)" in proc.stdout
+
+
+def test_topup_defaults_to_newest_plan_and_logs_when_plan_is_used_up(tmp_path):
+    root, outbox, registry, drive = make_repo(tmp_path)
+    package(outbox, "WP-0003", 6)
+    write_csv(registry / "status.csv", ["wp_id", "state"], [])
+    old = outbox / "bulk-queue-2026-12-12-remaining" / "queue_plan.csv"
+    new = outbox / "bulk-queue-2026-12-16-remaining" / "queue_plan.csv"
+    write_csv(old, ["wp_id", "kind", "rows"], [
+        {"wp_id": "WP-0002", "kind": "verify", "rows": "5"},
+    ])
+    write_csv(new, ["wp_id", "kind", "rows"], [
+        {"wp_id": "WP-0003", "kind": "verify", "rows": "6"},
+    ])
+    proc, calls = run_topup(root, outbox, registry, drive, root / "ignored.csv",
+                            target=1000, env_extra={"MUSE_QUEUE_PLAN": ""})
+    assert calls == ["WP-0003"]
+    assert "bulk-queue-2026-12-16-remaining/queue_plan.csv" in proc.stdout
+    assert "plan used up" in proc.stdout
+    assert "open rows 6 < target 1000" in proc.stdout
+
+
+def test_topup_says_clearly_when_every_plan_entry_is_already_in_status(tmp_path):
+    root, outbox, registry, drive = make_repo(tmp_path)
+    write_csv(registry / "status.csv", ["wp_id", "state"], [
+        {"wp_id": "WP-0001", "state": "ingested"},
+    ])
+    plan = root / "plan.csv"
+    write_csv(plan, ["wp_id", "kind", "rows"], [
+        {"wp_id": "WP-0001", "kind": "verify", "rows": "100"},
+    ])
+    proc, calls = run_topup(root, outbox, registry, drive, plan, target=1000)
+    assert calls == []
+    assert "plan used up" in proc.stdout
+    assert "1 of 1 entries already in status" in proc.stdout

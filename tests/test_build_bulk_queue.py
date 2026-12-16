@@ -202,3 +202,44 @@ def test_load_status_falls_back_to_drive_when_registry_is_unset(tmp_path, monkey
     monkeypatch.setenv("CHURCHMAP_DRIVE", str(drive))
     monkeypatch.setattr(q, "OUTBOX", tmp_path / "empty-outbox")
     assert q.load_status()["WP-0009"]["state"] == "ingested"
+
+
+def test_facebook_second_pass_text_does_not_loop():
+    d = q._drive_sync_module()
+    texts = (q.FB_NOTE, q.why_for(make_item(1, tier="3_fb_lead")), d.FB_RECHECK_TASK)
+    for text in texts:
+        low = text.casefold()
+        assert "second pass" in low
+        assert "do not write" in low and "facebook lead" in low
+        assert "write `facebook lead` in notes and keep" not in low
+    assert "open" in d.FB_RECHECK_TASK.casefold() and "page" in d.FB_RECHECK_TASK.casefold()
+
+
+def test_facebook_second_pass_classification_uses_notes_or_known_page():
+    row = {"candidate_ref": "C1"}
+    assert q.is_facebook_second_pass(row, {}, {"C1": "Research note: facebook lead found."})
+    assert q.is_facebook_second_pass(row, {"facebook_page_url": "https://facebook.com/x"}, {})
+    assert q.is_facebook_second_pass(row, {"official_url": "https://www.facebook.com/x"}, {})
+    assert not q.is_facebook_second_pass(row, {"official_url": "https://example.org"}, {"C1": "no dates"})
+
+
+def test_twice_rechecked_without_new_only_excludes_unchanged_last_two(tmp_path):
+    outbox, returns = tmp_path / "outbox", tmp_path / "returns"
+    header = ["candidate_ref", "status"] + list(q.CANDIDATE_FACT_FIELDS)
+    for wp in ("WP-0001", "WP-0002"):
+        _write_csv(outbox / wp / "recheck_input.csv", header,
+                   [["C1"] + [""] * (len(header) - 1), ["C2"] + [""] * (len(header) - 1),
+                    ["C3"] + [""] * (len(header) - 1)] if wp == "WP-0001" else
+                   [["C1"] + [""] * (len(header) - 1), ["C2"] + [""] * (len(header) - 1)])
+    unchanged = ["C1", "unresolved"] + [""] * len(q.CANDIDATE_FACT_FIELDS)
+    changed = ["C2", "unresolved", "9 New St"] + [""] * (len(q.CANDIDATE_FACT_FIELDS) - 1)
+    _write_csv(returns / "new_candidates_WP0001.csv", header, [unchanged,
+               ["C2", "unresolved"] + [""] * len(q.CANDIDATE_FACT_FIELDS),
+               ["C3", "unresolved"] + [""] * len(q.CANDIDATE_FACT_FIELDS)])
+    _write_csv(returns / "new_candidates_WP0002.csv", header, [unchanged, changed,
+               ["C3", "unresolved"] + [""] * len(q.CANDIDATE_FACT_FIELDS)])
+    status = {"WP-0001": {"state": "ingested"}, "WP-0002": {"state": "ingested"}}
+    rows = [{"candidate_ref": "C1"}, {"candidate_ref": "C2"}, {"candidate_ref": "C3"}]
+    excluded, report = q.twice_rechecked_without_new(rows, status, outbox, [returns])
+    assert excluded == {"C1"}
+    assert report == {"excluded": 1, "all_rounds_nothing": 1}

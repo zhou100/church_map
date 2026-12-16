@@ -805,6 +805,46 @@ ACTIVITY_TASK = RECHECK_TASK.replace(
     "(the input shows our current values, without excerpts).",
     "(the input shows our current values, without excerpts). `status_source_url` in the input is the page that failed; cite a different one unless you are sure the quote is on it.")
 
+FB_RECHECK_INPUT_COLS = RECHECK_INPUT_COLS + ["previous_notes"]
+FB_RECHECK_TASK = """# {wp_id} — Facebook second pass: unresolved congregations ({title})
+
+**Rules:** `reference/BRIEF_v3.md` (v3.8) applies in full, **section A above all**. How to pick up and deliver: `README_FOR_MUSE.md`.
+
+## Why this package
+
+This is the **Facebook second pass**. These unresolved congregations have a known Facebook Page lead: `facebook_page_url` when present, or the Page named in `previous_notes`. Open that Page and decide. Do not write `facebook lead` in `notes` again: that only loops the row back to another pass. Inspect the Page's newest posts, events and About section, then record a dated activity finding or exactly what you checked.
+
+## What
+
+1. **Open the Page and decide activity:** read the newest posts, events and About section. If a post within the last 12 months shows the congregation meeting, write `status = active` with that dated Page post as `status_source_url` and copy a dated excerpt into `status_excerpt`; if the Page shows it closed, merged or moved away, keep `status = unresolved` and say so in `notes`. If the Page is gone, unreachable or has no post within 12 months, keep `status = unresolved`, include the A4 `activity checked:` line naming what you opened, and state the Page result. Never write `facebook lead` in `notes` again; this is already the second pass.
+2. **Fill facts from the Page:** add what the Page itself states for the street address where it meets (`address_is_worship_location`), office phone, service times and languages, and children's program, each with its own source URL and verbatim excerpt. Do not infer a fact the Page does not state.
+3. **Keep what was right:** re-cite every fact you keep, with its own source URL and a verbatim excerpt (the input shows our current values, without excerpts). Blank a fact only if its source no longer states it, and say so in `notes`.
+
+## Input
+
+| File | Rows | sha256 |
+|---|---:|---|
+| `outbox/{wp_id}/recheck_input.csv` | {n} | `{sha}` |
+
+`previous_notes` is the earlier research note that pointed to a Facebook Page lead; `facebook_page_url` is the known Page when populated; `origin_task` is the package that first reported the candidate, for reference only.
+
+## Output (in `returns/{wp_id}/`)
+
+| File | Contents |
+|---|---|
+| `new_candidates.csv` | `new_candidates_TEMPLATE_v3.csv` columns; **exactly one row per input `candidate_ref`, with the `candidate_ref` unchanged**; `task = {task}`; no other rows |
+| `run_log.md` | D9 manifest; counts (now active, still unresolved, facts added by group, Facebook Pages opened); blocked sites; hard rows |
+| `DONE.md` | written last; see `README_FOR_MUSE.md` |
+
+## Check before delivering
+
+```bash
+python3 reference/validate_returns.py ALL - returns/{wp_id}/new_candidates.csv
+```
+
+Zero `ERROR` lines is required. We also check that every input `candidate_ref` has exactly one row and that there are no others.
+"""
+
 
 def recheck_rows(seeds: Path, tasks: set[str] | None = None, unverified_active: bool = False) -> list[dict]:
     """Unresolved new congregations (the dbt rule: no duplicate, no possible match), the
