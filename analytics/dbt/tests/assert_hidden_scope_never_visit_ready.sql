@@ -5,3 +5,7 @@
 select church_id
 from {{ ref('int_location_readiness') }}
 where visit_ready and not is_in_scope
+union all
+select church_id
+from {{ ref('int_published_candidate_readiness') }}
+where visit_ready and not is_in_scope

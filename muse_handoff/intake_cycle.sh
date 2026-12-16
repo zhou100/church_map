@@ -466,6 +466,49 @@ if [[ -z ${CHURCHMAP_RECEIPT:-} ]]; then
     chmod 600 "$receipt" 2>/dev/null || true
 fi
 
+# --- 3b. upload private research inputs snapshot to R2 ---------------------
+# Keeps the weekly cloud analytics job on current research data without manual
+# run-id / hash updates. Only runs when R2_* credentials and R2_PRIVATE_CONFIRMED
+# are configured; uploads at most once every 20 hours (judged by latest.json's
+# created_at), skips unchanged blobs, and enforces a 20-minute wall-clock limit
+# so a slow upload cannot hold the intake lock. Any failure or timeout is logged
+# and never interrupts local publishing or leaves an incomplete pointer in R2.
+step r2_inputs "uploading private research inputs to R2"
+if [[ -n ${R2_ACCOUNT_ID:-} && -n ${R2_ACCESS_KEY_ID:-} \
+        && -n ${R2_SECRET_ACCESS_KEY:-} && -n ${R2_BUCKET:-} \
+        && ${R2_PRIVATE_CONFIRMED:-} == true ]]; then
+    full_revision="$("$GIT_BIN" -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
+    if [[ $full_revision =~ ^[0-9a-f]{40}$ ]]; then
+        mkdir -p "$PRIVATE/inputs" 2>/dev/null || true
+        chmod 700 "$PRIVATE/inputs" 2>/dev/null || true
+        r2_receipt="$PRIVATE/inputs/snapshot-$(date -u +%Y%m%dT%H%M%SZ)-$$.json"
+        r2_min_age="${CHURCHMAP_R2_INPUTS_MIN_AGE_HOURS:-20}"
+        r2_timeout="${CHURCHMAP_R2_INPUTS_TIMEOUT:-1200}"
+        if [[ ! $r2_timeout =~ ^[1-9][0-9]*$ ]]; then
+            r2_timeout=1200
+        fi
+        r2_args=(-m analytics.scripts.private_inputs publish-inputs
+            --root "$REPO" --revision "$full_revision" --receipt "$r2_receipt"
+            --min-age-hours "$r2_min_age")
+        if [[ -n ${CHURCHMAP_REGISTRY_DIR:-} ]]; then
+            r2_args+=(--registry-dir "$CHURCHMAP_REGISTRY_DIR")
+        fi
+        r2_rc=0
+        r2_out="$(churchmap_run_timeout "$r2_timeout" "$PY" "${r2_args[@]}" 2>>"$LOG")" || r2_rc=$?
+        if ((r2_rc == 0)); then
+            log "r2_inputs: $r2_out"
+        elif ((r2_rc == 124)); then
+            log "r2_inputs: upload timed out after ${r2_timeout}s; continuing intake"
+        else
+            log "r2_inputs: upload failed (rc=$r2_rc); continuing intake"
+        fi
+    else
+        log "r2_inputs: skipped (could not resolve 40-char git revision)"
+    fi
+else
+    log "r2_inputs: skipped (R2_* or R2_PRIVATE_CONFIRMED not set)"
+fi
+
 # --- 4-5. read-only publication gate, then routine sections ----------------
 approved=0
 written=0

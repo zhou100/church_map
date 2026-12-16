@@ -12,9 +12,12 @@ with directory as (
 ),
 new_congregations as (
     -- Match-set-aside candidates are duplicates, not new congregations.
+    -- ready counts only published new congregations that meet the same
+    -- visit_ready rules as directory churches (never unpublished candidates).
     select c.candidate_id, 'new_congregation', c.city, c.service_languages, c.verified_active,
-           c.service_displayable, c.kids_displayable, c.profile_ready
+           c.service_displayable, c.kids_displayable, coalesce(p.visit_ready, false) as ready
     from {{ ref('int_candidate_readiness') }} c
+    left join {{ ref('int_published_candidate_readiness') }} p using (candidate_id)
     where c.is_new_congregation and c.service_languages is not null
       and not exists (
           select 1
@@ -36,8 +39,7 @@ select
     count(*) filter (where service_displayable)      as with_shown_service_times,
     count(*) filter (where kids_displayable)         as with_shown_kids_program,
     count(*) filter (where ready)                    as ready,
-    -- ready = visit_ready (directory) or profile_ready (new congregations); both
-    -- follow the same coverage switch (#145).
+    -- ready = visit_ready for both directory churches and published new congregations.
     '{{ var("visit_ready_coverage") }}'::text        as visit_ready_coverage
 from exploded
 where language <> ''

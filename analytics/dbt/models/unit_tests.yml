@@ -480,3 +480,116 @@ unit_tests:
       rows:
         - {church_id: 1, is_in_scope: false, address_displayable: true, visit_ready: false}
         - {church_id: 2, is_in_scope: true, address_displayable: true, visit_ready: true}
+
+  - name: visit_ready_excludes_pins_more_than_1000m_off
+    description: >
+      A church whose usable Census pin is more than 1,000 m from its current pin is
+      not visit ready, in every state. At 1,000 m or with no usable Census pin,
+      existing readiness rules apply unchanged.
+    model: int_location_readiness
+    overrides:
+      vars:
+        visit_ready_coverage: national
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 2, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 3, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 4, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: Reno, state: NV, coords_ok: true}
+          - {church_id: 5, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: Reno, state: NV, coords_ok: true}
+      - input: ref('int_scope')
+        rows:
+          - {church_id: 1, scope_status: in_scope}
+          - {church_id: 2, scope_status: in_scope}
+          - {church_id: 3, scope_status: in_scope}
+          - {church_id: 4, scope_status: in_scope}
+          - {church_id: 5, scope_status: in_scope}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 2, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 3, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 4, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '775-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 5, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, address_source_type: own_site, phone: '775-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: phone, is_verified: true}
+      - input: ref('fact_holds')
+        format: sql
+        rows: "select null::bigint as church_id, null::text as field, null::text as reason where false"
+      - input: ref('int_coordinate_clusters')
+        format: sql
+        rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
+      - input: ref('int_geocodes')
+        rows:
+          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.0}
+          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.1}
+          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 39.53, longitude: -119.81, distance_from_current_pin_m: 1500.0}
+          - {subject_type: church, subject_id: '5', geocode_status: ok, pin_usable: false, latitude: 39.53, longitude: -119.81, distance_from_current_pin_m: 5000.0}
+    expect:
+      rows:
+        - {church_id: 1, visit_ready: true}
+        - {church_id: 2, visit_ready: true}
+        - {church_id: 3, visit_ready: false}
+        - {church_id: 4, visit_ready: false}
+        - {church_id: 5, visit_ready: true}
+
+  - name: published_new_congregations_visit_ready_rules
+    description: >
+      Published new congregations count as visit ready only when they are not
+      duplicates (present in mart_new_congregations), map_ready, have valid
+      published US coordinates, and sit within 1,000 m of their Census pin.
+    model: int_published_candidate_readiness
+    overrides:
+      vars:
+        visit_ready_coverage: national
+    given:
+      - input: ref('stg_published_candidates')
+        rows:
+          - {church_id: 101, candidate_id: C-OK, published_name: Grace, published_street: 100 Main St, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, coords_ok: true, denomination: Baptist}
+          - {church_id: 102, candidate_id: C-FAR, published_name: Far Pin, published_street: 200 Main St, city: Austin, state: TX, latitude: 30.2672, longitude: -97.7431, coords_ok: true, denomination: Baptist}
+          - {church_id: 103, candidate_id: C-DUP, published_name: Dup, published_street: 300 Main St, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, coords_ok: true, denomination: Baptist}
+          - {church_id: 104, candidate_id: C-NOTREADY, published_name: Not Ready, published_street: 400 Main St, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, coords_ok: true, denomination: Baptist}
+          - {church_id: 105, candidate_id: C-BADCOORD, published_name: Bad Coord, published_street: 500 Main St, city: San Jose, state: CA, latitude: 0.0, longitude: 0.0, coords_ok: false, denomination: Baptist}
+          - {church_id: 106, candidate_id: C-OOS, published_name: OOS, published_street: 600 Main St, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, coords_ok: true, denomination: Unitarian Universalist}
+      - input: ref('int_candidate_readiness')
+        rows:
+          - {candidate_id: C-OK, denomination_stated: Baptist, verified_active: true, address_displayable: true, kids_displayable: false}
+          - {candidate_id: C-FAR, denomination_stated: Baptist, verified_active: true, address_displayable: true, kids_displayable: false}
+          - {candidate_id: C-DUP, denomination_stated: Baptist, verified_active: true, address_displayable: true, kids_displayable: false}
+          - {candidate_id: C-NOTREADY, denomination_stated: Baptist, verified_active: true, address_displayable: true, kids_displayable: false}
+          - {candidate_id: C-BADCOORD, denomination_stated: Baptist, verified_active: true, address_displayable: true, kids_displayable: false}
+          - {candidate_id: C-OOS, denomination_stated: Unitarian Universalist, verified_active: true, address_displayable: true, kids_displayable: false}
+      - input: ref('mart_new_congregations')
+        rows:
+          - {candidate_id: C-OK, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, map_ready: true}
+          - {candidate_id: C-FAR, city: Austin, state: TX, latitude: 30.2850, longitude: -97.7431, map_ready: true}
+          - {candidate_id: C-NOTREADY, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, map_ready: false}
+          - {candidate_id: C-BADCOORD, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, map_ready: true}
+          - {candidate_id: C-OOS, city: San Jose, state: CA, latitude: 37.3382, longitude: -121.8863, map_ready: true}
+      - input: ref('denomination_scope')
+        rows:
+          - {denomination_key: unitarian universalist, scope_status: out_of_scope}
+    expect:
+      rows:
+        - {church_id: 101, is_in_scope: true, visit_ready: true}
+        - {church_id: 102, is_in_scope: true, visit_ready: false}
+        - {church_id: 103, is_in_scope: false, visit_ready: false}
+        - {church_id: 104, is_in_scope: true, visit_ready: false}
+        - {church_id: 105, is_in_scope: true, visit_ready: false}
+        - {church_id: 106, is_in_scope: false, visit_ready: false}

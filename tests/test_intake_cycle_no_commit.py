@@ -62,6 +62,17 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
         "  *publish_gate*|*publish_approved*)\n"
         '    echo "PUBLISH $*" >> "$ORDER_LOG"\n'
         "    exit 0 ;;\n"
+        "  *private_inputs*publish-inputs*)\n"
+        '    echo "PUBLISH_INPUTS $*" >> "$ORDER_LOG"\n'
+        '    if [[ -n ${R2_UPLOAD_SLEEP:-} ]]; then\n'
+        '        sleep "$R2_UPLOAD_SLEEP"\n'
+        "    fi\n"
+        '    if [[ ${R2_UPLOAD_FAIL:-0} == 1 ]]; then\n'
+        "        echo '{\"step\":\"private_inputs_publish_inputs\",\"status\":\"failed\"}'\n"
+        "        exit 1\n"
+        "    fi\n"
+        "    echo '{\"step\":\"private_inputs_publish_inputs\",\"status\":\"ok\",\"action\":\"uploaded\",\"files\":5,\"bytes\":100}'\n"
+        "    exit 0 ;;\n"
         "esac\n"
         "exit 0\n",
     )
@@ -98,7 +109,9 @@ def _run_cycle(tmp_path: Path, repo: Path, pgbin: Path, *, git_log=None, env_ext
     sock = tmp_path / "pgsock"
     sock.mkdir(exist_ok=True)
     env = dict(os.environ)
-    for key in ("PUBLISH_DATABASE_URL", "BACKEND_URL", "CHURCHMAP_RCLONE_REMOTE"):
+    for key in ("PUBLISH_DATABASE_URL", "BACKEND_URL", "CHURCHMAP_RCLONE_REMOTE",
+                "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY",
+                "R2_BUCKET", "R2_PRIVATE_CONFIRMED"):
         env.pop(key, None)
     env.update(
         {
@@ -123,7 +136,8 @@ def _run_cycle(tmp_path: Path, repo: Path, pgbin: Path, *, git_log=None, env_ext
             fake_git,
             "#!/usr/bin/env bash\n"
             f'printf "%s\\n" "$*" >> "{git_log}"\n'
-            'if [[ ${1:-} == "-C" && ${3:-} == "rev-parse" ]]; then echo abc1234; exit 0; fi\n'
+            'if [[ ${1:-} == "-C" && ${3:-} == "rev-parse" && ${4:-} == "--short" ]]; then echo abc1234; exit 0; fi\n'
+            'if [[ ${1:-} == "-C" && ${3:-} == "rev-parse" && ${4:-} == "HEAD" ]]; then echo 0123456789abcdef0123456789abcdef01234567; exit 0; fi\n'
             "exit 1\n",
         )
         env["CHURCHMAP_GIT"] = str(fake_git)
@@ -186,3 +200,39 @@ def test_a_seed_guard_stop_stops_dbt_and_publishing(tmp_path):
     summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
     assert summary.split(",")[1] == "dbt-failed"
     assert summary.split(",")[-1] == "seeds-failed"
+
+
+def test_cycle_uploads_r2_inputs_when_configured_and_continues_on_upload_failure(tmp_path):
+    repo, pgbin, order_log = _stage_repo(tmp_path, seeds=True, check_seeds=True)
+    git_log = tmp_path / "git.log"
+    r2_env = {
+        "R2_ACCOUNT_ID": "acct",
+        "R2_ACCESS_KEY_ID": "key",
+        "R2_SECRET_ACCESS_KEY": "sec",
+        "R2_BUCKET": "bkt",
+        "R2_PRIVATE_CONFIRMED": "true",
+    }
+
+    proc = _run_cycle(tmp_path, repo, pgbin, git_log=git_log, env_extra=r2_env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    order = order_log.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("PUBLISH_INPUTS ") and "--registry-dir" in line
+               and "--min-age-hours 20" in line for line in order)
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert '"action":"uploaded"' in log
+
+    # A transient R2 upload failure logs and does not abort the intake cycle.
+    proc2 = _run_cycle(tmp_path, repo, pgbin, git_log=git_log,
+                       env_extra={**r2_env, "R2_UPLOAD_FAIL": "1"})
+    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+    log2 = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "r2_inputs: upload failed" in log2
+
+    # A slow upload is cut off at the timeout so it cannot hold the intake lock.
+    proc3 = _run_cycle(tmp_path, repo, pgbin, git_log=git_log,
+                       env_extra={**r2_env, "R2_UPLOAD_SLEEP": "15",
+                                  "CHURCHMAP_R2_INPUTS_TIMEOUT": "1"})
+    assert proc3.returncode == 0, proc3.stdout + proc3.stderr
+    log3 = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "r2_inputs: upload timed out after 1s; continuing intake" in log3
+    assert "done: pulled=0 ingested=0 open=0 approved=0 written=0" in log3

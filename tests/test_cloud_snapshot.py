@@ -318,7 +318,7 @@ def test_dbt_options_and_private_logs(monkeypatch,tmp_path,returncode,status):
         assert cmd[1:4]==['-m','dbt.cli.main','build']
         assert cmd[cmd.index('--target')+1]=='job'
         assert json.loads(cmd[cmd.index('--vars')+1])=={'as_of_date':'2026-11-04',
-                                                        'visit_ready_coverage':'california_only'}
+                                                        'visit_ready_coverage':'national'}
         assert kwargs['timeout']==900
         assert 'R2_SECRET_ACCESS_KEY' not in kwargs['env']
         kwargs['stdout'].write('PRIVATE DBT DETAILS')
@@ -338,7 +338,7 @@ def test_coverage_switch_is_named_and_reaches_dbt(monkeypatch,tmp_path):
     monkeypatch.setenv('VISIT_READY_COVERAGE','global')
     with pytest.raises(s.GateError,match='invalid_visit_ready_coverage'):
         d.run_build('postgresql://job@localhost/churchmap_run_abcdef12',tmp_path,'2026-11-04')
-    monkeypatch.setenv('VISIT_READY_COVERAGE','national')
+    monkeypatch.setenv('VISIT_READY_COVERAGE','california_only')
     seen={}
     def run(cmd,**kwargs):
         seen.update(json.loads(cmd[cmd.index('--vars')+1]))
@@ -347,7 +347,7 @@ def test_coverage_switch_is_named_and_reaches_dbt(monkeypatch,tmp_path):
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(d.subprocess,'run',run)
     d.run_build('postgresql://job@localhost/churchmap_run_abcdef12',tmp_path,'2026-11-04')
-    assert seen=={'as_of_date':'2026-11-04','visit_ready_coverage':'national'}
+    assert seen=={'as_of_date':'2026-11-04','visit_ready_coverage':'california_only'}
 
 
 @pytest.mark.parametrize('failure', [False,True])

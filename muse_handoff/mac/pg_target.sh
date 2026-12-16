@@ -61,24 +61,43 @@ churchmap_run_timeout() {
     local seconds=$1
     shift
     if command -v timeout >/dev/null 2>&1; then
-        timeout "$seconds" "$@"
+        timeout -k 5 "$seconds" "$@"
         return $?
     fi
     if command -v gtimeout >/dev/null 2>&1; then
-        gtimeout "$seconds" "$@"
+        gtimeout -k 5 "$seconds" "$@"
         return $?
     fi
-    # macOS ships no timeout(1). The watchdog subshell sends the signal and
-    # wait(1) reports the child's status; map 143 (SIGTERM) to 124 (timeout).
-    local pid watcher rc
+    # macOS ships no timeout(1). The watchdog subshell closes stdio so it never
+    # blocks command substitutions, traps TERM to stop sleep immediately, and
+    # escalates TERM -> KILL if the child ignores SIGTERM.
+    local pid watcher rc marker
+    marker="$(mktemp "${TMPDIR:-/tmp}/churchmap-timeout.XXXXXX")"
     "$@" &
     pid=$!
-    ( sleep "$seconds"; kill -TERM "$pid" 2>/dev/null ) &
+    (
+        spid=""
+        trap '[[ -n $spid ]] && kill -TERM "$spid" 2>/dev/null; exit 0' TERM INT
+        sleep "$seconds" &
+        spid=$!
+        wait "$spid"
+        printf '1\n' >"$marker" 2>/dev/null || true
+        kill -TERM "$pid" 2>/dev/null || true
+        sleep 5 &
+        spid=$!
+        wait "$spid"
+        kill -KILL "$pid" 2>/dev/null || true
+    ) </dev/null >/dev/null 2>&1 &
     watcher=$!
     wait "$pid"
     rc=$?
-    kill -TERM "$watcher" 2>/dev/null
-    wait "$watcher" 2>/dev/null
+    kill -TERM "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+    if [[ -s $marker ]]; then
+        rm -f "$marker"
+        return 124
+    fi
+    rm -f "$marker"
     if ((rc == 143)); then
         return 124
     fi

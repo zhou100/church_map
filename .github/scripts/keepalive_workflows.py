@@ -15,14 +15,7 @@ import subprocess
 import sys
 
 
-PAUSED_WORKFLOWS = {
-    "analytics.yml": (
-        "Owner paused the weekly analytics job on 2026-12-15 (#212) so the "
-        "public visit-ready count stays as it is. Resume: remove analytics.yml "
-        "from PAUSED_WORKFLOWS in .github/scripts/keepalive_workflows.py and "
-        "run `gh workflow enable analytics.yml`."
-    ),
-}
+PAUSED_WORKFLOWS = {}
 
 
 def select_workflows(workflows, paused=None):

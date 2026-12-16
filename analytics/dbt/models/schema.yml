@@ -170,6 +170,24 @@ models:
           - accepted_values:
               values: ['california_only', 'national']
 
+  - name: int_published_candidate_readiness
+    description: >
+      One row per congregation already published on the site from Muse
+      (stg_published_candidates). Applies the same visit_ready conditions as
+      int_location_readiness (including the 1,000 m pin-distance cap and
+      visit_ready_coverage switch) and excludes duplicates matched in
+      mart_new_congregation_directory_matches.
+    columns:
+      - name: church_id
+        tests: [unique, not_null]
+      - name: candidate_id
+        tests: [unique, not_null]
+      - name: visit_ready_coverage
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['california_only', 'national']
+
   - name: dim_church
     description: One row per church with display-ready, rule-filtered attributes.
     columns:

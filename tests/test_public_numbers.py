@@ -49,9 +49,9 @@ def record(**receipt):
     return pn.build_record({**RECEIPT, **receipt}, FUNNEL, CITY, LANGS, load_metros(), now=NOW)
 
 
-def test_record_is_counts_only_and_labelled_california_only():
+def test_record_is_counts_only_and_labelled_national():
     r = record()
-    assert r["visit_ready_coverage"] == "california_only"
+    assert r["visit_ready_coverage"] == "national"
     assert r["snapshot_taken_at"] == RECEIPT["taken_at"] and r["run_id"] == RUN
     national = next(x for x in r["funnel"] if x["geo_scope"] == "national")
     assert national == {"geo_scope": "national", "records": 134987, "in_scope": 120000,
@@ -63,10 +63,10 @@ def test_record_is_counts_only_and_labelled_california_only():
     assert "http" not in text and "seed_sha256" not in text and "identity" not in text
 
 
-def test_national_switch_labels_the_record_national(monkeypatch):
-    monkeypatch.setenv("VISIT_READY_COVERAGE", "national")
+def test_california_only_switch_labels_the_record_california_only(monkeypatch):
+    monkeypatch.setenv("VISIT_READY_COVERAGE", "california_only")
     r = record()
-    assert r["visit_ready_coverage"] == "national"
+    assert r["visit_ready_coverage"] == "california_only"
     assert schema.validate(r) is r
 
 
@@ -218,7 +218,7 @@ def test_coverage_serves_the_validated_record_from_cache(monkeypatch):
     stats_mod = _endpoint(monkeypatch, read)
     first = asyncio.run(stats_mod.coverage())
     assert asyncio.run(stats_mod.coverage()) == first and calls["n"] == 1
-    assert first["visit_ready_coverage"] == "california_only"
+    assert first["visit_ready_coverage"] == "national"
     # last week's figure sits beside the record; the record itself is unchanged
     assert first["previous_week"] == {"status": "none"}
     assert schema.validate({k: v for k, v in first.items() if k != "previous_week"})
@@ -266,11 +266,12 @@ def test_coverage_reads_the_latest_key(monkeypatch):
 
 # --- change since last week (#125) ---------------------------------------------
 
-def _run(run_id, taken, visit_ready=103):
+def _run(run_id, taken, visit_ready=103, coverage="national"):
     funnel = [(scope, *counts[:-1], visit_ready if scope == "national" else counts[-1])
               for scope, *counts in FUNNEL]
-    return pn.build_record({**RECEIPT, "run_id": run_id, "taken_at": taken,
-                            "as_of_date": taken[:10]}, funnel, CITY, LANGS, load_metros(), now=NOW)
+    rec = pn.build_record({**RECEIPT, "run_id": run_id, "taken_at": taken,
+                           "as_of_date": taken[:10]}, funnel, CITY, LANGS, load_metros(), now=NOW)
+    return schema.validate({**rec, "visit_ready_coverage": coverage})
 
 
 LATEST = _run("a" * 32, "2026-12-14T11:30:00+00:00", visit_ready=110)
@@ -283,7 +284,24 @@ def test_previous_week_takes_the_newest_run_six_to_thirteen_days_back():
                _run("e" * 32, "2026-11-20T11:00:00+00:00", 50)]    # 24 days: too old
     prev = schema.previous_week(LATEST, earlier)
     assert prev == {"status": "found", "run_id": "b" * 32, "as_of_date": "2026-12-07",
-                    "snapshot_taken_at": "2026-12-07T11:00:00+00:00", "visit_ready": 100}
+                    "snapshot_taken_at": "2026-12-07T11:00:00+00:00", "visit_ready": 100,
+                    "visit_ready_coverage": "national"}
+
+
+def test_previous_week_reports_coverage_changed_instead_of_growth():
+    ca_only = _run("b" * 32, "2026-12-07T11:00:00+00:00", 105, coverage="california_only")
+    national_now = _run("a" * 32, "2026-12-14T11:30:00+00:00", 5953, coverage="national")
+    prev = schema.previous_week(national_now, [ca_only])
+    assert prev == {"status": "coverage_changed", "run_id": "b" * 32,
+                    "as_of_date": "2026-12-07",
+                    "snapshot_taken_at": "2026-12-07T11:00:00+00:00",
+                    "visit_ready_coverage": "california_only"}
+    assert "visit_ready" not in prev
+    # Once a national run exists in the window alongside an older CA-only run,
+    # the same-coverage run wins.
+    nat_earlier = _run("c" * 32, "2026-12-06T11:00:00+00:00", 5900, coverage="national")
+    prev2 = schema.previous_week(national_now, [ca_only, nat_earlier])
+    assert prev2["status"] == "found" and prev2["visit_ready"] == 5900
 
 
 def test_previous_week_is_none_without_a_run_in_the_window():
