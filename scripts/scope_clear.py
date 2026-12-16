@@ -80,6 +80,24 @@ def hides_visible(entry):
         for field, _, old, new in entry.get("changes") or [])
 
 
+def is_directory_visible_fill(entry, change):
+    """True for a directory church's fill from no label to a visible label.
+
+    These fills keep the church visible and stay in routine section E; they are
+    not D-1 set-asides. Replacing an existing label, filling a hiding label and
+    every display_tradition write are still set aside."""
+    field, action, old, new = change
+    new_label = label(new)
+    return (entry.get("kind") == "update"
+            and entry.get("church_id") is not None
+            and str(entry.get("subject")) == str(entry.get("church_id"))
+            and field == "scope_status"
+            and action == "fill"
+            and not label(old)
+            and bool(new_label)
+            and new_label in VISIBLE_SCOPE)
+
+
 def settled_status(value):
     return str(value or "").strip().casefold() in SETTLED_STATUSES
 

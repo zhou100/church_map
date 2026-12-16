@@ -3,9 +3,11 @@
 Every result is kept in a ledger keyed by (geo_id, street, city, state, zip). A row
 whose exact address already has a result reuses it (Census runs, reviews); a new row
 or a corrected address is submitted in Census batches of at most 10,000 rows. A
-failed batch is recorded row by row with a retry count and never aborts the run;
-finished batches stay in the ledger. Rows whose batch fails repeatedly are set aside
-after three attempts. A separate high safety cap refuses a runaway pending set.
+failed batch request or a row-level error is recorded and never aborts the run;
+finished batches stay in the ledger. A whole-batch failure (network, HTTP, timeout)
+leaves its rows pending for the next cycle and does not count towards the three
+row-level attempts. A row that itself fails repeatedly is set aside after three
+attempts. A separate high safety cap refuses a runaway pending set.
 Never changes addresses or writes a database other than reading the analytics sidecar.
 
   python analytics/scripts/geocode_incremental.py            # report what is pending
@@ -52,6 +54,7 @@ MAX_PENDING_ROWS = 50_000
 MAX_BATCH_RETRIES = 3
 BATCH_ERROR_SOURCE = "batch_error"
 BATCH_ERROR_MATCH_TYPE = "Batch_Error"
+ROW_ERROR_MATCH_TYPE = "Row_Error"
 LEDGER_COLS = ["geo_id", *ADDRESS, *FIELDS[1:], "source", "retry_count"]
 DEFAULT_URL = "postgresql://analytics@localhost:5433/churchmap_analytics"
 # docs/plans/geocode_and_publish_plan.md, appendix: every verified address that needs a pin.
@@ -123,11 +126,20 @@ def bound_input() -> Path | None:
 
 
 def normalize_ledger(rows: list[dict]) -> list[dict]:
-    """Old ledgers predate retry_count; read a missing count as zero."""
+    """Read old ledgers: missing retry_count is zero; old batch-error rows are reset.
+
+    The previous version counted whole-batch failures against the same three
+    attempts as row errors. Those rows stay pending indefinitely now, so reset
+    their retry counts; row-level errors from that version become Row_Error."""
     out = []
     for row in rows:
         entry = dict(row)
         entry["retry_count"] = str(entry.get("retry_count") or "0")
+        if entry.get("match_type") == BATCH_ERROR_MATCH_TYPE:
+            if entry.get("source") != BATCH_ERROR_SOURCE:
+                entry["match_type"] = ROW_ERROR_MATCH_TYPE
+            elif retry_count(entry):
+                entry["retry_count"] = "0"
         out.append(entry)
     return out
 
@@ -140,26 +152,46 @@ def retry_count(entry: dict | None) -> int:
 
 
 def retryable(entry: dict | None) -> bool:
-    """A failed batch row that has not reached its retry ceiling."""
-    return (bool(entry) and entry.get("status") == "failed"
-            and entry.get("match_type") == BATCH_ERROR_MATCH_TYPE
+    """A failed row that can be retried next cycle.
+
+    Whole-batch failures never consume the row's three attempts: they stay pending
+    until a request succeeds. Only a row-level error is limited to three attempts."""
+    if not entry or entry.get("status") != "failed":
+        return False
+    if entry.get("match_type") == BATCH_ERROR_MATCH_TYPE:
+        return True
+    return (entry.get("match_type") == ROW_ERROR_MATCH_TYPE
             and retry_count(entry) < MAX_BATCH_RETRIES)
 
 
-def failure_entry(row: dict, error: str, attempt: int, source: str = BATCH_ERROR_SOURCE) -> dict:
+def failure_entry(row: dict, error: str, *, match_type: str, source: str, attempt: int = 0,
+                  detail: str = "") -> dict:
     note = " ".join(str(error).split())
     if len(note) > 400:
         note = note[:397] + "..."
-    suffix = "; set aside" if attempt >= MAX_BATCH_RETRIES else ""
+    ending = (f" (attempt {attempt}/{MAX_BATCH_RETRIES}"
+              + ("; set aside)." if attempt >= MAX_BATCH_RETRIES else ").")
+              if attempt else
+              " (stays pending for next cycle; batch failure does not count towards row retries).")
+    label = detail or ("Census row failed" if match_type == ROW_ERROR_MATCH_TYPE else "Census batch failed")
     entry = {k: "" for k in FIELDS}
     entry.update({
-        "geo_id": row["geo_id"], "status": "failed", "match_type": BATCH_ERROR_MATCH_TYPE,
+        "geo_id": row["geo_id"], "status": "failed", "match_type": match_type,
         "geocoder": "census", "benchmark": BENCHMARK, "geocoded_at": "",
-        "notes": f"Census batch failed: {note} (attempt {attempt}/{MAX_BATCH_RETRIES}{suffix}).",
+        "notes": f"{label}: {note}{ending}",
     })
     entry.update({k: row[k] for k in ADDRESS})
     entry.update({"source": source, "retry_count": str(attempt)})
     return entry
+
+
+def batch_failure_entry(row: dict, error: str) -> dict:
+    return failure_entry(row, error, match_type=BATCH_ERROR_MATCH_TYPE,
+                         source=BATCH_ERROR_SOURCE, attempt=0)
+
+
+def row_failure_entry(row: dict, raw_name: str, error: str, attempt: int) -> dict:
+    return failure_entry(row, error, match_type=ROW_ERROR_MATCH_TYPE, source=raw_name, attempt=attempt)
 
 
 def publish(output: list[dict], receipt: dict) -> None:
@@ -403,9 +435,8 @@ def main() -> int:
                                  "retry_count": "0"}
                     except Exception as exc:
                         previous = known.get(key(row))
-                        attempt = min((retry_count(previous) if previous else 0) + 1, MAX_BATCH_RETRIES)
-                        entry = failure_entry(row, f"{type(exc).__name__}: {exc}", attempt,
-                                              source=raw_path.name)
+                        attempt = min(retry_count(previous) + 1, MAX_BATCH_RETRIES)
+                        entry = row_failure_entry(row, raw_path.name, f"{type(exc).__name__}: {exc}", attempt)
                         failed_rows += 1
                         batch_failed_rows += 1
                     upsert(entry)
@@ -421,8 +452,11 @@ def main() -> int:
                 ids = []
                 for row in chunk:
                     previous = known.get(key(row))
-                    attempt = min((retry_count(previous) if previous else 0) + 1, MAX_BATCH_RETRIES)
-                    upsert(failure_entry(row, error, attempt))
+                    if previous and previous.get("match_type") == ROW_ERROR_MATCH_TYPE and retryable(previous):
+                        entry = previous
+                    else:
+                        entry = batch_failure_entry(row, error)
+                    upsert(entry)
                     failed_rows += 1
                     ids.append(row["geo_id"])
                     failed_batch_ids.add(row["geo_id"])
@@ -445,7 +479,7 @@ def main() -> int:
     publish(output, {"input_sha256": digest, "input_file": input_path.name, "rows": len(rows),
                      "ledger_sha256": sha256(LEDGER),
                      "new_request_ids": sorted(r["geo_id"] for r in pending),
-                     "batch": batch, "batches": batches,
+                     "batch": batch, "batches": batches, "failed_batches": failed_batches,
                      "sources": dict(collections.Counter(known[key(r)]["source"] for r in rows))})
 
     by_id = {r["geo_id"]: r for r in rows}
@@ -457,7 +491,8 @@ def main() -> int:
                       f"{batch['metadata']['request_seconds']} s).")
         else:
             detail = (f" ({len(batches)} Census batches: {len(batches) - failed_batches} ok, "
-                      f"{failed_batches} failed; {failed_rows} rows set aside with retry count).")
+                      f"{failed_batches} failed; {failed_rows} failed rows recorded; "
+                      "failed batch rows stay pending for the next cycle).")
         batch_line = (f"- Reused from the ledger: {len(rows) - len(new) - len(failed_batch_ids)}. "
                       f"New Census results: {len(new)} rows{detail}")
     else:

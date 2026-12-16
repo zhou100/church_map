@@ -3,6 +3,8 @@ import math
 
 import pytest
 from scripts.publish_gate import evaluate, distance_m
+from scripts.publish_approved import section
+from muse_handoff.mac import intake_counts
 
 NOW = datetime(2026, 11, 6, 8, tzinfo=timezone.utc)
 
@@ -162,15 +164,119 @@ def test_real_readonly_dry_run_private_evidence(tmp_path, monkeypatch, capsys):
             con.execute('DELETE FROM churches WHERE church_id = %s', (directory_id,))
 
 
-@pytest.mark.parametrize('field', ['scope_status', 'display_tradition'])
-def test_d1_write_blocks_whole_run(field):
+@pytest.mark.parametrize('change', [
+    ('scope_status', 'replace', 'in_scope', 'pending'),
+    ('scope_status', 'replace', 'out_of_scope', 'duplicate'),
+    ('scope_status', 'fill', None, 'out_of_scope'),
+    ('scope_status', 'fill', None, 'duplicate'),
+    ('scope_status', 'fill', None, 'not_a_congregation'),
+    ('display_tradition', 'fill', None, 'Example Tradition'),
+])
+def test_d1_write_is_set_aside_and_the_rest_is_evaluated(change):
     p = entry()
-    p['changes'].append((field, 'fill', None, 'pending'))
+    p.update(kind='update', church_id=1, subject='1')
+    p['changes'] = [change]
     result = gate([p, entry(2)])
-    assert result['run_reasons'] == ['d1_write']
-    assert result['summary']['publish_auto_rows'] == 0
-    assert all('d1_write' in r['reasons'] for r in result['rows'])
+    assert result['run_reasons'] == []
+    assert 'd1_write' in result['rows'][0]['reasons']
+    assert result['rows'][0]['decision'] == 'pending'
+    assert result['rows'][1]['decision'] == 'auto'
+    assert result['summary']['publish_reason_d1_write'] == 1
+    assert result['summary']['publish_auto_rows'] == 1
+    assert result['summary']['publish_gate'] == 'auto_eligible'
+    assert result['d1_held'] == [{'subject': '1', 'church_id': 1,
+                                  'fields': [change[0]], 'reason': 'd1_write'}]
     assert gate()['summary']['publish_gate'] == 'auto_eligible'
+
+
+@pytest.mark.parametrize('label', ['in_scope', 'in_scope_labeled', 'pending'])
+def test_directory_visible_label_fill_stays_routine_section_e(label):
+    p = entry()
+    p.update(kind='update', church_id=1, subject='1')
+    p['changes'] = [('scope_status', 'fill', None, label)]
+    result = gate([p, entry(2)])
+    row = result['rows'][0]
+    assert result['run_reasons'] == []
+    assert 'd1_write' not in row['reasons'] and row['decision'] == 'auto'
+    assert result['summary']['publish_reason_d1_write'] == 0
+    assert result['d1_held'] == []
+    assert section(row, set()) == 'E'
+    assert intake_counts._section(row, set()) == 'E'
+    assert result['rows'][1]['decision'] == 'auto'
+
+
+def test_visible_label_fill_counts_towards_the_fact_limit():
+    def fill(i, label):
+        p = entry()
+        p.update(kind='update', church_id=i, subject=str(i))
+        p['changes'] = [('scope_status', 'fill', None, label)]
+        return p
+
+    fills = [fill(i, 'in_scope_labeled') for i in range(200)]
+    assert gate(fills)['summary']['publish_auto_rows'] == 200
+    assert gate(fills)['summary']['publish_gate'] == 'auto_eligible'
+    over = gate(fills + [fill(200, 'in_scope_labeled')])
+    assert over['run_reasons'] == ['auto_limit']
+    assert over['summary']['publish_auto_rows'] == 0
+    # Pending fills stay exempt from the 200-row limit.
+    pending = [fill(1000 + i, 'pending') for i in range(300)]
+    mixed = gate(fills + pending)
+    assert mixed['run_reasons'] == []
+    assert mixed['summary']['publish_auto_rows'] == 500
+
+
+@pytest.mark.parametrize('changes, reason', [
+    ([('scope_status', 'fill', None, 'in_scope_labeled')], 'd1_write'),
+    ([('scope_status', 'fill', None, 'pending')], 'd1_write'),
+    ([('display_tradition', 'fill', None, 'Example Tradition')], 'd1_write'),
+])
+def test_new_churches_writing_d1_fields_stay_outside_routine_sections(changes, reason):
+    p = entry()
+    p['changes'] = changes
+    result = gate([p])
+    row = result['rows'][0]
+    assert reason in row['reasons'] and row['decision'] == 'pending'
+    assert section(row, set()) is None
+    assert intake_counts._section(row, set()) == 'full_review'
+
+
+def test_pending_fill_is_exempt_but_a_display_tradition_write_sets_the_row_aside():
+    p = entry()
+    p.update(kind='update', church_id=1, subject='1')
+    p['changes'] = [('scope_status', 'fill', None, 'pending')]
+    assert gate([p])['rows'][0]['decision'] == 'auto'
+    p['changes'].append(('display_tradition', 'fill', None, 'Example Tradition'))
+    result = gate([p, entry(2)])
+    assert result['run_reasons'] == []
+    assert 'd1_write' in result['rows'][0]['reasons']
+    assert result['rows'][1]['decision'] == 'auto'
+    assert result['d1_held'][0]['fields'] == ['display_tradition']
+    # A routine visible-label fill next to a display_tradition write is still
+    # set aside because of the tradition write.
+    p['changes'] = [('scope_status', 'fill', None, 'in_scope_labeled'),
+                    ('display_tradition', 'fill', None, 'Example Tradition')]
+    both = gate([p, entry(2)])
+    assert both['rows'][0]['decision'] == 'pending'
+    assert both['d1_held'][0]['fields'] == ['display_tradition']
+
+
+def test_direct_publisher_helper_sets_aside_d1_rows():
+    from scripts import publish_verified as publisher
+    pending_fill = {'kind': 'update', 'changes': [('scope_status', 'fill', None, 'pending')]}
+    assert publisher.d1_held(pending_fill) is False
+    directory_fill = {'kind': 'update', 'subject': '7', 'church_id': 7,
+                      'changes': [('scope_status', 'fill', None, 'in_scope_labeled')]}
+    assert publisher.d1_held(directory_fill) is False
+    non_directory_fill = {'kind': 'update', 'subject': 'M-1', 'church_id': 7,
+                          'changes': [('scope_status', 'fill', None, 'in_scope_labeled')]}
+    assert publisher.d1_held(non_directory_fill) is True
+    insert_fill = {'kind': 'insert', 'subject': 'ap-1', 'church_id': None,
+                   'changes': [('scope_status', 'fill', None, 'in_scope_labeled')]}
+    assert publisher.d1_held(insert_fill) is True
+    assert publisher.d1_held({'kind': 'update', 'changes': [('scope_status', 'replace', 'a', 'pending')]})
+    assert publisher.d1_held({'kind': 'update', 'changes': [('display_tradition', 'fill', None, 'X')]})
+    assert publisher.d1_held({'kind': 'update', 'changes': [
+        ('scope_status', 'fill', None, 'pending'), ('display_tradition', 'fill', None, 'X')]})
 
 
 @pytest.mark.parametrize('withheld', ['yes', 'no', True, False, None])

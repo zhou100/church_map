@@ -126,6 +126,42 @@ def test_read_subjects_skips_comments_and_refuses_repeats(tmp_path):
         pa.read_subjects(f)
 
 
+def test_d1_set_aside_row_publishes_only_when_named_in_full_review(tmp_path):
+    """A gate row with a D-1 write is outside every section; full-review names it."""
+    from scripts import publish_verified as publisher
+    run_id = "pub-d1-offline"
+    plan = [
+        {"kind": "insert", "subject": "ap-d1", "church_id": None,
+         "changes": [["name", "fill", None, "Alpha"]], "row": {"name": "Alpha"}},
+        {"kind": "update", "subject": "7", "church_id": 7,
+         "changes": [["scope_status", "replace", "out_of_scope", "pending"]], "row": {}},
+    ]
+    diff = publisher.write_diff(plan, run_id, tmp_path)
+    sha = pa._digest(diff.read_bytes())
+    rows = [
+        {"kind": "insert", "subject": "ap-d1", "church_id": None,
+         "changes": plan[0]["changes"], "reasons": []},
+        {"kind": "update", "subject": "7", "church_id": 7,
+         "changes": plan[1]["changes"], "reasons": ["d1_write"]},
+    ]
+    (tmp_path / "plan.json").write_text(json.dumps({"run_id": run_id, "diff_sha256": sha, "plan": plan}))
+    (tmp_path / "rows.json").write_text(json.dumps({"run_id": run_id, "diff_sha256": sha,
+                                                    "rows": rows, "d1_held": [{"subject": "7"}]}))
+    (tmp_path / "run.json").write_text(json.dumps({
+        "run_id": run_id, "diff_sha256": sha, "run_reasons": [], "publish_log": [],
+        "observed_at": dt.datetime.now(dt.timezone.utc).isoformat(), "d1_held": 1}))
+    approval = pa.approve(tmp_path, {"A"})
+    assert approval["approved"] == 1
+    with pytest.raises(SystemExit, match="nothing to approve"):
+        pa.approve(tmp_path, {"E"})  # not written; approval.json already exists though
+    _, entries = pa.verified_entries(tmp_path, 96)
+    assert [e["subject"] for e in entries] == ["ap-d1"]
+    (tmp_path / "approval.json").unlink()
+    pa.approve(tmp_path, set(), full_review=frozenset({"7"}))
+    _, entries = pa.verified_entries(tmp_path, 96)
+    assert [e["subject"] for e in entries] == ["7"]
+
+
 def test_an_address_with_city_update_remains_full_review():
     row = {
         "kind": "update", "church_id": 7, "subject": "7", "reasons": ["replace"],
@@ -368,6 +404,85 @@ def test_a_held_label_is_listed_and_publishes_only_by_name(reviewed_run, tmp_pat
     pa.approve(directory, set(), full_review=frozenset({str(directory_id)}))
     pa.apply_approved(directory, url, write=True, max_age_hours=96)
     assert _updated(con, directory_id)[1] == "not_a_congregation"
+
+
+def test_a_d1_set_aside_is_listed_and_publishes_only_by_name(reviewed_run, tmp_path):
+    """Real SQL: a scope_status replacement is listed as d1_held, outside E, and
+    a named full-review approval writes it."""
+    from scripts import publish_gate as g
+    con, url, _, _ = reviewed_run
+    d1_id = con.execute(
+        "INSERT INTO churches (name, source, external_id, scope_status) "
+        "VALUES ('D1 fixture', 'osm', 'ap-d1-fixture', 'out_of_scope') RETURNING church_id").fetchone()[0]
+    con.execute("INSERT INTO analytics.mart_publish_churches VALUES (%s, 'pending')", (d1_id,))
+    receipt, results = tmp_path / "d1-receipt.json", tmp_path / "d1-results.json"
+    receipt.write_text(json.dumps({"as_of_date": "2026-11-20"}))
+    results.write_text(json.dumps({"results": [{"status": "pass"}]}))
+    directory = tmp_path / "d1run"
+    summary = g.dry_run(directory, receipt, results)
+    assert summary["publish_reason_d1_write"] == 1
+    rows = json.loads((directory / "rows.json").read_text())
+    assert [h["church_id"] for h in rows["d1_held"]] == [d1_id]
+    assert rows["d1_held"][0]["fields"] == ["scope_status"]
+    assert json.loads((directory / "run.json").read_text())["d1_held"] == 1
+    pa.approve(directory, {"A", "B", "E"})
+    pa.apply_approved(directory, url, write=True, max_age_hours=96)
+    assert con.execute("SELECT scope_status FROM churches WHERE church_id = %s", (d1_id,)).fetchone()[0] == "out_of_scope"
+    (directory / "approval.json").unlink()
+    pa.approve(directory, set(), full_review=frozenset({str(d1_id)}))
+    pa.apply_approved(directory, url, write=True, max_age_hours=96)
+    assert con.execute("SELECT scope_status FROM churches WHERE church_id = %s", (d1_id,)).fetchone()[0] == "pending"
+
+
+def test_a_visible_label_fill_stays_routine_section_e(reviewed_run, tmp_path):
+    """Real SQL: filling no label with in_scope_labeled has no d1_write reason,
+    is section E in publish_approved and intake_counts, and publishes with E."""
+    from zoneinfo import ZoneInfo
+    from scripts import publish_gate as g
+    from muse_handoff.mac import intake_counts
+    con, url, _, _ = reviewed_run
+    vis_id = con.execute(
+        "INSERT INTO churches (name, source, external_id, scope_status) "
+        "VALUES ('Visible fill fixture', 'osm', 'ap-vf-fixture', NULL) RETURNING church_id").fetchone()[0]
+    con.execute("INSERT INTO analytics.mart_publish_churches VALUES (%s, 'in_scope_labeled')", (vis_id,))
+    today = dt.datetime.now(dt.timezone.utc).astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    receipt, results = tmp_path / "vf-receipt.json", tmp_path / "vf-results.json"
+    receipt.write_text(json.dumps({"as_of_date": today}))
+    results.write_text(json.dumps({"results": [{"status": "pass"}]}))
+    directory = tmp_path / "vfrun"
+    summary = g.dry_run(directory, receipt, results)
+    assert summary["publish_reason_d1_write"] == 0
+    rows = json.loads((directory / "rows.json").read_text())
+    assert rows["d1_held"] == []
+    row = next(r for r in rows["rows"] if r["subject"] == str(vis_id))
+    assert row["changes"] == [["scope_status", "fill", None, "in_scope_labeled"]]
+    assert row["reasons"] == [] and row["decision"] == "auto"
+    run = json.loads((directory / "run.json").read_text())
+    assert run["run_reasons"] == [] and run["d1_held"] == 0
+    assert pa.section(row, set(run["run_reasons"])) == "E"
+    assert intake_counts._section(row, set(run["run_reasons"])) == "E"
+    assert intake_counts._counts(directory)["E"] == 2
+    approval = pa.approve(directory, {"E"})
+    assert approval["E"] == 2
+    pa.apply_approved(directory, url, write=True, max_age_hours=96)
+    assert con.execute("SELECT scope_status FROM churches WHERE church_id = %s", (vis_id,)).fetchone()[0] == "in_scope_labeled"
+
+
+def test_direct_publisher_keeps_visible_label_fill_routine(reviewed_run, monkeypatch, capsys, tmp_path):
+    from scripts import publish_verified as publisher
+    con, url, _, directory_id = reviewed_run
+    con.execute("DELETE FROM analytics.mart_publish_new")
+    vis_id = con.execute(
+        "INSERT INTO churches (name, source, external_id, scope_status) "
+        "VALUES ('Visible fill direct', 'osm', 'ap-vf-direct', NULL) RETURNING church_id").fetchone()[0]
+    con.execute("INSERT INTO analytics.mart_publish_churches VALUES (%s, 'in_scope_labeled')", (vis_id,))
+    monkeypatch.setattr(publisher, "ANALYTICS_URL", url)
+    publisher.main(["--apply", "--json-summary", "--diff-dir", str(tmp_path / "direct-vf")])
+    counts = json.loads(capsys.readouterr().out)
+    assert counts["set_aside_hiding"] == 1 and counts["set_aside_d1"] == 0
+    assert counts["update_rows"] == 1
+    assert con.execute("SELECT scope_status FROM churches WHERE church_id = %s", (vis_id,)).fetchone()[0] == "in_scope_labeled"
+    assert con.execute("SELECT scope_status FROM churches WHERE church_id = %s", (directory_id,)).fetchone()[0] is None
 
 
 def test_the_direct_publisher_never_hides_a_visible_church(reviewed_run, monkeypatch, capsys, tmp_path):

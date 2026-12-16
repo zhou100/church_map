@@ -28,6 +28,11 @@ Write rules:
   * this command never hides a church visitors can see: such a row is set aside and
     counted. It needs the Clear test (scripts/publish_gate.py) and a person's
     approval by name (scripts/publish_approved.py --full-review-file).
+  * a D-1 write (a `scope_status` replacement, a fill to a hiding label, or any
+    `display_tradition` write) is likewise set aside and counted; it needs a
+    person's approval by name. A directory church's fill from no label to a
+    visible label (including `pending`) stays routine in section E and is not
+    set aside here.
 
 This is an out-of-band script like scripts/migrate_data.py, so it uses psycopg
 directly; routers never do.
@@ -238,6 +243,22 @@ def build_plan(prod, churches: list[dict], new: list[dict]) -> list[dict]:
     return plan
 
 
+def d1_held(entry: dict) -> bool:
+    """True when a direct publisher plan entry writes a D-1 field outside the
+    routine fills: pending or a directory church's fill to a visible label.
+    Those rows need approval by name through the gate."""
+    for field, action, old, new in entry.get("changes") or []:
+        if field not in ("scope_status", "display_tradition"):
+            continue
+        if (entry.get("kind") == "update" and field == "scope_status"
+                and action == "fill" and _blank(old) and new == "pending"):
+            continue
+        if scope_clear.is_directory_visible_fill(entry, (field, action, old, new)):
+            continue
+        return True
+    return False
+
+
 def write_diff(plan: list[dict], run_id: str, diff_dir: Path | None = None) -> Path:
     directory = diff_dir if diff_dir is not None else EXPORTS
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -387,14 +408,17 @@ def main(argv: list[str] | None = None) -> int:
         plan = build_plan(prod, churches, new)
         hiding = sum(scope_clear.hides_visible(p) for p in plan)
         plan = [p for p in plan if not scope_clear.hides_visible(p)]
+        held_d1 = sum(d1_held(p) for p in plan)
+        plan = [p for p in plan if not d1_held(p)]
         diff = write_diff(plan, run_id, args.diff_dir)
         counts = {"mart_churches": len(churches), "mart_new": len(new),
                   "update_rows": sum(p["kind"] == "update" for p in plan),
                   "insert_rows": sum(p["kind"] == "insert" for p in plan),
-                  "set_aside_hiding": hiding}
+                  "set_aside_hiding": hiding, "set_aside_d1": held_d1}
         if not args.json_summary:
             print(f"{'APPLY' if args.apply else 'DRY RUN'} {run_id}: marts {len(churches)} churches, {len(new)} new\n"
-                  f"{summarize(plan)}\nset aside, would hide a visible church: {hiding}\ndiff: {diff}")
+                  f"{summarize(plan)}\nset aside, would hide a visible church: {hiding}\n"
+                  f"set aside, D-1 write needs approval by name: {held_d1}\ndiff: {diff}")
         if args.apply:
             result = apply(prod, plan, run_id)
             counts.update(result)

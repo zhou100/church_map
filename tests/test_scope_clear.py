@@ -300,22 +300,42 @@ def test_a_row_pending_for_another_reason_still_marks_the_run():
 
 
 @pytest.mark.parametrize("change", [
-    ("scope_status", "fill", None, "in_scope_labeled"),
     ("scope_status", "fill", None, "duplicate"),             # hidden, and not through the Clear test
+    ("scope_status", "fill", None, "out_of_scope"),
     ("scope_status", "replace", "in_scope", "pending"),
     ("scope_status", "replace", "duplicate", "pending"),
     ("scope_status", "replace", "out_of_scope", "duplicate"),
     ("display_tradition", "fill", None, "Example Tradition"),
 ])
-def test_every_other_scope_or_tradition_write_vetoes_the_run(change):
+def test_every_other_scope_or_tradition_write_is_set_aside_not_a_veto(change):
     entry = {**hidden_entry(101), "changes": [change]}
     result = gate([entry, fact(102)])
-    assert result["run_reasons"] == ["d1_write"]
-    assert result["summary"]["publish_auto_rows"] == 0
-    # The same write next to a pending fill is still a veto.
+    assert result["run_reasons"] == []
+    assert "d1_write" in result["rows"][0]["reasons"] and result["rows"][0]["decision"] == "pending"
+    assert result["rows"][1]["decision"] == "auto"
+    assert result["summary"]["publish_reason_d1_write"] == 1
+    assert result["d1_held"] == [{"subject": "101", "church_id": 101,
+                                  "fields": [change[0]], "reason": "d1_write"}]
+    # A pending fill next to a display_tradition write still sets that row aside.
     if change[0] == "display_tradition":
         entry["changes"] = [("scope_status", "fill", None, "pending"), change]
-        assert gate([entry])["run_reasons"] == ["d1_write"]
+        both = gate([entry])
+        assert both["run_reasons"] == []
+        assert "d1_write" in both["rows"][0]["reasons"]
+        assert both["d1_held"][0]["fields"] == ["display_tradition"]
+
+
+@pytest.mark.parametrize("label", ["in_scope", "in_scope_labeled", "pending"])
+def test_directory_visible_label_fill_stays_in_section_e(label):
+    result = gate([hidden_entry(101, label), fact(102)])
+    row = result["rows"][0]
+    assert result["run_reasons"] == []
+    assert row["reasons"] == [] and row["decision"] == "auto"
+    assert result["summary"]["publish_reason_d1_write"] == 0
+    assert result["d1_held"] == []
+    assert section(row, set()) == "E"
+    assert intake_counts._section(row, set()) == "E"
+    assert result["rows"][1]["decision"] == "auto"
 
 
 def test_pending_fills_do_not_use_up_the_fact_limit():
@@ -343,7 +363,21 @@ def test_more_than_2000_pending_fills_stop_the_run():
     ("out_of_scope", None), ("duplicate", None), ("not_a_congregation", None), ("closed", None)])
 def test_a_label_that_hides_is_never_in_a_routine_section(label, expected):
     """The unattended cycle approves section E, also from a dry run older than the Clear test."""
-    row = {"kind": "update", "subject": "101", "church_id": 101, "reasons": ["d1_write"],
-           "changes": [["scope_status", "fill", None, label]]}
-    assert section(row, {"d1_write"}) == expected
-    assert intake_counts._section(row, {"d1_write"}) == (expected or "full_review")
+    row = gate([hidden_entry(101, label)])["rows"][0]
+    assert section(row, set()) == expected
+    assert intake_counts._section(row, set()) == (expected or "full_review")
+
+
+@pytest.mark.parametrize("changes", [
+    [["scope_status", "replace", "out_of_scope", "pending"]],
+    [["scope_status", "fill", None, "out_of_scope"]],
+    [["scope_status", "fill", None, "duplicate"]],
+    [["display_tradition", "fill", None, "Example Tradition"]],
+])
+def test_d1_set_aside_rows_are_full_review_not_routine_sections(changes):
+    entry = {**hidden_entry(101), "changes": changes}
+    result = gate([entry])
+    row = result["rows"][0]
+    assert "d1_write" in row["reasons"] and row["decision"] == "pending"
+    assert section(row, set()) is None
+    assert intake_counts._section(row, set()) == "full_review"

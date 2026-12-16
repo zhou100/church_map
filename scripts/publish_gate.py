@@ -1,7 +1,10 @@
 """Read-only publication eligibility. No apply path exists in this module.
 
 Decisions are at church-row grain: one replacement blocks that whole row.
-Private field evidence is copied from the exact publisher plan, never rebuilt.
+Clear-held rows and D-1 writes other than a directory church's fill from no label
+to a visible label are set aside row by row for approval by name; they do not
+veto the rest of the run. Private field evidence is copied from the exact
+publisher plan, never rebuilt.
 """
 from __future__ import annotations
 
@@ -29,11 +32,16 @@ PENDING_FILL_LIMIT = 2000
 
 
 def is_pending_fill(kind, change):
-    """An existing church with no label becomes pending. It stays visible, so this
-    is the one D-1 write that does not veto the run."""
+    """An existing church with no label becomes pending. It stays visible, so it
+    is exempt from D-1 set-aside and from the 200-row fact limit."""
     field, action, old, new = change
     return (kind == 'update' and field == 'scope_status' and action == 'fill'
             and _blank(old) and new == 'pending')
+
+
+def is_allowed_d1_fill(entry, change):
+    """A pending fill, or a directory church's fill to any visible label."""
+    return is_pending_fill(entry['kind'], change) or scope_clear.is_directory_visible_fill(entry, change)
 
 
 def normalized(value):
@@ -55,8 +63,10 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
     after the latest insert/update blocks; a subsequent publication resets it.
     Missing/invalid health is distinct from an explicit READ_ONLY response.
 
-    Rows held by the Clear test (scope_clear) are set aside: they stay pending for
-    a person, but neither veto the run nor decide publish_gate for the rest.
+    Rows held by the Clear test (scope_clear) and rows with a D-1 write other than
+    a pending fill or a directory church's fill from no label to a visible label
+    are set aside row by row: they stay pending for a person, never enter a
+    routine section, and neither veto the run nor decide publish_gate for the rest.
     """
     now = now or datetime.now(ZoneInfo('America/Los_Angeles'))
     global_reasons = set()
@@ -117,12 +127,14 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
             if movement > 50 and not math.isclose(movement, 50, abs_tol=1e-8):
                 reasons.add('coordinate_move_gt_50m')
         # Owner decision 2026-11-06: phone evidence must not veto publication.
-        # Upstream display/withholding rules are unchanged. A held row is set aside
-        # whole; any other D-1 write except a pending fill vetoes the run.
+        # Upstream display/withholding rules are unchanged. A Clear-held row is set
+        # aside whole. A pending fill and a directory church's fill to a visible
+        # label are routine; other D-1 writes are set aside row by row for a person
+        # and need full-review approval. They do not veto the run.
         if p.get('held_reason') == scope_clear.HELD_REASON:
             reasons.add(scope_clear.HELD_REASON)
-        elif any(c[0] in D1_FIELDS and not is_pending_fill(p['kind'], c) for c in changes):
-            global_reasons.add('d1_write')
+        elif any(c[0] in D1_FIELDS and not is_allowed_d1_fill(p, c) for c in changes):
+            reasons.add('d1_write')
         decisions.append({'kind': p['kind'], 'subject': p['subject'], 'church_id': p['church_id'],
                           'changes': changes, 'prior_coordinates': {k: prior.get(k) for k in ('latitude', 'longitude')},
                           'evidence': {k: row.get(k) for k in (
@@ -141,11 +153,17 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
         r['decision'] = 'pending' if r['reasons'] else 'auto'
     counts = Counter(reason for r in decisions for reason in r['reasons'])
     auto = sum(r['decision'] == 'auto' for r in decisions)
-    held = counts[scope_clear.HELD_REASON]
+    held = counts[scope_clear.HELD_REASON] + counts['d1_write']
     summary = {'publish_auto_rows': auto, 'publish_pending_rows': len(decisions)-auto,
                'publish_gate': 'pending' if global_reasons or auto + held != len(decisions) else 'auto_eligible',
                **{'publish_reason_' + reason: counts[reason] for reason in sorted(REASONS)}}
-    return {'rows': decisions, 'summary': summary, 'run_reasons': sorted(global_reasons)}
+    d1_held = [{'subject': r['subject'], 'church_id': r['church_id'],
+                'fields': [c[0] for c in r['changes'] if c[0] in D1_FIELDS
+                           and not is_allowed_d1_fill(r, c)],
+                'reason': 'd1_write'}
+               for r in decisions if 'd1_write' in r['reasons']]
+    return {'rows': decisions, 'summary': summary, 'run_reasons': sorted(global_reasons),
+            'd1_held': d1_held}
 
 
 def plain(value):
@@ -261,6 +279,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
     from scripts.muse_state_store import digest
     write_json(directory / 'rows.json', {'run_id': run_id, 'diff_sha256': digest(diff.read_bytes()),
                'rows': decision['rows'],
+               'd1_held': decision.get('d1_held', []),
                'scope_clear': {
                    'counts': scope_result['counts'],
                    'held': scope_result['held'],
@@ -273,6 +292,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
                'observed_at': observed_at.isoformat(),
                'publish_log': logs, 'health': health, 'run_reasons': decision['run_reasons'],
                'summary': decision['summary'],
+               'd1_held': len(decision.get('d1_held', [])),
                'scope_clear': scope_result['counts']})
     return decision['summary']
 
