@@ -39,6 +39,7 @@ esac
 
 python3 - "$PLAN" "$TARGET" "$DRY" <<'PY'
 import csv
+import os
 import pathlib
 import subprocess
 import sys
@@ -52,6 +53,22 @@ plan_path = pathlib.Path(sys.argv[1])
 target = int(sys.argv[2])
 dry = sys.argv[3] == "1"
 outbox = pathlib.Path("muse_handoff/outbox")
+registry_dir = os.environ.get("CHURCHMAP_REGISTRY_DIR")
+drive_dir = os.environ.get("CHURCHMAP_DRIVE")
+drive_outbox = pathlib.Path(drive_dir) / "outbox" if drive_dir else None
+
+
+def status_file():
+    candidates = []
+    if registry_dir:
+        candidates.append(pathlib.Path(registry_dir) / "status.csv")
+    candidates.append(outbox / "status.csv")
+    if drive_dir:
+        candidates.append(pathlib.Path(drive_dir) / "status.csv")
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[0]
 
 
 def read_csv(path):
@@ -61,17 +78,33 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 
-status = {r["wp_id"]: r for r in read_csv(outbox / "status.csv")}
+status = {r["wp_id"]: r for r in read_csv(status_file())}
 
 
 def rows_of(wp):
     """Rows a package asks Muse to check (a discovery package has none)."""
     for name in ("verify_input.csv", "recheck_input.csv", "service_fix_input.csv",
                  "worship_location_input.csv", "leads.csv"):
-        path = outbox / wp / name
-        if path.exists():
-            return len(read_csv(path))
+        for root in (outbox, drive_outbox):
+            if root is None:
+                continue
+            path = root / wp / name
+            if path.exists():
+                return len(read_csv(path))
     return 0
+
+
+def same_package(wp):
+    """True when the Drive outbox already holds the same files as this local package."""
+    if drive_outbox is None:
+        return False
+    src, dst = outbox / wp, drive_outbox / wp
+    if not src.is_dir() or not dst.is_dir():
+        return False
+    files = sorted(p.name for p in src.iterdir() if p.is_file())
+    if files != sorted(p.name for p in dst.iterdir() if p.is_file()):
+        return False
+    return all((src / name).read_bytes() == (dst / name).read_bytes() for name in files)
 
 
 def open_rows():
@@ -87,7 +120,7 @@ if open_now >= target:
     print("topup: window is full; nothing to publish")
     raise SystemExit(0)
 
-published, published_rows = Counter(), 0
+published, published_rows, set_aside = Counter(), 0, []
 for entry in read_csv(plan_path):
     if open_now >= target:
         break
@@ -98,16 +131,24 @@ for entry in read_csv(plan_path):
     if dry:
         print(f"topup: would publish {wp} ({rows} rows)")
     else:
+        if drive_outbox is not None and (drive_outbox / wp).exists():
+            kind = "same package" if same_package(wp) else "different package"
+            print(f"topup: set aside {wp}: Drive outbox already exists ({kind}); left untouched", file=sys.stderr)
+            set_aside.append(wp)
+            continue
         rc = subprocess.run([sys.executable, "muse_handoff/drive_sync.py", "publish", wp]).returncode
         if rc != 0:
-            print(f"topup: publish {wp} failed (rc={rc}); stopping to keep queue order", file=sys.stderr)
-            break
+            print(f"topup: set aside {wp}: publish failed (rc={rc}); continuing with the next package", file=sys.stderr)
+            set_aside.append(wp)
+            continue
         print(f"topup: published {wp} ({rows} rows)")
     published[entry.get("kind") or "?"] += 1
     published_rows += rows
     open_now += rows
+    open_packages += 1
 
 verb = "would publish" if dry else "published"
 print(f"topup: {verb} {sum(published.values())} package(s), {published_rows} row(s) "
-      f"{dict(published)}; open rows ~{open_now}")
+      f"{dict(published)}; open rows ~{open_now} in {open_packages} packages; "
+      f"set aside {len(set_aside)} package(s)" + (f" ({', '.join(set_aside)})" if set_aside else ""))
 PY
