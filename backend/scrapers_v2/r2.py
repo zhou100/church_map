@@ -53,6 +53,9 @@ def r2_key_for(church_id: int, content_hash: str, fetched_at: datetime | None = 
     return f"raw_html/{church_id}/{date}/{content_hash}.html"
 
 
+MAX_POOL_CONNECTIONS = 32
+
+
 class R2Client:
     """Thin wrapper. One client per process; lazy-init."""
 
@@ -83,7 +86,11 @@ class R2Client:
             aws_access_key_id=self.access_key_id,
             aws_secret_access_key=self.secret_access_key,
             region_name="auto",
-            config=Config(signature_version="s3v4", retries={"max_attempts": 3, "mode": "standard"}),
+            config=Config(
+                signature_version="s3v4",
+                retries={"max_attempts": 3, "mode": "standard"},
+                max_pool_connections=MAX_POOL_CONNECTIONS,
+            ),
         )
         return self._client
 

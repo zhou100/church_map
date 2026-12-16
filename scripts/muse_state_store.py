@@ -8,6 +8,7 @@ no remote deletes, no overwriting a working checkout, no raw_html/ access.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import json
@@ -33,10 +34,36 @@ EXCLUSIONS = {
     },
 }
 MAX_FILE = 32 * 1024 * 1024
-MAX_TOTAL = 256 * 1024 * 1024
-MAX_MANIFEST = 4 * 1024 * 1024
-MAX_FILES = 10000
+MAX_TOTAL = 1024 * 1024 * 1024
+MAX_MANIFEST = 32 * 1024 * 1024
+MAX_FILES = 50000
+DEFAULT_WORKERS = 16
 SHA = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def check_file_size(size: int) -> None:
+    if size > MAX_FILE:
+        raise ValueError(
+            f"invalid state file: file size limit exceeded ({size} > {MAX_FILE} bytes)"
+        )
+
+
+def check_inventory_limits(file_count: int, total_bytes: int) -> None:
+    if file_count > MAX_FILES:
+        raise ValueError(
+            f"state limits exceeded: file count limit exceeded ({file_count} > {MAX_FILES} files)"
+        )
+    if total_bytes > MAX_TOTAL:
+        raise ValueError(
+            f"state limits exceeded: total size limit exceeded ({total_bytes} > {MAX_TOTAL} bytes)"
+        )
+
+
+def check_manifest_size(size: int) -> None:
+    if size > MAX_MANIFEST:
+        raise ValueError(
+            f"manifest too large: manifest size limit exceeded ({size} > {MAX_MANIFEST} bytes)"
+        )
 
 
 def digest(data):
@@ -71,7 +98,7 @@ class Store:
         finally:
             body.close()
         if len(data) > limit:
-            raise ValueError("oversized object")
+            raise ValueError(f"oversized object: size exceeds limit ({len(data)} > {limit} bytes)")
         return data
 
     def put_once(self, key, data):
@@ -108,23 +135,45 @@ def inventory(root):
                 raise ValueError("invalid state file")
             if name in EXCLUSIONS:
                 continue
-            if path.stat().st_size > MAX_FILE:
-                raise ValueError("invalid state file")
+            check_inventory_limits(len(files) + 1, total)
+            check_file_size(path.stat().st_size)
             before = path.stat()
             data = path.read_bytes()
             after = path.stat()
             if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
                 raise ValueError("state changed during capture")
+            check_file_size(len(data))
             total += len(data)
-            if len(data) > MAX_FILE or total > MAX_TOTAL or len(files) >= MAX_FILES:
-                raise ValueError("state limits exceeded")
+            check_inventory_limits(len(files) + 1, total)
             files.append((name, data))
     if not files:
         raise ValueError("empty snapshot")
     return files
 
 
-def save(store, root, run_id, revision):
+def upload_blobs(store, blobs, *, max_workers=DEFAULT_WORKERS):
+    if not blobs:
+        return
+    if max_workers < 1:
+        raise ValueError("invalid max_workers")
+    items = list(blobs.items())
+    if max_workers == 1 or len(items) == 1:
+        for sha, data in items:
+            store.put_once(f"{PREFIX}/blobs/{sha}", data)
+        return
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
+        futures = [pool.submit(store.put_once, f"{PREFIX}/blobs/{sha}", data)
+                   for sha, data in items]
+        try:
+            for future in as_completed(futures):
+                future.result()
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+
+
+def save(store, root, run_id, revision, *, max_workers=DEFAULT_WORKERS):
     key = manifest_key(run_id)
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("expected full code revision")
@@ -134,19 +183,22 @@ def save(store, root, run_id, revision):
                            "roots": list(ROOTS), "files": entries,
                            "exclusion_policy": EXCLUSIONS}, sort_keys=True,
                           separators=(",", ":")).encode()
-    if len(manifest) > MAX_MANIFEST:
-        raise ValueError("manifest too large")
+    check_manifest_size(len(manifest))
+    unique_blobs = {}
     for (_, data), entry in zip(files, entries):
-        store.put_once(f"{PREFIX}/blobs/{entry['sha256']}", data)
+        unique_blobs.setdefault(entry["sha256"], data)
+    upload_blobs(store, unique_blobs, max_workers=max_workers)
     store.put_once(key, manifest)  # Only completed snapshots get a manifest.
     return {"files": len(entries), "bytes": sum(e["size"] for e in entries),
             "manifest_sha256": digest(manifest)}
 
 
-def restore(store, destination, run_id, expected_sha256):
+def restore(store, destination, run_id, expected_sha256, *, max_workers=DEFAULT_WORKERS):
     key = manifest_key(run_id)
     if not SHA.fullmatch(expected_sha256):
         raise ValueError("invalid manifest hash")
+    if max_workers < 1:
+        raise ValueError("invalid max_workers")
     destination = Path(destination)
     if destination.exists() or destination.is_symlink():
         raise ValueError("restore destination must be new")
@@ -159,32 +211,70 @@ def restore(store, destination, run_id, expected_sha256):
             not re.fullmatch(r"[0-9a-f]{40}", manifest.get("revision", ""))):
         raise ValueError("snapshot identity mismatch")
     entries = manifest["files"]
-    if not isinstance(entries, list) or not 0 < len(entries) <= MAX_FILES:
+    if not isinstance(entries, list) or not entries:
         raise ValueError("invalid inventory")
+    if len(entries) > MAX_FILES:
+        raise ValueError(
+            f"invalid inventory: file count limit exceeded ({len(entries)} > {MAX_FILES} files)"
+        )
     seen, total = set(), 0
+    by_sha: dict[str, tuple[int, list[str]]] = {}
     for entry in entries:
         name = str(safe_path(entry["path"]))
         if name in seen or not SHA.fullmatch(entry["sha256"]):
             raise ValueError("duplicate path or invalid hash")
         seen.add(name)
         size = entry["size"]
-        if type(size) is not int or not 0 <= size <= MAX_FILE:
+        if type(size) is not int or size < 0:
             raise ValueError("invalid size")
+        if size > MAX_FILE:
+            raise ValueError(
+                f"invalid size: file size limit exceeded ({size} > {MAX_FILE} bytes)"
+            )
         total += size
+        sha = entry["sha256"]
+        existing = by_sha.get(sha)
+        if existing is None:
+            by_sha[sha] = (size, [name])
+        else:
+            if existing[0] != size:
+                raise ValueError("blob integrity failure")
+            existing[1].append(name)
     if total > MAX_TOTAL:
-        raise ValueError("snapshot too large")
+        raise ValueError(
+            f"snapshot too large: total size limit exceeded ({total} > {MAX_TOTAL} bytes)"
+        )
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".muse-restore-", dir=destination.parent))
     try:
-        for entry in entries:
-            data = store.get(f"{PREFIX}/blobs/{entry['sha256']}", entry["size"])
-            if len(data) != entry["size"] or digest(data) != entry["sha256"]:
+        for parent in sorted({(staging / entry["path"]).parent for entry in entries}):
+            parent.mkdir(parents=True, exist_ok=True)
+
+        def _restore_blob(sha: str, size: int, rel_paths: list[str]) -> None:
+            data = store.get(f"{PREFIX}/blobs/{sha}", size)
+            if len(data) != size or digest(data) != sha:
                 raise ValueError("blob integrity failure")
-            path = staging / entry["path"]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as out:
-                os.chmod(path, 0o600)
-                out.write(data)
+            for rel in rel_paths:
+                path = staging / rel
+                with path.open("xb") as out:
+                    os.chmod(path, 0o600)
+                    out.write(data)
+
+        items = list(by_sha.items())
+        if max_workers == 1 or len(items) == 1:
+            for sha, (size, rel_paths) in items:
+                _restore_blob(sha, size, rel_paths)
+        else:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
+                futures = [pool.submit(_restore_blob, sha, size, rel_paths)
+                           for sha, (size, rel_paths) in items]
+                try:
+                    for future in as_completed(futures):
+                        future.result()
+                except BaseException:
+                    for future in futures:
+                        future.cancel()
+                    raise
         # Completed staging is the only tree exposed to downstream consumers.
         if destination.exists() or destination.is_symlink():
             raise ValueError("restore destination appeared")

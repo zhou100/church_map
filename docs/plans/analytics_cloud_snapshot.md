@@ -304,11 +304,15 @@ ledger) are immutable snapshots under `analytics_private/v1/runs/<run-id>/`
 
 To keep the weekly job on current research data without manual variable updates,
 the Mac intake (`muse_handoff/intake_cycle.sh`, after `dbt build` passes) runs
-`publish-inputs`. It skips when the local inventory hash matches the current
-verified pointer, otherwise uploads all blobs first, commits the immutable
-manifest, re-verifies the manifest hash in R2, and conditionally advances
+`publish-inputs --min-age-hours 20` under a 20-minute wall-clock timeout. It
+skips when `latest.json`'s `created_at` is under 20 hours old or when the local
+inventory hash matches the current verified pointer; otherwise it skips every
+blob already listed in the current verified manifest, uploads only new blobs
+with a 16-worker pool, commits the immutable manifest after all blobs succeed,
+re-verifies the manifest hash in R2, and conditionally advances
 `analytics_private/v1/inputs/latest.json` via compare-and-swap (`IfNoneMatch` /
-`IfMatch`):
+`IfMatch`). Manual runs without `--min-age-hours` upload immediately whenever
+the inventory changed:
 
 ```
 python -m analytics.scripts.private_inputs publish-inputs --root <holyhub> --revision <sha> --receipt <private receipt>

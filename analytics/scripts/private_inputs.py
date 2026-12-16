@@ -24,10 +24,11 @@ Public output is counts and status only. Hashes go to the private receipt.
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -36,9 +37,11 @@ import shutil
 import subprocess
 import sys
 
-from scripts.muse_state_store import (EXCLUSIONS, MAX_FILE, MAX_FILES, MAX_MANIFEST,
-                                      MAX_TOTAL, PREFIX, ROOTS, SHA, SafeParser, Store,
-                                      digest, inventory, manifest_key, restore, safe_path)
+from scripts import muse_state_store as state_store
+from scripts.muse_state_store import (DEFAULT_WORKERS, EXCLUSIONS, MAX_FILE, MAX_FILES,
+                                      MAX_MANIFEST, MAX_TOTAL, PREFIX, ROOTS, SHA,
+                                      SafeParser, Store, digest, inventory, manifest_key,
+                                      restore, safe_path, upload_blobs)
 
 ROOT = Path(__file__).resolve().parents[2]
 SQLITE_PREFIX = "analytics_private/v1/sqlite"
@@ -104,7 +107,7 @@ def install_state(restored: Path, checkout: Path) -> None:
 
 def verify_inventory(store: Store, checkout: Path, run_id: str, manifest_sha256: str) -> dict:
     """Recompute every installed file's SHA-256 and compare it to the manifest."""
-    raw = store.get(manifest_key(run_id), MAX_MANIFEST)
+    raw = store.get(manifest_key(run_id), state_store.MAX_MANIFEST)
     if digest(raw) != manifest_sha256:
         raise ValueError("manifest hash mismatch")
     expected = {e["path"]: e["sha256"] for e in json.loads(raw)["files"]}
@@ -139,16 +142,14 @@ def rebuild_seeds(checkout: Path, log_path: Path) -> dict:
 def _read_stable_file(path: Path) -> bytes:
     if path.is_symlink() or not path.is_file():
         raise ValueError("invalid state file")
-    if path.stat().st_size > MAX_FILE:
-        raise ValueError("invalid state file")
+    state_store.check_file_size(path.stat().st_size)
     before = path.stat()
     data = path.read_bytes()
     after = path.stat()
     if (before.st_ino, before.st_size, before.st_mtime_ns) != (
             after.st_ino, after.st_size, after.st_mtime_ns):
         raise ValueError("state changed during capture")
-    if len(data) > MAX_FILE:
-        raise ValueError("state limits exceeded")
+    state_store.check_file_size(len(data))
     return data
 
 
@@ -184,6 +185,7 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
                 if (name == "muse_handoff/returns/received.csv"
                         and registry_received is not None
                         and path.resolve() == registry_received):
+                    state_store.check_inventory_limits(len(files) + 1, total)
                     data = _read_stable_file(registry_received)
                     saw_received = True
                 else:
@@ -194,19 +196,19 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
                 safe_path(name)
                 if name in EXCLUSIONS:
                     continue
+                state_store.check_inventory_limits(len(files) + 1, total)
                 data = _read_stable_file(path)
                 if name == "muse_handoff/returns/received.csv":
                     saw_received = True
             total += len(data)
-            if total > MAX_TOTAL or len(files) >= MAX_FILES:
-                raise ValueError("state limits exceeded")
+            state_store.check_inventory_limits(len(files) + 1, total)
             files.append((name, data))
 
     if registry_received is not None and not saw_received:
+        state_store.check_inventory_limits(len(files) + 1, total)
         data = _read_stable_file(registry_received)
         total += len(data)
-        if total > MAX_TOTAL or len(files) >= MAX_FILES:
-            raise ValueError("state limits exceeded")
+        state_store.check_inventory_limits(len(files) + 1, total)
         files.append(("muse_handoff/returns/received.csv", data))
 
     if not files:
@@ -237,10 +239,18 @@ def validate_latest_inputs(record) -> dict:
     parsed = datetime.fromisoformat(record["created_at"])
     if parsed.tzinfo is None:
         raise ValueError("invalid created_at")
-    if type(record["files"]) is not int or not 0 < record["files"] <= MAX_FILES:
+    if type(record["files"]) is not int or record["files"] <= 0:
         raise ValueError("invalid file count")
-    if type(record["bytes"]) is not int or not 0 <= record["bytes"] <= MAX_TOTAL:
+    if record["files"] > state_store.MAX_FILES:
+        raise ValueError(
+            f"invalid file count: file count limit exceeded ({record['files']} > {state_store.MAX_FILES} files)"
+        )
+    if type(record["bytes"]) is not int or record["bytes"] < 0:
         raise ValueError("invalid byte count")
+    if record["bytes"] > state_store.MAX_TOTAL:
+        raise ValueError(
+            f"invalid byte count: total size limit exceeded ({record['bytes']} > {state_store.MAX_TOTAL} bytes)"
+        )
     return record
 
 
@@ -262,7 +272,7 @@ def read_latest_inputs(store: Store) -> tuple[dict | None, str | None]:
 
 
 def _verify_pointer_against_manifest(store: Store, pointer: dict) -> dict:
-    raw = store.get(manifest_key(pointer["run_id"]), MAX_MANIFEST)
+    raw = store.get(manifest_key(pointer["run_id"]), state_store.MAX_MANIFEST)
     if digest(raw) != pointer["manifest_sha256"]:
         raise ValueError("manifest hash mismatch")
     manifest = json.loads(raw)
@@ -281,35 +291,62 @@ def _verify_pointer_against_manifest(store: Store, pointer: dict) -> dict:
 
 
 def publish_inputs(store: Store, root: Path, revision: str, *, run_id: str | None = None,
-                   registry_dir: Path | None = None, now: datetime | None = None) -> dict:
+                   registry_dir: Path | None = None, now: datetime | None = None,
+                   min_age_hours: float | None = None,
+                   max_workers: int = DEFAULT_WORKERS) -> dict:
     """Upload a complete private-inputs snapshot to R2 and advance latest.json via CAS.
 
-    Skips upload when the current verified ``latest.json`` already matches the
-    local file inventory. Blobs are committed first, then the immutable
-    manifest, then ``latest.json`` is conditionally updated with IfMatch/IfNoneMatch.
+    When ``min_age_hours`` is set and the current ``latest.json`` is newer than
+    that threshold, returns ``skipped_recent`` without scanning disk or writing
+    to R2. Otherwise skips upload when the current verified ``latest.json``
+    already matches the local file inventory. When uploading, skips every blob
+    already present in the current verified manifest, uploads only new blobs
+    with a thread pool, commits the immutable manifest after all blobs succeed,
+    and advances ``latest.json`` last via IfMatch/IfNoneMatch.
     """
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):
         raise ValueError("expected full code revision")
+    if min_age_hours is not None:
+        if isinstance(min_age_hours, bool) or not math.isfinite(min_age_hours) or min_age_hours < 0:
+            raise ValueError("invalid min_age_hours")
+
+    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    current, etag = read_latest_inputs(store)
+    if current is not None and min_age_hours is not None:
+        last_created = datetime.fromisoformat(current["created_at"]).astimezone(timezone.utc)
+        if ts < last_created:
+            raise ValueError("snapshot timestamp not increasing")
+        if ts - last_created < timedelta(hours=min_age_hours):
+            return {
+                "action": "skipped_recent",
+                "run_id": current["run_id"],
+                "manifest_sha256": current["manifest_sha256"],
+                "inventory_sha256": current["inventory_sha256"],
+                "created_at": current["created_at"],
+                "files": current["files"],
+                "bytes": current["bytes"],
+            }
+
     files = collect_inputs_inventory(root, registry_dir=registry_dir)
     entries = [{"path": name, "size": len(data), "sha256": digest(data)} for name, data in files]
     inv_sha = inventory_digest(entries)
     total_bytes = sum(e["size"] for e in entries)
 
-    current, etag = read_latest_inputs(store)
-    if current is not None and current["inventory_sha256"] == inv_sha:
-        _verify_pointer_against_manifest(store, current)
-        return {
-            "action": "unchanged",
-            "run_id": current["run_id"],
-            "manifest_sha256": current["manifest_sha256"],
-            "inventory_sha256": inv_sha,
-            "files": current["files"],
-            "bytes": current["bytes"],
-        }
-
-    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    if current is not None and ts <= datetime.fromisoformat(current["created_at"]):
-        raise ValueError("snapshot timestamp not increasing")
+    existing_blobs: set[str] = set()
+    if current is not None:
+        current_manifest = _verify_pointer_against_manifest(store, current)
+        if current["inventory_sha256"] == inv_sha:
+            return {
+                "action": "unchanged",
+                "run_id": current["run_id"],
+                "manifest_sha256": current["manifest_sha256"],
+                "inventory_sha256": inv_sha,
+                "files": current["files"],
+                "bytes": current["bytes"],
+            }
+        if ts <= datetime.fromisoformat(current["created_at"]).astimezone(timezone.utc):
+            raise ValueError("snapshot timestamp not increasing")
+        existing_blobs = {e["sha256"] for e in current_manifest["files"]}
 
     chosen_run_id = run_id or f"intake-{ts.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(4)}"
     key = manifest_key(chosen_run_id)
@@ -318,15 +355,18 @@ def publish_inputs(store: Store, root: Path, revision: str, *, run_id: str | Non
         "roots": list(ROOTS), "files": entries,
         "exclusion_policy": EXCLUSIONS,
     }, sort_keys=True, separators=(",", ":")).encode()
-    if len(manifest) > MAX_MANIFEST:
-        raise ValueError("manifest too large")
+    state_store.check_manifest_size(len(manifest))
 
+    blobs_to_upload: dict[str, bytes] = {}
     for (_, data), entry in zip(files, entries):
-        store.put_once(f"{PREFIX}/blobs/{entry['sha256']}", data)
+        sha = entry["sha256"]
+        if sha not in existing_blobs and sha not in blobs_to_upload:
+            blobs_to_upload[sha] = data
+    upload_blobs(store, blobs_to_upload, max_workers=max_workers)
     store.put_once(key, manifest)
 
     manifest_sha = digest(manifest)
-    if digest(store.get(key, MAX_MANIFEST)) != manifest_sha:
+    if digest(store.get(key, state_store.MAX_MANIFEST)) != manifest_sha:
         raise ValueError("manifest verification failed")
 
     pointer = validate_latest_inputs({
@@ -387,6 +427,7 @@ def main(argv=None):
     pub.add_argument("--receipt", type=Path, required=True)
     pub.add_argument("--run-id")
     pub.add_argument("--registry-dir", type=Path)
+    pub.add_argument("--min-age-hours", type=float, default=None)
     seeds = sub.add_parser("restore-seeds")
     seeds.add_argument("--latest", action="store_true")
     seeds.add_argument("--run-id")
@@ -423,7 +464,8 @@ def main(argv=None):
                 if reg is None and os.environ.get("CHURCHMAP_REGISTRY_DIR"):
                     reg = Path(os.environ["CHURCHMAP_REGISTRY_DIR"])
                 full = publish_inputs(store, args.root.resolve(), args.revision,
-                                      run_id=args.run_id, registry_dir=reg)
+                                      run_id=args.run_id, registry_dir=reg,
+                                      min_age_hours=args.min_age_hours)
                 write_private(args.receipt, full)
                 result = {"action": full["action"], "files": full["files"], "bytes": full["bytes"]}
             else:

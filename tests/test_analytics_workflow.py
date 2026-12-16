@@ -77,3 +77,15 @@ def test_no_artifacts_and_failure_opens_an_issue():
     assert "failure()" in alert["if"] and "cancelled" in alert["if"]
     assert alert["permissions"] == {"issues": "write"}
     assert "gh issue create" in alert["steps"][0]["run"]
+
+
+def test_timeout_and_parallel_restore_fit_large_inputs():
+    from backend.scrapers_v2 import r2 as r2_mod
+    from scripts import muse_state_store as m
+
+    data, _ = load()
+    assert data["jobs"]["run"]["timeout-minutes"] >= 60
+    assert m.DEFAULT_WORKERS >= 16
+    assert r2_mod.MAX_POOL_CONNECTIONS >= m.DEFAULT_WORKERS
+    assert m.MAX_FILES >= 50000
+    assert m.MAX_TOTAL >= 1024 * 1024 * 1024

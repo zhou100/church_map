@@ -1,10 +1,13 @@
 import io
 import json
 import logging
+import threading
+import time
 
 import pytest
 from botocore.exceptions import ClientError
 
+from backend.scrapers_v2 import r2 as r2_mod
 from scripts import muse_state_store as m
 
 
@@ -12,18 +15,22 @@ class MemoryS3:
     def __init__(self):
         self.objects = {}
         self.fail_blob = False
+        self._lock = threading.Lock()
 
     def put_object(self, *, Bucket, Key, Body, IfNoneMatch, **kw):
         assert IfNoneMatch == "*"
         assert Key.startswith(m.PREFIX + "/")
         if self.fail_blob and "/blobs/" in Key:
             raise RuntimeError("private phone 650-555-0100 and secret")
-        if Key in self.objects:
-            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
-        self.objects[Key] = Body
+        with self._lock:
+            if Key in self.objects:
+                raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+            self.objects[Key] = Body
 
     def get_object(self, *, Bucket, Key):
-        return {"Body": io.BytesIO(self.objects[Key])}
+        with self._lock:
+            data = self.objects[Key]
+        return {"Body": io.BytesIO(data)}
 
 
 def source(tmp_path):
@@ -176,3 +183,153 @@ def test_legacy_manifest_without_exclusion_policy_still_restores(tmp_path):
     data = json.dumps(manifest).encode()
     client.objects[key] = data
     m.restore(store, tmp_path / 'restored', 'legacy', m.digest(data))
+
+
+def test_shared_limits_fit_50k_files_and_1gib_with_matching_manifest():
+    assert m.MAX_FILE == 32 * 1024 * 1024
+    assert m.MAX_FILES == 50000
+    assert m.MAX_TOTAL == 1024 * 1024 * 1024
+    assert m.DEFAULT_WORKERS == 16
+    assert r2_mod.MAX_POOL_CONNECTIONS >= m.DEFAULT_WORKERS
+    # A 50,000-entry manifest with realistic paths fits well inside MAX_MANIFEST.
+    sample_entry = json.dumps({
+        "path": "muse_handoff/returns/recheck/history/results_WP-09999_second_pass.json",
+        "sha256": "a" * 64,
+        "size": 20480,
+    }, sort_keys=True, separators=(",", ":")).encode()
+    assert (len(sample_entry) + 1) * m.MAX_FILES < m.MAX_MANIFEST
+
+
+def test_limit_errors_name_exact_limit_with_numbers_and_no_filenames(tmp_path, monkeypatch):
+    root = tmp_path / "source"
+    secret_names = [
+        "muse_handoff/returns/secret_church_alpha.csv",
+        "muse_handoff/returns/secret_church_beta.csv",
+        "muse_handoff/outbox/secret_church_gamma.csv",
+    ]
+    for idx, rel in enumerate(secret_names):
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(f"payload-{idx}-0123456789".encode())
+
+    # File count limit
+    monkeypatch.setattr(m, "MAX_FILES", 2)
+    with pytest.raises(ValueError) as err:
+        m.inventory(root)
+    msg = str(err.value)
+    assert "file count limit" in msg and "3 > 2" in msg
+    assert not any(name.split("/")[-1] in msg for name in secret_names)
+    monkeypatch.undo()
+
+    # Total size limit
+    monkeypatch.setattr(m, "MAX_TOTAL", 25)
+    with pytest.raises(ValueError) as err:
+        m.inventory(root)
+    msg = str(err.value)
+    assert "total size limit" in msg and "> 25" in msg
+    assert not any(name.split("/")[-1] in msg for name in secret_names)
+    monkeypatch.undo()
+
+    # Per-file size limit
+    monkeypatch.setattr(m, "MAX_FILE", 5)
+    with pytest.raises(ValueError) as err:
+        m.inventory(root)
+    msg = str(err.value)
+    assert "file size limit" in msg and "> 5" in msg
+    assert not any(name.split("/")[-1] in msg for name in secret_names)
+    monkeypatch.undo()
+
+    # Manifest size limit
+    monkeypatch.setattr(m, "MAX_MANIFEST", 50)
+    with pytest.raises(ValueError) as err:
+        m.save(m.Store(MemoryS3(), "private"), root, "tiny-manifest", "a" * 40)
+    msg = str(err.value)
+    assert "manifest size limit" in msg and "> 50" in msg
+    assert not any(name.split("/")[-1] in msg for name in secret_names)
+
+
+def test_parallel_save_and_restore_verify_hashes_and_commit_manifest_last(tmp_path):
+    root = tmp_path / "source"
+    expected = {}
+    for i in range(24):
+        rel = f"muse_handoff/returns/pkg_{i:02d}/file.csv"
+        data = f"row,{i},content\n".encode()
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        expected[rel] = data
+
+    class ConcurrentS3(MemoryS3):
+        def __init__(self):
+            super().__init__()
+            self.active_puts = 0
+            self.max_concurrent_puts = 0
+            self.active_gets = 0
+            self.max_concurrent_gets = 0
+            self.events = []
+            self.fail_on_put = None
+
+        def put_object(self, *, Bucket, Key, Body, IfNoneMatch, **kw):
+            with self._lock:
+                self.active_puts += 1
+                self.max_concurrent_puts = max(self.max_concurrent_puts, self.active_puts)
+                self.events.append(("put_start", Key))
+            try:
+                if "/blobs/" in Key:
+                    time.sleep(0.01)
+                if self.fail_on_put and Key == self.fail_on_put:
+                    raise RuntimeError("simulated blob upload error")
+                super().put_object(Bucket=Bucket, Key=Key, Body=Body, IfNoneMatch=IfNoneMatch, **kw)
+            finally:
+                with self._lock:
+                    self.active_puts -= 1
+                    self.events.append(("put_done", Key))
+
+        def get_object(self, *, Bucket, Key):
+            with self._lock:
+                self.active_gets += 1
+                self.max_concurrent_gets = max(self.max_concurrent_gets, self.active_gets)
+            try:
+                if "/blobs/" in Key:
+                    time.sleep(0.01)
+                return super().get_object(Bucket=Bucket, Key=Key)
+            finally:
+                with self._lock:
+                    self.active_gets -= 1
+
+    client = ConcurrentS3()
+    store = m.Store(client, "private")
+    receipt = m.save(store, root, "parallel-run", "a" * 40)
+    assert receipt["files"] == 24
+    assert client.max_concurrent_puts >= 2
+
+    # Every blob finished before the manifest started.
+    mkey = m.manifest_key("parallel-run")
+    manifest_start = client.events.index(("put_start", mkey))
+    blob_dones = [i for i, (ev, k) in enumerate(client.events) if ev == "put_done" and "/blobs/" in k]
+    assert len(blob_dones) == 24
+    assert max(blob_dones) < manifest_start
+
+    # Parallel restore verifies every byte and uses multiple workers.
+    target = tmp_path / "restored"
+    restored = m.restore(store, target, "parallel-run", receipt["manifest_sha256"])
+    assert restored["files"] == 24
+    assert client.max_concurrent_gets >= 2
+    for rel, data in expected.items():
+        assert (target / rel).read_bytes() == data
+        assert (target / rel).stat().st_mode & 0o777 == 0o600
+
+    # A single failing blob during parallel save prevents committing the manifest.
+    client2 = ConcurrentS3()
+    some_blob_key = f"{m.PREFIX}/blobs/{m.digest(expected['muse_handoff/returns/pkg_07/file.csv'])}"
+    client2.fail_on_put = some_blob_key
+    with pytest.raises(RuntimeError, match="simulated blob upload error"):
+        m.save(m.Store(client2, "private"), root, "failed-parallel", "a" * 40)
+    assert m.manifest_key("failed-parallel") not in client2.objects
+
+    # A single corrupted blob during parallel restore leaves no destination or staging dir.
+    client.objects[some_blob_key] = b"x" * len(expected["muse_handoff/returns/pkg_07/file.csv"])
+    with pytest.raises(ValueError, match="blob integrity failure"):
+        m.restore(store, tmp_path / "bad-restore", "parallel-run", receipt["manifest_sha256"])
+    assert not (tmp_path / "bad-restore").exists()
+    assert not list(tmp_path.glob(".muse-restore-*"))

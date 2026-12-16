@@ -5,6 +5,8 @@ import io
 import json
 import os
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -22,25 +24,30 @@ class MemoryS3:
         self.version = 0
         self.puts = []
         self.conflict_latest = False
+        self._lock = threading.Lock()
 
     def put_object(self, *, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, **kw):
         assert Key.startswith("analytics_private/v1/")
         assert IfNoneMatch or IfMatch, "every write must be conditional"
-        if self.conflict_latest and Key == pi.LATEST_INPUTS_KEY:
-            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
-        if IfNoneMatch == "*" and Key in self.objects:
-            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
-        if IfMatch is not None and self.etags.get(Key) != IfMatch:
-            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
-        self.version += 1
-        self.objects[Key] = Body
-        self.etags[Key] = f'"{self.version}"'
-        self.puts.append(Key)
+        with self._lock:
+            if self.conflict_latest and Key == pi.LATEST_INPUTS_KEY:
+                raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+            if IfNoneMatch == "*" and Key in self.objects:
+                raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+            if IfMatch is not None and self.etags.get(Key) != IfMatch:
+                raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+            self.version += 1
+            self.objects[Key] = Body
+            self.etags[Key] = f'"{self.version}"'
+            self.puts.append(Key)
 
     def get_object(self, *, Bucket, Key):
-        if Key not in self.objects:
-            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
-        return {"Body": io.BytesIO(self.objects[Key]), "ETag": self.etags[Key]}
+        with self._lock:
+            if Key not in self.objects:
+                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+            data = self.objects[Key]
+            etag = self.etags[Key]
+        return {"Body": io.BytesIO(data), "ETag": etag}
 
 
 STATE = {"muse_handoff/returns/received.csv": b"file,received_at\nresults_A.csv,2026-05-01\n",
@@ -381,6 +388,156 @@ def test_cli_publish_and_restore_latest_are_status_only_and_reject_mixed_args(tm
                  "--private-dir", str(tmp_path / "bad")])
     assert err.value.code == 2
     assert json.loads(capsys.readouterr().out) == {"step": "state_arguments", "status": "failed"}
+
+
+def test_publish_inputs_skips_unchanged_blobs_and_commits_in_order(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    client = MemoryS3()
+    store = m.Store(client, "private")
+    root = owner_tree(tmp_path)
+    t1 = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+
+    first = pi.publish_inputs(store, root, "a" * 40, now=t1)
+    assert first["action"] == "uploaded"
+    first_blob_puts = [k for k in client.puts if "/blobs/" in k]
+    assert len(first_blob_puts) == len(STATE)
+    # Ordering: all blobs, then manifest, then latest.json last.
+    first_manifest_key = m.manifest_key(first["run_id"])
+    assert client.puts[-2] == first_manifest_key
+    assert client.puts[-1] == pi.LATEST_INPUTS_KEY
+
+    # Modify 1 file and add 1 file duplicating existing content: only 1 new blob is uploaded.
+    new_received = b"file,received_at\nresults_A.csv,2026-05-01\nresults_C.csv,2026-12-16\n"
+    (root / "muse_handoff/returns/received.csv").write_bytes(new_received)
+    dup_path = root / "analytics/exports/geocode_ledger_copy.csv"
+    dup_path.write_bytes(STATE["analytics/exports/geocode_ledger.csv"])
+    client.puts.clear()
+
+    second = pi.publish_inputs(store, root, "b" * 40, now=t1 + timedelta(hours=24))
+    assert second["action"] == "uploaded"
+    second_blob_puts = [k for k in client.puts if "/blobs/" in k]
+    assert second_blob_puts == [f"{m.PREFIX}/blobs/{m.digest(new_received)}"]
+    assert client.puts[-2] == m.manifest_key(second["run_id"])
+    assert client.puts[-1] == pi.LATEST_INPUTS_KEY
+
+    # Restoring the incremental snapshot recovers all unchanged and changed files cleanly.
+    monkeypatch.setattr(pi, "rebuild_seeds", fake_build)
+    checkout, private = clean_checkout(tmp_path), tmp_path / "priv-inc"
+    private.mkdir()
+    result = pi.restore_latest_seeds(store, checkout, private)
+    assert result["files"] == len(STATE) + 1
+    assert (checkout / "muse_handoff/returns/received.csv").read_bytes() == new_received
+    assert (checkout / "analytics/exports/geocode_ledger_copy.csv").read_bytes() == STATE["analytics/exports/geocode_ledger.csv"]
+
+    # If the current manifest is tampered with, publish_inputs fails closed and writes nothing.
+    client.puts.clear()
+    client.objects[m.manifest_key(second["run_id"])] = b'{"tampered":true}'
+    (root / "muse_handoff/returns/received.csv").write_bytes(b"file,received_at\nchanged\n")
+    with pytest.raises(ValueError, match="manifest hash mismatch"):
+        pi.publish_inputs(store, root, "c" * 40, now=t1 + timedelta(hours=48))
+    assert client.puts == []
+
+
+def test_publish_inputs_min_age_hours_and_manual_override(tmp_path, monkeypatch, capsys):
+    from datetime import datetime, timedelta, timezone
+    client = MemoryS3()
+    store = m.Store(client, "private")
+    root = owner_tree(tmp_path)
+    t1 = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+
+    # First upload succeeds even with min_age_hours=20 because latest.json does not exist yet.
+    first = pi.publish_inputs(store, root, "a" * 40, now=t1, min_age_hours=20)
+    assert first["action"] == "uploaded"
+
+    # Within 20 hours, publish_inputs with min_age_hours=20 skips without scanning disk or writing R2.
+    (root / "muse_handoff/returns/received.csv").write_bytes(b"file,received_at\nnew_1.csv,2026-12-16\n")
+    client.puts.clear()
+    monkeypatch.setattr(pi, "collect_inputs_inventory",
+                        lambda *a, **kw: pytest.fail("should not scan disk when skipped_recent"))
+    skipped = pi.publish_inputs(store, root, "a" * 40, now=t1 + timedelta(hours=19, minutes=59),
+                                min_age_hours=20)
+    assert skipped["action"] == "skipped_recent"
+    assert skipped["run_id"] == first["run_id"]
+    assert client.puts == []
+    monkeypatch.undo()
+
+    # Manual command without min_age_hours uploads immediately even within 20 hours.
+    manual = pi.publish_inputs(store, root, "b" * 40, now=t1 + timedelta(hours=1))
+    assert manual["action"] == "uploaded"
+    assert manual["run_id"] != first["run_id"]
+
+    # At >= 20 hours after the latest upload, min_age_hours=20 uploads the new change.
+    (root / "muse_handoff/returns/received.csv").write_bytes(b"file,received_at\nnew_2.csv,2026-12-17\n")
+    client.puts.clear()
+    after_20h = pi.publish_inputs(store, root, "c" * 40, now=t1 + timedelta(hours=21),
+                                  min_age_hours=20)
+    assert after_20h["action"] == "uploaded"
+    assert len([k for k in client.puts if "/blobs/" in k]) == 1
+
+    # Negative min_age_hours is rejected.
+    with pytest.raises(ValueError, match="invalid min_age_hours"):
+        pi.publish_inputs(store, root, "c" * 40, now=t1 + timedelta(hours=45), min_age_hours=-1)
+
+    # CLI --min-age-hours prints status-only JSON when skipped_recent.
+    cli_client = MemoryS3()
+    cli_store = m.Store(cli_client, "private")
+    now_utc = datetime.now(timezone.utc)
+    pi.publish_inputs(cli_store, root, "d" * 40, now=now_utc - timedelta(hours=1))
+
+    class FakeR2:
+        bucket = "private"
+        def _ensure(self):
+            return cli_client
+
+    monkeypatch.setenv("R2_PRIVATE_CONFIRMED", "true")
+    import backend.scrapers_v2.r2 as r2_mod
+    monkeypatch.setattr(r2_mod, "R2Client", FakeR2)
+    receipt = tmp_path / "recent-receipt.json"
+    rc = pi.main(["publish-inputs", "--root", str(root), "--revision", "d" * 40,
+                  "--receipt", str(receipt), "--min-age-hours", "20"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "ok" and out["action"] == "skipped_recent"
+    assert set(out) == {"step", "status", "action", "files", "bytes"}
+
+
+def test_collect_inputs_inventory_limit_errors_name_limit_without_filenames(tmp_path, monkeypatch):
+    root = owner_tree(tmp_path)
+    monkeypatch.setattr(m, "MAX_FILES", 2)
+    with pytest.raises(ValueError) as err:
+        pi.collect_inputs_inventory(root)
+    msg = str(err.value)
+    assert "file count limit" in msg and "3 > 2" in msg
+    assert "received.csv" not in msg and "manifest.csv" not in msg
+    monkeypatch.undo()
+
+    monkeypatch.setattr(m, "MAX_TOTAL", 10)
+    with pytest.raises(ValueError) as err:
+        pi.collect_inputs_inventory(root)
+    msg = str(err.value)
+    assert "total size limit" in msg and "> 10" in msg
+    assert "received.csv" not in msg
+
+
+def test_publish_inputs_failed_blob_never_writes_manifest_or_latest(tmp_path):
+    from datetime import datetime, timezone
+
+    class FailingBlobS3(MemoryS3):
+        def put_object(self, *, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, **kw):
+            if "/blobs/" in Key:
+                time.sleep(0.01)
+                if Key.endswith(m.digest(STATE["analytics/exports/geocode_ledger.csv"])):
+                    raise RuntimeError("transient R2 error")
+            return super().put_object(Bucket=Bucket, Key=Key, Body=Body,
+                                      IfNoneMatch=IfNoneMatch, IfMatch=IfMatch, **kw)
+
+    client = FailingBlobS3()
+    store = m.Store(client, "private")
+    with pytest.raises(RuntimeError, match="transient R2 error"):
+        pi.publish_inputs(store, owner_tree(tmp_path), "a" * 40, run_id="run-fail",
+                          now=datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc))
+    assert m.manifest_key("run-fail") not in client.objects
+    assert pi.LATEST_INPUTS_KEY not in client.objects
 
 
 # --- first baseline -----------------------------------------------------------
