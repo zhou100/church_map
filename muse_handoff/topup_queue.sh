@@ -26,7 +26,22 @@ if [[ ${CHURCHMAP_DATALESS_IO_POLICY:-0} != 1 && $(uname -s) == Darwin ]]; then
 fi
 cd "$(dirname "$0")/.."
 
-PLAN="${MUSE_QUEUE_PLAN:-muse_handoff/outbox/bulk-queue-2026-12-12-remaining/queue_plan.csv}"
+if [[ -n ${MUSE_QUEUE_PLAN:-} ]]; then
+    PLAN="$MUSE_QUEUE_PLAN"
+else
+    PLAN=""
+    PLAN_MTIME=-1
+    for candidate in muse_handoff/outbox/bulk-queue-*/queue_plan.csv; do
+        [[ -f $candidate ]] || continue
+        mtime="$(stat -f %m "$candidate" 2>/dev/null || stat -c %Y "$candidate" 2>/dev/null || printf '0')"
+        [[ $mtime =~ ^[0-9]+$ ]] || mtime=0
+        if ((mtime > PLAN_MTIME)) || { ((mtime == PLAN_MTIME)) && [[ -z $PLAN || $candidate > $PLAN ]]; }; then
+            PLAN="$candidate"
+            PLAN_MTIME=$mtime
+        fi
+    done
+    PLAN="${PLAN:-muse_handoff/outbox/bulk-queue-2026-12-12-remaining/queue_plan.csv}"
+fi
 TARGET="${MUSE_OPEN_ROWS_TARGET:-130000}"
 DRY=0
 case "${1:-}" in
@@ -116,17 +131,21 @@ open_now = open_rows()
 open_packages = sum(row["state"] in ("queued", "started", "needs_fix")
                     for row in status.values())
 print(f"topup: {open_now} rows open in {open_packages} packages; target {target}")
+print(f"topup: plan {plan_path}")
 if open_now >= target:
     print("topup: window is full; nothing to publish")
     raise SystemExit(0)
 
 published, published_rows, set_aside = Counter(), 0, []
-for entry in read_csv(plan_path):
+plan_entries = read_csv(plan_path)
+attempted = set()
+for entry in plan_entries:
     if open_now >= target:
         break
     wp = (entry.get("wp_id") or "").strip()
     if not wp or wp in status:  # already published (or gone): never re-publish
         continue
+    attempted.add(wp)
     rows = rows_of(wp) or int(entry.get("rows") or 0)
     if dry:
         print(f"topup: would publish {wp} ({rows} rows)")
@@ -151,4 +170,14 @@ verb = "would publish" if dry else "published"
 print(f"topup: {verb} {sum(published.values())} package(s), {published_rows} row(s) "
       f"{dict(published)}; open rows ~{open_now} in {open_packages} packages; "
       f"set aside {len(set_aside)} package(s)" + (f" ({', '.join(set_aside)})" if set_aside else ""))
+if open_now < target:
+    remaining = [e for e in plan_entries
+                 if (e.get("wp_id") or "").strip()
+                 and (e.get("wp_id") or "").strip() not in status
+                 and (e.get("wp_id") or "").strip() not in attempted]
+    if not remaining:
+        already = sum(1 for e in plan_entries if (e.get("wp_id") or "").strip() in status)
+        print(f"topup: plan used up: {plan_path} has no unpublished packages left "
+              f"({already} of {len(plan_entries)} entries already in status, "
+              f"{len(attempted)} attempted); open rows {open_now} < target {target}")
 PY

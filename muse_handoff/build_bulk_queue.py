@@ -111,10 +111,11 @@ BUILD_NOTE = (
     "(6 when they are all verify or recheck batches). Package sizes are in `README_FOR_MUSE.md`. "
     "Record `minutes_spent` per row in the run log.")
 FB_NOTE = (
-    "Facebook second pass (optional in pass one). These rows have a known Facebook Page lead, so "
-    "open it only when the site shows nothing dated (A2). If the Page is the only source that dates "
-    "the congregation, write `facebook lead` in `notes` and keep `status = unresolved`; we route it "
-    "to the targeted second pass. Never mark a row unresolved-final just because it needs Facebook.")
+    "Facebook second pass. These rows have a known Facebook Page lead. This is already the targeted "
+    "second pass: open that Page and decide. Read its newest posts, events and About section; use a "
+    "dated post within 12 months as status evidence and fill facts the Page states. Do not write "
+    "`facebook lead` in `notes` again; if the Page cannot settle activity, record what you checked "
+    "and keep `status = unresolved` with the A4 activity-checked line.")
 FIND_NOTE = (
     "Bulk queue: find congregations missing from our directory in the cities of this metro. Use "
     "web search, denomination locators and IRS EO BMF leads (D12, v3.9) and apply section A in "
@@ -488,8 +489,10 @@ def why_for(item: dict) -> str:
         return ("On record with this website. Confirm the site belongs to this congregation (it can belong to "
                 "another church), decide whether it still meets today, and cite each fact from its own pages.")
     if tier == "3_fb_lead":
-        return ("No confirmed website. A known Facebook Page lead is in website_reading. Open it when the site "
-                "shows nothing dated; if the Page is the only source that dates it, write `facebook lead` in notes.")
+        return ("No confirmed website. A known Facebook Page lead is in website_reading. This is the "
+                "Facebook second pass: open that Page and decide; do not write `facebook lead` in notes again. "
+                "Use a dated post within 12 months as status evidence and fill facts the Page states; if the "
+                "Page cannot settle activity, record what you checked and keep unresolved with the A4 line.")
     if tier == "4_contact_or_osm":
         how = ("a street address" if (row.get("address") or "").strip() else
                "a phone number" if (row.get("phone") or "").strip() else "an OpenStreetMap match")
@@ -560,6 +563,129 @@ def status_file() -> Path:
 
 def load_status() -> dict[str, dict]:
     return {r.get("wp_id", ""): r for r in read_csv(status_file())}
+
+
+CANDIDATE_FACT_FIELDS = (
+    "candidate_name", "current_name_native", "denomination_stated", "city", "zip",
+    "official_url", "facebook_page_url", "fb_last_post_date", "street_address",
+    "address_is_worship_location", "phone", "service_times_verbatim",
+    "service_languages", "kids_program_verbatim",
+)
+
+
+def load_candidate_notes(seeds: Path, returns_dirs: list[Path] | None = None) -> dict[str, str]:
+    """Research notes for each candidate from its current `source_file` return."""
+    candidates = read_csv(Path(seeds) / "muse_candidates.csv")
+    roots = returns_dirs if returns_dirs is not None else [
+        HANDOFF / "returns",
+        (Path(os.environ["CHURCHMAP_DRIVE"]) / "returns")
+        if os.environ.get("CHURCHMAP_DRIVE") else None,
+    ]
+    by_source: dict[str, set[str]] = collections.defaultdict(set)
+    for row in candidates:
+        if (row.get("source_file") or "").strip() and row.get("candidate_id"):
+            by_source[row["source_file"].strip()].add(row["candidate_id"])
+    notes: dict[str, str] = {}
+    for source_file, refs in sorted(by_source.items()):
+        paths = []
+        stem = source_file.removeprefix("new_candidates_").removesuffix(".csv") \
+            if hasattr(source_file, "removeprefix") else source_file
+        for root in roots:
+            if root is None or not Path(root).exists():
+                continue
+            paths.append(Path(root) / source_file)
+            m = re.match(r"^new_candidates_(WP\d{4})\.csv$", source_file)
+            if m:
+                paths.append(Path(root) / f"WP-{m.group(1)[2:]}" / "new_candidates.csv")
+            paths.append(Path(root) / stem / "new_candidates.csv")
+        for path in paths:
+            if not path.exists():
+                continue
+            try:
+                rows = read_csv(path)
+            except (OSError, UnicodeDecodeError):
+                continue
+            for row in rows:
+                ref = (row.get("candidate_ref") or "").strip()
+                if ref in refs:
+                    note = (row.get("notes") or "").strip()
+                    if note:
+                        notes[ref] = note
+            break
+    return notes
+
+
+def is_facebook_second_pass(row: dict, candidate: dict, notes: dict[str, str]) -> bool:
+    """An unresolved candidate with a Facebook lead in its notes or a known Page."""
+    ref = row.get("candidate_ref") or row.get("candidate_id") or ""
+    if "facebook lead" in (notes.get(ref) or "").casefold():
+        return True
+    if any((candidate.get(k) or "").strip() for k in
+           ("facebook_page_url", "fb_page_evidence", "fb_last_post_date")):
+        return True
+    official = (candidate.get("official_url") or "").casefold()
+    return "facebook.com" in official or "fb.com" in official
+
+
+def twice_rechecked_without_new(rows: list[dict], status: dict[str, dict],
+                                outbox: Path, returns_dirs: list[Path] | None = None
+                                ) -> tuple[set[str], dict[str, int]]:
+    """Candidate refs whose last two ingested rechecks both returned unresolved
+    with no changed fact. Never counts active rechecks as 'nothing new'."""
+    refs = {r.get("candidate_ref") for r in rows if r.get("candidate_ref")}
+    if not refs:
+        return set(), {"excluded": 0, "all_rounds_nothing": 0}
+    roots = returns_dirs if returns_dirs is not None else [
+        HANDOFF / "returns",
+        (Path(os.environ["CHURCHMAP_DRIVE"]) / "returns")
+        if os.environ.get("CHURCHMAP_DRIVE") else None,
+    ]
+    packages = []
+    for pkg in sorted(Path(outbox).glob("WP-*")):
+        inp = pkg / "recheck_input.csv"
+        if not inp.exists() or (status.get(pkg.name) or {}).get("state") != "ingested":
+            continue
+        inputs = read_csv(inp)
+        if not inputs:
+            continue
+        outputs = {}
+        for root in roots:
+            if root is None:
+                continue
+            for candidate in (Path(root) / f"new_candidates_{pkg.name.replace('-', '')}.csv",
+                              Path(root) / pkg.name / "new_candidates.csv"):
+                if candidate.exists():
+                    try:
+                        for out in read_csv(candidate):
+                            ref = (out.get("candidate_ref") or "").strip()
+                            if ref:
+                                outputs[ref] = out
+                    except (OSError, UnicodeDecodeError):
+                        pass
+                    break
+            else:
+                continue
+            break
+        packages.append(({r["candidate_ref"]: r for r in inputs if r.get("candidate_ref")},
+                         outputs))
+    excluded, all_nothing = set(), 0
+    for ref in refs:
+        rounds = []
+        for inputs, outputs in packages:
+            if ref not in inputs:
+                continue
+            inp, out = inputs[ref], outputs.get(ref)
+            changed = out is None or any(
+                (inp.get(f) or "").strip() != (out.get(f) or "").strip()
+                for f in CANDIDATE_FACT_FIELDS)
+            status_value = (out.get("status") or "").strip() if out is not None else ""
+            rounds.append(out is not None and status_value == "unresolved" and not changed)
+        if len(rounds) >= 2:
+            if all(rounds):
+                all_nothing += 1
+            if rounds[-1] and rounds[-2]:
+                excluded.add(ref)
+    return excluded, {"excluded": len(excluded), "all_rounds_nothing": all_nothing}
 
 
 def queued_subjects(outbox: Path, status: dict) -> set[str]:
@@ -788,13 +914,17 @@ def build_recheck(rows: list[dict], work: Path, kind: str, note: str, seq: int,
         wp = d.next_wp_id()
         pkg = d.OUTBOX / wp
         pkg.mkdir(parents=True)
-        cols = d.ACTIVITY_INPUT_COLS if kind == "recheck_active" else d.RECHECK_INPUT_COLS
+        if kind == "recheck_fb":
+            cols, template = d.FB_RECHECK_INPUT_COLS, d.FB_RECHECK_TASK
+        elif kind == "recheck_active":
+            cols, template = d.ACTIVITY_INPUT_COLS, d.ACTIVITY_TASK
+        else:
+            cols, template = d.RECHECK_INPUT_COLS, d.RECHECK_TASK
         d.write_csv(pkg / "recheck_input.csv", cols, chunk)
         part = note
         (pkg / "TASK.md").write_text(
-            (d.ACTIVITY_TASK if kind == "recheck_active" else d.RECHECK_TASK).format(
-                wp_id=wp, task=wp.replace("-", ""), title=part, n=len(chunk),
-                sha=d.sha256(pkg / "recheck_input.csv")), encoding="utf-8")
+            template.format(wp_id=wp, task=wp.replace("-", ""), title=part, n=len(chunk),
+                            sha=d.sha256(pkg / "recheck_input.csv")), encoding="utf-8")
         made.append({"wp_id": wp, "kind": kind, "lane": "candidates", "tier": kind,
                      "rows": len(chunk), "title": part})
         seq += 1
@@ -900,6 +1030,21 @@ def run(args) -> dict:
     un_rows = [r for r in un_rows if r.get("candidate_ref") not in
                {x.get("candidate_ref") for x in ua_rows}]
     cand_meta = {r.get("candidate_id"): r for r in read_csv(seeds / "muse_candidates.csv")}
+    notes = load_candidate_notes(seeds)
+    fb_recheck_rows = [r for r in un_rows
+                       if is_facebook_second_pass(r, cand_meta.get(r["candidate_ref"], {}), notes)]
+    fb_candidate_refs = {r["candidate_ref"] for r in fb_recheck_rows}
+    un_rows = [r for r in un_rows if r["candidate_ref"] not in fb_candidate_refs]
+    excluded_refs, excluded_report = twice_rechecked_without_new(
+        un_rows + fb_recheck_rows, status, d.OUTBOX,
+        [d.RET, (Path(os.environ["CHURCHMAP_DRIVE"]) / "returns")
+         if os.environ.get("CHURCHMAP_DRIVE") else None])
+    if excluded_refs:
+        un_rows = [r for r in un_rows if r["candidate_ref"] not in excluded_refs]
+        fb_recheck_rows = [r for r in fb_recheck_rows
+                           if r["candidate_ref"] not in excluded_refs]
+    for row in fb_recheck_rows:
+        row["previous_notes"] = notes.get(row["candidate_ref"], "")
 
     def cand_order(rows):
         return sorted(rows, key=lambda r: metro_of(cand_meta.get(r["candidate_ref"], {}), index)[0:1]
@@ -907,10 +1052,11 @@ def run(args) -> dict:
 
     ua_rows = cand_order(ua_rows)
     un_rows = cand_order(un_rows)
-    recheck_used = {str(r["candidate_ref"]) for r in ua_rows + un_rows}
+    fb_recheck_rows = cand_order(fb_recheck_rows)
+    recheck_used = {str(r["candidate_ref"]) for r in ua_rows + un_rows + fb_recheck_rows}
     service = drop_used_subjects(service_pool(index, sent), set(recheck_used))
     worship = drop_used_subjects(worship_pool(index, sent), set(recheck_used))
-    reserved = len(ua_rows) + len(un_rows) + len(service) + len(worship)
+    reserved = len(ua_rows) + len(un_rows) + len(fb_recheck_rows) + len(service) + len(worship)
 
     plan = plan_queue(churches, index, sent, sample, i123, osm, args.target, reserved)
     # apply the dispatch history to the directory rows
@@ -931,14 +1077,17 @@ def run(args) -> dict:
         "planned_verify_rows": len(plan["chosen"]),
         "planned_verify_by_tier": dict(collections.Counter(x["tier"] for x in plan["chosen"])),
         "planned_fb_rows": len(fb_items),
-        "recheck_rows": len(ua_rows) + len(un_rows),
+        "recheck_rows": len(ua_rows) + len(un_rows) + len(fb_recheck_rows),
+        "fb_recheck_rows": len(fb_recheck_rows),
+        "excluded_twice_rechecked": len(excluded_refs),
+        "twice_recheck_report": excluded_report,
         "service_rows": len(service),
         "worship_rows": len(worship),
         "history_window_days": args.recent_days,
         "target": args.target,
         "candidate_duplicates": "excluded upstream (build_seeds CANDIDATE_DUPLICATES)",
         "planned_total_rows": len(plan["chosen"]) + len(fb_items) + len(ua_rows) + len(un_rows)
-                              + len(service) + len(worship),
+                              + len(fb_recheck_rows) + len(service) + len(worship),
     }
     if not args.build:
         summary["mode"] = "dry-run"
@@ -954,6 +1103,9 @@ def run(args) -> dict:
                           len(made) + 1)
     made += build_recheck(un_rows, work, "recheck",
                           "bulk queue: re-check unresolved congregations",
+                          len(made) + 1)
+    made += build_recheck(fb_recheck_rows, work, "recheck_fb",
+                          "Facebook second pass: unresolved congregations with a known Page lead",
                           len(made) + 1)
     if service:
         made += build_service_packages(service, work, len(made) + 1)
