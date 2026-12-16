@@ -8,6 +8,9 @@
 # Mac cycle and a direct intake_incremental.sh run serialize on one path. It uses
 # the version=1/state=held/host/epoch format rclone_drive.sh already reads, and is
 # written with a temp file + rename so a reader never sees a half-written state.
+# The owner refreshes a `heartbeat` timestamp as it makes progress; staleness is
+# measured from that heartbeat (or epoch for older lock files), so a long cycle
+# that keeps advancing keeps the lock while a stuck cycle's lock can be reclaimed.
 #
 # Decisions about the lock are made under a short-lived sibling mutex directory
 # ($file.mutex): the first contender creates it, and only the process whose
@@ -43,14 +46,16 @@ _intake_lock_token() {
 }
 
 _intake_lock_fresh_held() {
-    local file=$1 now=$2 state epoch age
+    local file=$1 now=$2 state epoch heartbeat age
     _INTAKE_LOCK_AGE=""
     [[ -f $file ]] || return 1
     state="$(_intake_lock_field state "$file")"
     [[ $state == held ]] || return 1
     epoch="$(_intake_lock_field epoch "$file")"
     [[ $epoch =~ ^[0-9]+$ ]] || return 1
-    age=$((now - epoch))
+    heartbeat="$(_intake_lock_field heartbeat "$file")"
+    [[ $heartbeat =~ ^[0-9]+$ ]] || heartbeat="$epoch"
+    age=$((now - heartbeat))
     if ((age < 0)); then
         age=0
     fi
@@ -134,8 +139,8 @@ intake_lock_acquire() {
     started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     tmp="$file.tmp.$$.$RANDOM"
     rc=0
-    if ! printf 'version=1\nstate=held\nhost=%s\nstarted_at=%s\nepoch=%s\npid=%s\ntoken=%s\n' \
-            "$host" "$started_at" "$now" "$$" "$token" >"$tmp" 2>/dev/null; then
+    if ! printf 'version=1\nstate=held\nhost=%s\nstarted_at=%s\nepoch=%s\nheartbeat=%s\npid=%s\ntoken=%s\n' \
+            "$host" "$started_at" "$now" "$now" "$$" "$token" >"$tmp" 2>/dev/null; then
         rc=1
     elif ! mv -f "$tmp" "$file" 2>/dev/null; then
         rc=1
@@ -153,6 +158,37 @@ intake_lock_acquire() {
     _intake_lock_release_mutex "$mutex"
     INTAKE_LOCK_TOKEN="$token"
     INTAKE_LOCK_OWNED=1
+    return 0
+}
+
+intake_lock_heartbeat() {
+    ((INTAKE_LOCK_OWNED == 1)) || return 0
+    local file="$INTAKE_LOCK_FILE" token="$INTAKE_LOCK_TOKEN" host now tmp mutex
+    local state stored_token started_at epoch pid
+    [[ -n $file && -n $token && -f $file ]] || return 0
+    mutex="$file.mutex"
+    if ! _intake_lock_take_mutex "$mutex"; then
+        return 0
+    fi
+    state="$(_intake_lock_field state "$file")"
+    stored_token="$(_intake_lock_field token "$file")"
+    if [[ $state != held || $stored_token != "$token" ]]; then
+        _intake_lock_release_mutex "$mutex"
+        return 0
+    fi
+    host="$(_intake_lock_field host "$file")"
+    started_at="$(_intake_lock_field started_at "$file")"
+    epoch="$(_intake_lock_field epoch "$file")"
+    pid="$(_intake_lock_field pid "$file")"
+    now="$(date -u +%s)"
+    tmp="$file.tmp.$$.$RANDOM"
+    if printf 'version=1\nstate=held\nhost=%s\nstarted_at=%s\nepoch=%s\nheartbeat=%s\npid=%s\ntoken=%s\n' \
+            "$host" "$started_at" "$epoch" "$now" "$pid" "$token" >"$tmp" 2>/dev/null; then
+        mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+    else
+        rm -f "$tmp" 2>/dev/null || true
+    fi
+    _intake_lock_release_mutex "$mutex"
     return 0
 }
 
@@ -179,8 +215,8 @@ intake_lock_release() {
     [[ -n $started_at ]] || started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     now="$(date -u +%s)"
     tmp="$file.tmp.$$.$RANDOM"
-    if printf 'version=1\nstate=released\nhost=%s\nstarted_at=%s\nepoch=%s\npid=%s\ntoken=%s\n' \
-            "$host" "$started_at" "$now" "$$" "$token" >"$tmp" 2>/dev/null; then
+    if printf 'version=1\nstate=released\nhost=%s\nstarted_at=%s\nepoch=%s\nheartbeat=%s\npid=%s\ntoken=%s\n' \
+            "$host" "$started_at" "$now" "$now" "$$" "$token" >"$tmp" 2>/dev/null; then
         mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
     else
         rm -f "$tmp" 2>/dev/null || true

@@ -118,6 +118,9 @@ log() {
     line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
     printf '%s\n' "$line" >>"$LOG" 2>/dev/null || true
     printf '%s\n' "$line" >&2
+    if [[ ${INTAKE_LOCK_OWNED:-0} == 1 ]] && declare -F intake_lock_heartbeat >/dev/null; then
+        intake_lock_heartbeat || true
+    fi
 }
 
 # One durable line per pipeline step, written when the step starts. If a step
