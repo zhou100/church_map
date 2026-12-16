@@ -155,3 +155,16 @@ def test_find_note_uses_the_v39_discovery_sources():
     assert "churchfinder.com" in note and "church.oursweb.net" in note
     assert "must not be used" in note
     assert "directory sweep" not in note
+
+
+def test_a_subject_goes_into_at_most_one_new_package_pool():
+    used = {"CH-1"}
+    rows = [
+        {"subject_id": "CH-1", "name": "already used"},
+        {"subject_id": "CH-2", "name": "first"},
+        {"subject_id": "CH-2", "name": "same subject twice"},
+        {"subject_id": "CH-3", "name": "different"},
+    ]
+    kept = q.drop_used_subjects(rows, used)
+    assert [r["subject_id"] for r in kept] == ["CH-2", "CH-3"]
+    assert used == {"CH-1", "CH-2", "CH-3"}
