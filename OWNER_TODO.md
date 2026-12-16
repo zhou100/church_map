@@ -130,8 +130,9 @@ the shared folder and moves files with `rclone copy` only; the intake never runs
 Both workers use the same file in the shared folder:
 `$CHURCHMAP_RCLONE_REMOTE/.churchmap-intake.lock` (or
 `$CHURCHMAP_DRIVE/.churchmap-intake.lock` for Google Drive for desktop). It holds
-the host and a Unix timestamp and goes stale after three hours
-(`CHURCHMAP_INTAKE_LOCK_TTL`). The Mac writes it through `rclone rcat`; the
+the host and a Unix timestamp, refreshes a heartbeat while the cycle logs progress,
+and goes stale after three hours without progress (`CHURCHMAP_INTAKE_LOCK_TTL`).
+The Mac writes it through `rclone rcat`; the
 Windows/WSL pull (`muse_handoff/drive_pull_hourly.sh`) reads and writes the same
 name from the mounted `G:` folder. Releasing overwrites it with
 `state=released`; the file is never deleted. If a run is killed, the other host
@@ -378,7 +379,7 @@ binaries, then re-run the restore.
 | `CHURCHMAP_RCLONE_REMOTE` | unset | headless Drive root, for example `gdrive:churchmap-handoff`; when set, the intake uses the mirror instead of Google Drive for desktop |
 | `CHURCHMAP_RCLONE_PRIVATE_REMOTE` | unset | optional `gdrive:churchmap-private`; `pull` copies it next to the mirror for `restore_from_bundle.sh` |
 | `CHURCHMAP_DRIVE_MIRROR` | `/Volumes/data/code/churchmap-drive/churchmap-handoff` | local mirror that becomes `CHURCHMAP_DRIVE` when rclone is configured |
-| `CHURCHMAP_INTAKE_LOCK_TTL` | `10800` (3 hours) | seconds before the shared `.churchmap-intake.lock` is treated as stale |
+| `CHURCHMAP_INTAKE_LOCK_TTL` | `10800` (3 hours) | seconds without a cycle heartbeat before the shared `.churchmap-intake.lock` is treated as stale |
 | `CHURCHMAP_RCLONE_BIN` | `rclone` | rclone executable |
 | `CHURCHMAP_PG_DIR` | `~/churchmap-pg` | agent-owned Postgres data directory |
 | `CHURCHMAP_PG_SOCKET` | macOS: `CHURCHMAP_PG_DIR` when it holds `.s.PGSQL.<port>`; unset elsewhere | Unix socket directory for `pg_isready`, psycopg and dbt client connections; the server still listens on `127.0.0.1` only |

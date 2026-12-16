@@ -299,7 +299,11 @@ intake_lock_release
     stale = int(time.time()) - 4 * 3600
     lines = lock.read_text(encoding="utf-8").splitlines()
     lock.write_text(
-        "\n".join(f"epoch={stale}" if line.startswith("epoch=") else line for line in lines)
+        "\n".join(
+            f"heartbeat={stale}" if line.startswith("heartbeat=")
+            else f"epoch={stale}" if line.startswith("epoch=") else line
+            for line in lines
+        )
         + "\n",
         encoding="utf-8",
     )
@@ -315,6 +319,76 @@ intake_lock_release
     assert after == reclaimed, "the stale owner overwrote the new owner's lock"
     assert "state=held" in after
     assert "token=" in after
+
+
+def test_heartbeat_keeps_a_progressing_owner_and_stuck_owner_goes_stale(tmp_path):
+    lock = tmp_path / "drive" / ".churchmap-intake.lock"
+    lock.parent.mkdir(parents=True)
+    env = _lock_env(
+        tmp_path,
+        CHURCHMAP_INTAKE_LOCK_TTL="2",
+        CHURCHMAP_INTAKE_LOCK_WAIT_STEPS="10",
+    )
+    acquired = tmp_path / "acquired"
+    stop_beat = tmp_path / "stop-beat"
+    beat_stopped = tmp_path / "beat-stopped"
+    release = tmp_path / "release"
+    holder_script = """set -uo pipefail
+. "$1"
+intake_lock_acquire "$2" || exit 1
+: >"$3"
+while [[ ! -f $4 ]]; do
+    intake_lock_heartbeat
+    sleep 0.2
+done
+: >"$5"
+while [[ ! -f $6 ]]; do sleep 0.05; done
+intake_lock_release
+"""
+    holder = subprocess.Popen(
+        [
+            "bash", "-c", holder_script, "holder-heartbeat",
+            str(INTAKE_LOCK), str(lock), str(acquired), str(stop_beat),
+            str(beat_stopped), str(release),
+        ],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not acquired.exists():
+            assert holder.poll() is None, holder.communicate()
+            assert time.monotonic() < deadline, "holder did not acquire the lock"
+            time.sleep(0.02)
+        old = lock.read_text(encoding="utf-8")
+        old_token = next(line.split("=", 1)[1] for line in old.splitlines()
+                         if line.startswith("token="))
+        # The cycle has now run past the 2s stale limit, but its heartbeat keeps it fresh.
+        time.sleep(2.6)
+        busy = _run_acquire(lock, env)
+        assert busy.returncode == 1, busy.stdout + busy.stderr
+        assert old_token in lock.read_text(encoding="utf-8")
+
+        # Stop its progress: after one stale interval the lock can be reclaimed.
+        stop_beat.write_text("", encoding="utf-8")
+        deadline = time.monotonic() + 10
+        while not beat_stopped.exists():
+            assert holder.poll() is None, holder.communicate()
+            assert time.monotonic() < deadline, "holder did not stop heartbeating"
+            time.sleep(0.02)
+        time.sleep(2.6)
+        second = _run_acquire(lock, env)
+        assert second.returncode == 0, second.stdout + second.stderr
+        reclaimed = lock.read_text(encoding="utf-8")
+        new_token = next(line.split("=", 1)[1] for line in reclaimed.splitlines()
+                         if line.startswith("token="))
+        assert "state=held" in reclaimed and new_token != old_token
+    finally:
+        stop_beat.touch(exist_ok=True)
+        release.touch(exist_ok=True)
+        out, err = holder.communicate(timeout=20)
+    assert holder.returncode == 0, out + err
+    assert lock.read_text(encoding="utf-8") == reclaimed, "stale owner overwrote the new lock"
+    assert "state=held" in lock.read_text(encoding="utf-8")
 
 
 # --- rebuild_sidecar.sh reader scope ---------------------------------------
