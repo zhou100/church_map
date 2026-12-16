@@ -328,6 +328,76 @@ def test_hanging_pg_isready_becomes_a_logged_skip_not_a_stall(tmp_path):
     assert "postgres-missing" in summary
 
 
+def test_hanging_pg_ctl_start_times_out_releases_lock_and_skips(tmp_path):
+    pgdata = tmp_path / "pgdata"
+    pgdata.mkdir()
+    repo, pgbin = _stage_repo(tmp_path, with_pg_ctl=True)
+    _write_exec(
+        pgbin / "pg_ctl",
+        "#!/usr/bin/env bash\n"
+        'printf "PGCTL %s\\n" "$*" >>"$PGCTL_LOG"\n'
+        "exec sleep 30\n",
+    )
+    sock = tmp_path / "pgsock"
+    sock.mkdir()
+    env = _env(
+        tmp_path,
+        pgbin,
+        pg_dir=pgdata,
+        CHURCHMAP_PG_SOCKET=str(sock),
+        PG_READY_MARKER=str(tmp_path / "ready.marker"),
+        CHURCHMAP_PG_START_TIMEOUT="1",
+    )
+
+    started = time.monotonic()
+    proc = _run_cycle(repo, env, timeout=30)
+    elapsed = time.monotonic() - started
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert elapsed < 15, f"the hung pg_ctl start stalled the cycle for {elapsed:.1f}s"
+
+    log_text = "\n".join(_lines(tmp_path / "private" / "intake.log"))
+    assert "pg: pg_ctl start timed out after 1s" in log_text
+    assert "skip: local Postgres is not ready" in log_text
+    summary = _lines(tmp_path / "private" / "intake_log.csv")[-1]
+    assert "postgres-missing" in summary
+    lock = _lines(tmp_path / "drive" / ".churchmap-intake.lock")
+    assert any(line == "state=released" for line in lock), lock
+
+
+def test_pg_start_times_out_a_hung_pg_ctl(tmp_path):
+    pgdata = tmp_path / "pgdata"
+    pgdata.mkdir()
+    sock = tmp_path / "pgsock"
+    sock.mkdir()
+    pgbin = tmp_path / "pgbin"
+    pgbin.mkdir()
+    _write_exec(pgbin / "pg_isready", "#!/usr/bin/env bash\nexit 1\n")
+    _write_exec(
+        pgbin / "pg_ctl",
+        "#!/usr/bin/env bash\n"
+        'printf "PGCTL %s\\n" "$*" >>"$PGCTL_LOG"\n'
+        "exec sleep 30\n",
+    )
+    env = _env(
+        tmp_path,
+        pgbin,
+        pg_dir=pgdata,
+        CHURCHMAP_PG_SOCKET=str(sock),
+        CHURCHMAP_PG_START_TIMEOUT="1",
+        CHURCHMAP_PG_BIN=str(pgbin),
+    )
+
+    started = time.monotonic()
+    proc = subprocess.run(
+        ["bash", str(PG_START)], env=env, capture_output=True, text=True, timeout=30
+    )
+    elapsed = time.monotonic() - started
+    assert proc.returncode == 124, proc.stdout + proc.stderr
+    assert elapsed < 15, f"the hung pg_ctl start stalled for {elapsed:.1f}s"
+    assert "pg_start: pg_ctl start timed out after 1s" in proc.stderr
+    assert len(_lines(tmp_path / "pgctl.log")) == 1
+
+
 def test_pg_start_probes_the_socket_and_keeps_the_server_on_loopback(tmp_path):
     pgdata = tmp_path / "pgdata"
     pgdata.mkdir()
