@@ -383,6 +383,7 @@ binaries, then re-run the restore.
 | `CHURCHMAP_PG_DIR` | `~/churchmap-pg` | agent-owned Postgres data directory |
 | `CHURCHMAP_PG_SOCKET` | macOS: `CHURCHMAP_PG_DIR` when it holds `.s.PGSQL.<port>`; unset elsewhere | Unix socket directory for `pg_isready`, psycopg and dbt client connections; the server still listens on `127.0.0.1` only |
 | `CHURCHMAP_PG_BIN` | Homebrew `postgresql@16/bin` | Postgres binaries |
+| `CHURCHMAP_PG_START_TIMEOUT` | `30` | seconds before a hung `pg_ctl start` is stopped and the cycle skips to the next run |
 | `CHURCHMAP_TOPUP_BELOW` | `12` | top up the Muse queue when open packages are below this |
 | `CHURCHMAP_INTAKE_CMD` | unset | explicit incremental intake command, if it is not one of the auto-detected paths |
 | `CHURCHMAP_PUBLISH_RUN_DIR` | unset | reuse an already reviewed gate run directory instead of a fresh dry run |

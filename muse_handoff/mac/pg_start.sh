@@ -17,6 +17,10 @@ fi
 PGDATA="${CHURCHMAP_PG_DIR:-$HOME/churchmap-pg}"
 PGPORT="${ANALYTICS_PGPORT:-5433}"
 PGHOST="${ANALYTICS_PGHOST:-127.0.0.1}"
+PG_START_TIMEOUT="${CHURCHMAP_PG_START_TIMEOUT:-30}"
+if [[ ! $PG_START_TIMEOUT =~ ^[1-9][0-9]*$ ]]; then
+    PG_START_TIMEOUT=30
+fi
 PG_BIN="${CHURCHMAP_PG_BIN:-}"
 PG_TARGET_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pg_target.sh"
 
@@ -59,5 +63,11 @@ if ((ready_rc == 124)); then
 fi
 
 # listen_addresses stays loopback; the socket path is only ever passed to -k.
-exec "$PG_BIN/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" -w \
-    -o "-p $PGPORT -k $PGDATA -c listen_addresses=127.0.0.1" start
+start_rc=0
+churchmap_run_timeout "$PG_START_TIMEOUT" "$PG_BIN/pg_ctl" -D "$PGDATA" \
+    -l "$PGDATA/server.log" -w \
+    -o "-p $PGPORT -k $PGDATA -c listen_addresses=127.0.0.1" start || start_rc=$?
+if ((start_rc == 124)); then
+    printf 'pg_start: pg_ctl start timed out after %ss\n' "$PG_START_TIMEOUT" >&2
+fi
+exit "$start_rc"
