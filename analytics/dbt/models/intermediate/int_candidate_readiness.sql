@@ -37,7 +37,9 @@ joined as (
         -- map-ready congregations had a quote our re-check could not find.
         coalesce({{ displayable("cand.muse_status = 'active'", 'cand.status_source_type',
                                   'coalesce(k.status_source_verified, false)', 'true',
-                                  'coalesce(cand.fb_last_post_date >= a.as_of_date - 365, false)') }}, false)
+                                  'coalesce(cand.fb_last_post_date >= a.as_of_date - 365, false)',
+                                  'false', 'cand.status_source_url', 'cand.candidate_name',
+                                  'cand.official_url') }}, false)
                                                                          as verified_active,
         coalesce(cand.fb_last_post_date >= a.as_of_date - 365, false)    as fb_page_fresh,
         coalesce(k.address_source_verified, false)                       as address_source_verified,
@@ -55,10 +57,10 @@ joined as (
 rules as (
     select
         *,
-        {{ displayable('street_address is not null', 'address_source_type', 'address_source_verified', 'verified_active', 'fb_page_fresh') }} as address_displayable,
-        {{ displayable('phone is not null',          'phone_source_type',   'phone_source_verified',   'verified_active', 'fb_page_fresh') }} as phone_displayable,
-        {{ displayable('service_times is not null',  'service_source_type', 'service_source_verified', 'verified_active', 'fb_page_fresh') }} as service_displayable,
-        {{ displayable('kids_program is not null',   'kids_source_type',    'kids_source_verified',    'verified_active', 'fb_page_fresh') }} as kids_displayable
+        {{ displayable('street_address is not null', 'address_source_type', 'address_source_verified', 'verified_active', 'fb_page_fresh', 'false', 'address_source_url', 'candidate_name', 'official_url') }} as address_displayable,
+        {{ displayable('phone is not null',          'phone_source_type',   'phone_source_verified',   'verified_active', 'fb_page_fresh', 'false', 'phone_source_url', 'candidate_name', 'official_url') }} as phone_displayable,
+        {{ displayable('service_times is not null',  'service_source_type', 'service_source_verified', 'verified_active', 'fb_page_fresh', 'false', 'service_source_url', 'candidate_name', 'official_url') }} as service_displayable,
+        {{ displayable('kids_program is not null',   'kids_source_type',    'kids_source_verified',    'verified_active', 'fb_page_fresh', 'false', 'kids_source_url', 'candidate_name', 'official_url') }} as kids_displayable
     from joined
 ),
 ready as (
