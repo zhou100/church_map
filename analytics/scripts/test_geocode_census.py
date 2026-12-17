@@ -101,6 +101,77 @@ class CensusSafetyTests(unittest.TestCase):
     def test_shared_validator_handles_name_abbreviations(self):
         self.assertEqual(assess_street("10 ST LAWRENCE AVE, TEST CITY, CA", "10 Saint Lawrence Avenue")[0], "ok")
 
+    def test_address_text_normalisation_matches_census_spellings(self):
+        cases = [
+            ("1209 MCHENRY AVE, MODESTO, CA, 95350", "1209-B McHenry Ave"),
+            ("100 MAIN ST, MODESTO, CA, 95350", "100A Main St"),
+            ("22824 2ND ST, HAYWARD, CA, 94541", "22824 Second St"),
+            ("566 N 5TH ST, SAN JOSE, CA, 95112", "566 N. Fifth Street"),
+            ("37968 3RD ST, FREMONT, CA, 94536", "37968 Third St."),
+            ("304 7TH ST, REDLANDS, CA, 92374", "304 Seventh St."),
+            ("900 S DORA ST, UKIAH, CA, 95482", "900 So. Dora St"),
+            ("39696 HWY 41, OAKHURST, CA, 93644", "39696 State Highway 41"),
+            ("31520 CAM CAPISTRANO, SAN JUAN CAPISTRANO, CA, 92675", "31520 Camino Capistrano"),
+            ("1 N CLL CESAR CHAVEZ, SANTA BARBARA, CA, 93103", "1 N Calle Cesar Chavez Suite 21"),
+            ("119 AVE DE LA ESTRELLA, SANTA BARBARA, CA, 93103", "119 Avenida de la Estrella"),
+            ("15665 PSO DEL SUR, SAN DIEGO, CA, 92127", "15665 Paseo Del Sur"),
+            ("1501 S EL CAMINO REAL, SAN MATEO, CA, 94402", "1501 S. El Camino Real"),
+            ("23122 ARROYO VIS, SAN DIEGO, CA, 92127", "23122 Arroyo Vista"),
+            ("220 2ND ST SW, COEBURN, VA, 24230", "220 2nd Street, SW"),
+            ("1265 W MCCOY LN, SANTA MARIA, CA, 93455", "1265 W. McCoy Ln, Suites E&F"),
+            ("2707 MAIN ST, SAYREVILLE, NJ, 08872", "2707 Main St Extension"),
+            ("1675 E AVE Q-15, PALMDALE, CA, 93550", "1675 E Ave Q15"),
+            ("2506 STATE RTE 134 E, HEADLAND, AL, 36345", "2506 State Highway 134 E"),
+            ("3975 N US HWY 67, FLORISSANT, MO, 63034", "3975 N. Hwy 67"),
+            ("250 S SAINT MARYS RD, LIBERTYVILLE, IL, 60048", "250 South St. Mary’s Road"),
+        ]
+        for matched, street in cases:
+            with self.subTest(street=street):
+                self.assertEqual(assess_street(matched, street)[0], "ok")
+
+    def test_prefixed_avenue_still_needs_direction_proof(self):
+        matched = "24933 W AVE STANFORD, VALENCIA, CA, 91355"
+        self.assertEqual(assess_street(matched, "24933 Avenue Stanford")[0], "needs_review")
+        self.assertEqual(assess_street(matched, "24933 Avenue Stanford", direction_proven=True)[0], "ok")
+
+    def test_opposite_directions_are_never_accepted_by_range_proof(self):
+        for matched, street in (
+            ("2 N CHESTER PIKE, GLENOLDEN, PA, 19036", "2 South Chester Pike"),
+            ("135 MAIN ST S, TRACY, CA, 95376", "135 Main St N"),
+            ("900 N DORA ST, UKIAH, CA, 95482", "900 So. Dora St"),
+        ):
+            with self.subTest(street=street):
+                self.assertEqual(assess_street(matched, street)[0], "needs_review")
+                self.assertEqual(assess_street(matched, street, direction_proven=True)[0], "needs_review")
+
+    def test_same_direction_in_another_position_needs_only_range_proof(self):
+        matched = "1239 DEL WEBB BLVD W, SUN CITY CENTER, FL, 33573"
+        self.assertEqual(assess_street(matched, "1239 W. Del Webb Blvd")[0], "needs_review")
+        self.assertEqual(assess_street(matched, "1239 W. Del Webb Blvd", direction_proven=True)[0], "ok")
+
+    def test_omitted_suffix_does_not_match_a_longer_different_street(self):
+        matched = "1401 ALCOVY MOUNTAIN RD SE, MONROE, GA, 30655"
+        self.assertEqual(assess_street(matched, "1401 Alcovy Street")[0], "failed")
+
+    def test_alphanumeric_house_number_is_kept_for_direction_proof(self):
+        from geocode_census import complete_street_key
+        self.assertEqual(complete_street_key("306A W Eaton Ave")[0], "306a")
+
+    def test_shared_coordinate_collision_is_withheld_after_normalisation(self):
+        rows = {"a": source(street="22824 Second St", city="Hayward", zip="94541"),
+                "b": source(street="22825 Second St", city="Hayward", zip="94541")}
+        output = [{"geo_id": k, "status": "ok", "latitude": "37.432342", "longitude": "-121.885959"} for k in rows]
+        self.assertEqual(validate_clusters(output, rows), [])
+        self.assertTrue(all(o["status"] == "needs_review" and not o["latitude"] for o in output))
+        # Opposite directions also stay distinct addresses even with otherwise equal text.
+        rows = {"a": source(street="100 Main St N"), "b": source(street="100 Main St S")}
+        output = [{"geo_id": k, "status": "ok", "latitude": "37.5", "longitude": "-122.3"} for k in rows]
+        self.assertEqual(validate_clusters(output, rows), [])
+        # The same address in two spellings is a legitimate shared pin.
+        rows = {"a": source(street="22824 Second St", city="Hayward"), "b": source(street="22824 2nd St", city="Hayward")}
+        output = [{"geo_id": k, "status": "ok", "latitude": "37.5", "longitude": "-122.3"} for k in rows]
+        self.assertEqual(len(validate_clusters(output, rows)), 1)
+
     def test_tie_does_not_choose_coordinates(self):
         out = classify(source(), ["candidate:test", "address", "Tie"], "now", boundaries=BOUNDARIES)
         self.assertEqual((out["status"], out["match_type"], out["latitude"]), ("needs_review", "Tie", ""))

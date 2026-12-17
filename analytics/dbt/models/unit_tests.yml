@@ -338,6 +338,40 @@ unit_tests:
         - {church_id: 5, scope_status: in_scope_labeled, scope_basis: denomination}
         - {church_id: 6, scope_status: in_scope, scope_basis: muse}
 
+  - name: unknown_scope_keeps_denomination_and_name
+    description: >
+      Muse's entity_type='unknown' is not a ruling: a denomination mapping
+      (out_of_scope, in_scope_labeled, pending) and the religious-house name
+      pattern must outrank it. Only an unknown row with neither keeps pending.
+    model: int_scope
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, osm_name: First Universalist, denomination: Universalist}
+          - {church_id: 2, osm_name: Ward Chapel, denomination: Mormon}
+          - {church_id: 3, osm_name: Sisters of Mercy House, denomination: null}
+          - {church_id: 4, osm_name: Grace Church, denomination: null}
+          - {church_id: 5, osm_name: Beth Yeshua, denomination: Messianic Jewish}
+      - input: ref('denomination_scope')
+        rows:
+          - {denomination_key: universalist, scope_status: out_of_scope, display_tradition: null}
+          - {denomination_key: mormon, scope_status: in_scope_labeled, display_tradition: The Church of Jesus Christ of Latter-day Saints}
+          - {denomination_key: messianic jewish, scope_status: pending, display_tradition: null}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, entity_type: unknown, duplicate_of_church_id: null}
+          - {church_id: 2, entity_type: unknown, duplicate_of_church_id: null}
+          - {church_id: 3, entity_type: unknown, duplicate_of_church_id: null}
+          - {church_id: 4, entity_type: unknown, duplicate_of_church_id: null}
+          - {church_id: 5, entity_type: unknown, duplicate_of_church_id: null}
+    expect:
+      rows:
+        - {church_id: 1, scope_status: out_of_scope, scope_basis: denomination}
+        - {church_id: 2, scope_status: in_scope_labeled, scope_basis: denomination}
+        - {church_id: 3, scope_status: not_a_congregation, scope_basis: name_pattern}
+        - {church_id: 4, scope_status: pending, scope_basis: muse}
+        - {church_id: 5, scope_status: pending, scope_basis: denomination}
+
   - name: active_needs_activity_evidence_that_holds_up
     description: >
       Muse's "active" counts only with a dated quote our re-check verified on the church's
@@ -548,6 +582,68 @@ unit_tests:
         - {church_id: 3, visit_ready: false}
         - {church_id: 4, visit_ready: false}
         - {church_id: 5, visit_ready: true}
+
+  - name: pin_check_off_is_cured_only_by_a_usable_pin_within_1000m
+    description: >
+      A stale pin_check='off' no longer blocks visit-ready when a usable Census
+      pin for the verified address is at most 1,000 m from the current pin.
+      Without that usable pin, or with a pin more than 1,000 m away, it stays
+      blocked: a far-away pin is never counted for a visit.
+    model: int_location_readiness
+    overrides:
+      vars:
+        visit_ready_coverage: national
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 2, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 3, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+          - {church_id: 4, source: osm, street_text: Main St, has_house_number: true, has_google_address: false, city: San Mateo, state: CA, coords_ok: true}
+      - input: ref('int_scope')
+        rows:
+          - {church_id: 1, scope_status: in_scope}
+          - {church_id: 2, scope_status: in_scope}
+          - {church_id: 3, scope_status: in_scope}
+          - {church_id: 4, scope_status: in_scope}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: 'off', street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 2, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: 'off', street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 3, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: 'off', street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+          - {church_id: 4, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: 'off', street_address: 100 Main St, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes'}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: phone, is_verified: true}
+      - input: ref('fact_holds')
+        format: sql
+        rows: "select null::bigint as church_id, null::text as field, null::text as reason where false"
+      - input: ref('int_coordinate_clusters')
+        format: sql
+        rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
+      - input: ref('int_geocodes')
+        rows:
+          - {subject_type: church, subject_id: '1', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.0}
+          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.1}
+          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: false, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 200.0}
+          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 250.0}
+    expect:
+      rows:
+        - {church_id: 1, visit_ready: true}
+        - {church_id: 2, visit_ready: false}
+        - {church_id: 3, visit_ready: false}
+        - {church_id: 4, visit_ready: true}
 
   - name: published_new_congregations_visit_ready_rules
     description: >
