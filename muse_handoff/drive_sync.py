@@ -1239,8 +1239,15 @@ def probe_websites() -> str:
         timeout = int(os.environ.get("CHURCHMAP_WEBSITE_PROBE_TIMEOUT", str(WEBSITE_PROBE_TIMEOUT_S)))
     except ValueError:
         timeout = WEBSITE_PROBE_TIMEOUT_S
+    if timeout <= 0:
+        timeout = WEBSITE_PROBE_TIMEOUT_S
+    margin = min(60.0, max(0.1, timeout * 0.1))
+    budget = max(0.0, timeout - margin)
     try:
-        p = subprocess.run([sys.executable, str(script)], timeout=timeout)
+        p = subprocess.run(
+            [sys.executable, str(script), "--time-budget-seconds", f"{budget:g}"],
+            timeout=timeout,
+        )
     except subprocess.TimeoutExpired:
         print(f"website probe timed out after {timeout}s; continuing with existing verifications",
               file=sys.stderr)

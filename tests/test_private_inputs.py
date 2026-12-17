@@ -60,6 +60,12 @@ _GEOCODE_RECONCILIATION = json.dumps({
     "input_sha256": hashlib.sha256(_GEOCODE_INPUT).hexdigest(),
     "output_sha256": hashlib.sha256(_GEOCODE_OUTPUT).hexdigest(),
 }, sort_keys=True).encode()
+_WEBSITE_PROBES = (
+    b"subject_type,subject_id,official_url,expected_name,expected_street,expected_city,"
+    b"verdict,match,http_status,checked_at,note,last_attempt_at\n"
+    b"church,1,https://a.example/,Grace Church,1 Main St,Springfield,verified,street,200,"
+    b"2026-12-17T00:00:00Z,,2026-12-17T00:00:00Z\n"
+)
 STATE = {
     "muse_handoff/returns/received.csv": b"file,received_at\nresults_WP0001.csv,2026-05-01\n",
     "muse_handoff/returns/results_WP0001.csv": b"church_id\n1\n",
@@ -69,6 +75,7 @@ STATE = {
     "analytics/exports/geocode_output.csv": _GEOCODE_OUTPUT,
     "analytics/exports/geocode_reconciliation.json": _GEOCODE_RECONCILIATION,
     "analytics/exports/geocode_input_match.csv": _GEOCODE_INPUT,
+    "analytics/exports/website_probes.csv": _WEBSITE_PROBES,
 }
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -221,6 +228,7 @@ def test_upload_manifest_keeps_only_build_read_files(tmp_path):
         "analytics/exports/geocode_input_old.csv": b"old input",
         "analytics/exports/geocode_ledger.csv": b"ledger",
         "analytics/exports/geocode_history/census_x_raw.csv": b"history",
+        "analytics/exports/website_pages.txt": b"page text that must never be uploaded",
         "muse_handoff/returns/run_log.md": b"run log",
         "muse_handoff/returns/staging/results_WP0001.csv": b"copy",
         "muse_handoff/returns/results_WP0001.muse.csv": b"copy",
@@ -254,6 +262,19 @@ def test_upload_manifest_keeps_only_build_read_files(tmp_path):
     }
     assert files["analytics/exports/geocode_input_match.csv"] == _GEOCODE_INPUT
     assert files["muse_handoff/outbox/WP-0001/manifest.csv"] == STATE["muse_handoff/outbox/WP-0001/manifest.csv"]
+
+
+def test_missing_optional_website_probe_receipt_still_restores(tmp_path, monkeypatch):
+    root = owner_tree(tmp_path)
+    (root / "analytics/exports/website_probes.csv").unlink()
+    store = m.Store(MemoryS3(), "private")
+    receipt = m.save(store, root, "inputs-1", "a" * 40)
+    monkeypatch.setattr(pi, "rebuild_seeds", fake_build)
+    checkout, private = clean_checkout(tmp_path), tmp_path / "private"
+    private.mkdir()
+    result = pi.restore_seeds(store, checkout, private, "inputs-1", receipt["manifest_sha256"])
+    assert result["files"] == len(STATE) - 1
+    assert not (checkout / "analytics/exports/website_probes.csv").exists()
 
 
 def test_missing_required_file_fails_publish_before_any_write(tmp_path):

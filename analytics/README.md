@@ -303,7 +303,15 @@ fresh Page or displayable phone.
   dbt. The receipt (`analytics/exports/website_probes.csv`) stores URL, expected
   identity/address and verdict; `build_seeds.py` sets `website_live_verified` only
   while those match. The Mac/desktop intake runs this step between seed builds with
-  a time limit; a failed probe never stops intake.
+  a time limit; a failed probe never stops intake. Receipt rows are reused while
+  URL, name, street and city match: verified for 30 days, not verified for 7 days
+  and temporary failures (timeout/429/5xx) for 1 day; only new, changed or expired
+  rows are fetched, oldest first. Results are saved atomically as they finish and
+  an internal time budget (default 540 s, below the 600 s outer timeout) exits
+  cleanly; a temporary failure never overwrites an earlier matching verified row,
+  while a loaded conflict page does. The receipt contains no page text and is in
+  the R2 private-inputs upload allowlist, so the weekly cloud build restores it and
+  counts the same verified websites as the Mac.
 
 ## Source re-verification
 

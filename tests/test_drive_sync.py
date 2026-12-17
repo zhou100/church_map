@@ -502,6 +502,10 @@ def test_rebuild_runs_website_probe_between_seed_builds_and_survives_failure(tmp
     assert names == ["seeds", "probe", "seeds", "dbt", "dedup"]
     probe_call = next(kw for cmd, kw in commands if label(cmd) == "probe")
     assert probe_call.get("timeout", 0) > 0
+    probe_cmd = next(cmd for cmd, _ in commands if label(cmd) == "probe")
+    assert "--time-budget-seconds" in probe_cmd
+    budget = float(probe_cmd[probe_cmd.index("--time-budget-seconds") + 1])
+    assert 0 < budget < probe_call["timeout"]
 
     commands.clear()
     def timeout(cmd, **kw):

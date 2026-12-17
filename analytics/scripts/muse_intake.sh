@@ -46,7 +46,13 @@ if [[ ! $PROBE_TIMEOUT_S =~ ^[1-9][0-9]*$ ]]; then
     PROBE_TIMEOUT_S=600
 fi
 probe_rc=0
-analytics/.venv/bin/python analytics/scripts/probe_websites.py &
+probe_margin=$(( PROBE_TIMEOUT_S / 10 ))
+if (( probe_margin > 60 )); then probe_margin=60; fi
+if (( probe_margin < 1 )); then probe_margin=1; fi
+probe_budget=$(( PROBE_TIMEOUT_S - probe_margin ))
+if (( probe_budget < 1 )); then probe_budget=1; fi
+analytics/.venv/bin/python analytics/scripts/probe_websites.py \
+    --time-budget-seconds "$probe_budget" &
 probe_pid=$!
 probe_seconds=0
 while kill -0 "$probe_pid" 2>/dev/null && (( probe_seconds < PROBE_TIMEOUT_S )); do
