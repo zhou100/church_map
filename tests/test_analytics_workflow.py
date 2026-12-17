@@ -87,5 +87,5 @@ def test_timeout_and_parallel_restore_fit_large_inputs():
     assert data["jobs"]["run"]["timeout-minutes"] >= 60
     assert m.DEFAULT_WORKERS >= 16
     assert r2_mod.MAX_POOL_CONNECTIONS >= m.DEFAULT_WORKERS
-    assert m.MAX_FILES >= 50000
-    assert m.MAX_TOTAL >= 1024 * 1024 * 1024
+    assert m.MAX_FILES >= 150000
+    assert m.MAX_TOTAL >= 5 * 1024 * 1024 * 1024
