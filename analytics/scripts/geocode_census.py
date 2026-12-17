@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import sys
 import time
+import unicodedata
 import urllib.request
 import uuid
 
@@ -26,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from muse_handoff.validate_returns import (
-    excerpt_supports_street, street_key as complete_street_key,
     STREET_DIRECTION, STREET_SUFFIX, UNIT_WORDS, street_tokens,
 )
 from state_boundaries import STATE_FIPS, BoundaryError, default_boundaries, state_code
@@ -50,29 +50,92 @@ SAN_MATEO = {"Burlingame", "Colma", "Daly City", "East Palo Alto", "Foster City"
              "Half Moon Bay", "Menlo Park", "Millbrae", "Pacifica", "Pescadero",
              "Portola Valley", "Redwood City", "San Bruno", "San Carlos",
              "San Mateo", "South San Francisco", "Woodside"}
-TOKENS = {
-    "NORTH": "N", "SOUTH": "S", "EAST": "E", "WEST": "W",
-    "NORTHEAST": "NE", "NORTHWEST": "NW", "SOUTHEAST": "SE", "SOUTHWEST": "SW",
-    "STREET": "ST", "ROAD": "RD", "AVENUE": "AVE", "BOULEVARD": "BLVD",
-    "DRIVE": "DR", "COURT": "CT", "CIRCLE": "CIR", "HIGHWAY": "HWY",
-    "LANE": "LN", "PLACE": "PL", "TERRACE": "TER", "PARKWAY": "PKWY",
-    "FIRST": "1ST", "SECOND": "2ND", "THIRD": "3RD", "FOURTH": "4TH",
-    "FIFTH": "5TH", "SIXTH": "6TH", "SEVENTH": "7TH", "EIGHTH": "8TH",
-    "NINTH": "9TH", "TENTH": "10TH", "SEVENTEENTH": "17TH",
-}
-
-
 def utcnow():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
+_SIMPLE_ORDINALS = {
+    "first": "1", "second": "2", "third": "3", "fourth": "4", "fifth": "5",
+    "sixth": "6", "seventh": "7", "eighth": "8", "ninth": "9", "tenth": "10",
+    "eleventh": "11", "twelfth": "12", "thirteenth": "13", "fourteenth": "14",
+    "fifteenth": "15", "sixteenth": "16", "seventeenth": "17", "eighteenth": "18",
+    "nineteenth": "19", "twentieth": "20", "thirtieth": "30", "fortieth": "40",
+    "fiftieth": "50", "sixtieth": "60", "seventieth": "70", "eightieth": "80",
+    "ninetieth": "90",
+}
+_TENS_WORDS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+               "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_ORDINAL_UNITS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+                  "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9}
+_SIMPLE_ORDINAL_RE = re.compile(r"\b(" + "|".join(sorted(_SIMPLE_ORDINALS, key=len, reverse=True)) + r")\b")
+_COMPOUND_ORDINAL_RE = re.compile(
+    r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+"
+    r"(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)\b"
+)
+# Census and USPS abbreviate these street-name words. Mapping both the full word
+# and its abbreviation to the same token keeps existing matches (e.g. "El Camino
+# Real" is printed in full by Census) working while accepting the abbreviations.
+_GEOCODE_TOKENS = {
+    "so": "s",  # "900 So. Dora St"
+    "camino": "cam", "cam": "cam",
+    "calle": "cll", "cll": "cll",
+    "avenida": "ave", "avda": "ave", "av": "ave",
+    "paseo": "pso", "pso": "pso",
+    "vista": "vis", "vis": "vis",
+    "callejon": "cjon", "cjon": "cjon",
+    "northeast": "ne", "northwest": "nw", "southeast": "se", "southwest": "sw",
+}
+
+
+def _prepare_geocode_text(value: str) -> str:
+    """Normalize address text for comparison only (the submitted address is verbatim)."""
+    text = unicodedata.normalize("NFKD", value or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    text = text.replace("'", "").replace("\u2019", "")
+    # "1209-B Main St" and "100A Main St" keep the unit letter on the house
+    # token for direction proof, while matching treats the letter as a unit.
+    text = re.sub(r"^\s*(\d+)\s*-\s*([a-z])(?=\s|$)", r"\1\2", text)
+    # Grid street names: Census "Q-15" equals "Q15".
+    text = re.sub(r"\b([a-z])-\s*(\d+)\b", r"\1\2", text)
+    # Spelled-out ordinals: "Second St" = "2nd St" = Census "2ND ST".
+    text = _COMPOUND_ORDINAL_RE.sub(
+        lambda m: str(_TENS_WORDS[m.group(1)] + _ORDINAL_UNITS[m.group(2)]), text
+    )
+    return _SIMPLE_ORDINAL_RE.sub(lambda m: _SIMPLE_ORDINALS[m.group(1)], text)
+
+
+def _geocode_tokens(text: str) -> list[str]:
+    toks = street_tokens(_prepare_geocode_text(text))
+    out: list[str] = []
+    for raw in toks:
+        tok = _GEOCODE_TOKENS.get(raw, raw)
+        # "State Highway 41" / "US Hwy 67" are printed by Census as "HWY 41"/"US HWY 67";
+        # "State Rte 134" is the same state road type for matching.
+        if out and out[-1] == "state" and tok in ("hwy", "rte", "route"):
+            out[-1] = "hwy"
+            continue
+        if out and out[-1] == "us" and tok == "hwy":
+            out[-1] = "hwy"
+            continue
+        out.append(tok)
+    return out
+
+
+def _house_base(token: str) -> str:
+    m = re.fullmatch(r"(\d+)[a-z]?", token or "")
+    return m.group(1) if m else token
+
+
 def street_key(value):
     # Comparison only: original address is submitted verbatim. Suites/buildings
-    # are not part of a TIGER street segment. No spelling/fuzzy-name corrections.
+    # are not part of a TIGER street segment. Only the shared punctuation/type/
+    # direction/ordinal normalizations above apply; no fuzzy name corrections.
     value = re.split(r",|\b(?:SUITE|STE|BLDG|BUILDING|APT|UNIT)\b|#|\(",
-                     value.upper(), maxsplit=1)[0]
-    parts = re.findall(r"[A-Z0-9]+", value)
-    return tuple(TOKENS.get(part, part) for part in parts)
+                     value, maxsplit=1, flags=re.I)[0]
+    tokens = _geocode_tokens(value)
+    if tokens and re.fullmatch(r"\d+[a-z]?", tokens[0]):
+        tokens[0] = _house_base(tokens[0])
+    return tuple(tokens)
 
 
 CA_COUNTIES = {}
@@ -105,6 +168,7 @@ INTERCARDINAL = {"ne": "NE", "nw": "NW", "se": "SE", "sw": "SW",
                  "northeast": "NE", "northwest": "NW", "southeast": "SE", "southwest": "SW"}
 ALL_DIRECTIONS = set(STREET_DIRECTION.values()) | set(INTERCARDINAL)
 STREET_SUFFIXES = set(STREET_SUFFIX.values())
+GEO_UNIT_WORDS = set(UNIT_WORDS) | {"suites", "units", "apts", "rooms", "floors", "bldgs", "buildings"}
 
 
 def stated_directions(street: str) -> set[str]:
@@ -113,8 +177,16 @@ def stated_directions(street: str) -> set[str]:
     "North East Main St" = NE). street_key stops at the suffix, so it can't see a
     post-direction."""
     cardinal = set(STREET_DIRECTION.values())
-    toks, out, i = street_tokens(street)[1:], set(), 0
-    while i < len(toks) and toks[i] not in UNIT_WORDS:
+    parts = street.split(",")
+    street_line = parts[0]
+    for part in parts[1:]:
+        extra = _geocode_tokens(part)
+        if extra and all(tok in ALL_DIRECTIONS for tok in extra):
+            street_line += " " + part  # "220 2nd Street, SW"
+        else:
+            break  # suite/city text after a comma is not a direction
+    toks, out, i = _geocode_tokens(street_line)[1:], set(), 0
+    while i < len(toks) and toks[i] not in GEO_UNIT_WORDS:
         tok, nxt = toks[i], toks[i + 1] if i + 1 < len(toks) else ""
         if tok in INTERCARDINAL:
             out.add(INTERCARDINAL[tok])
@@ -125,6 +197,66 @@ def stated_directions(street: str) -> set[str]:
             out.add(tok.upper())
         i += 1
     return out
+
+
+def complete_street_key(street: str) -> tuple[str, tuple[str, ...]] | None:
+    """(house number, normalized street-name tokens up to the suffix).
+
+    Shared by the address matcher and the direction-proof house-number lookup. A
+    suffix word only ends the name when it is followed solely by a direction/unit
+    (e.g. "Main St S"); a thoroughfare word used as a prefix ("Avenue Stanford",
+    "W Ave Stanford") or a middle word stays part of the name.
+    """
+    toks = _geocode_tokens(street.split(",")[0])
+    if not toks or not re.fullmatch(r"\d+[a-z]?", toks[0]) or len(toks) < 2:
+        return None
+    rest = []
+    for tok in toks[1:]:
+        if tok in GEO_UNIT_WORDS:
+            break
+        rest.append(tok)
+    if not rest:
+        return None
+    end = len(rest)
+    non_direction_before = 0
+    for i, tok in enumerate(rest):
+        if tok in STREET_SUFFIXES:
+            # A thoroughfare word as the first name word followed by more of the
+            # name ("Avenue Stanford", "W Ave Stanford") is a prefix, not the suffix.
+            if non_direction_before == 0 and any(t not in ALL_DIRECTIONS for t in rest[i + 1:]):
+                non_direction_before += 1
+                continue
+            end = i + 1
+            break
+        if tok not in ALL_DIRECTIONS:
+            non_direction_before += 1
+    name = tuple(rest[:end])
+    return (toks[0], name) if name else None
+
+
+def _supports_street(page_street: str, target_street: str) -> bool:
+    """True if page_street states target_street's house number and full street name.
+
+    The target's suffix may be omitted in the page ("107 San Pedro, Colma") as
+    long as no other suffix stands in its place.
+    """
+    key = complete_street_key(target_street)
+    if not key:
+        return False
+    number, name = key
+    toks = _geocode_tokens(page_street)
+    seqs = [[_house_base(number), *name]]
+    if len(name) > 1 and name[-1] in STREET_SUFFIXES:
+        seqs.append([_house_base(number), *name[:-1]])
+    for seq in seqs:
+        n = len(seq)
+        for i in range(len(toks) - n + 1):
+            if _house_base(toks[i]) == seq[0] and toks[i + 1:i + n] == seq[1:]:
+                nxt = toks[i + n] if i + n < len(toks) else ""
+                full = len(seq) == len(name) + 1
+                if full or not nxt or nxt in ALL_DIRECTIONS or nxt in GEO_UNIT_WORDS:
+                    return True
+    return False
 
 
 def strip_directions(key):
@@ -142,6 +274,10 @@ def strip_directions(key):
     return (key[0], base)
 
 
+def _same_street_key(a, b) -> bool:
+    return bool(a and b and _house_base(a[0]) == _house_base(b[0]) and a[1] == b[1])
+
+
 def assess_street(matched_address, input_street, direction_proven=False):
     """The shared complete-address rule, with an explicit direction-only gate.
 
@@ -152,12 +288,14 @@ def assess_street(matched_address, input_street, direction_proven=False):
     matched_street = matched_address.split(",")[0]
     said = stated_directions(input_street)
     census = stated_directions(matched_street)
-    if excerpt_supports_street(matched_street, input_street):
+    if _supports_street(matched_street, input_street):
         # street_key stops at the street suffix, so post-directions (NW, SE, N, S
         # after Ave/St/Blvd) must be compared explicitly here.
         if said == census:
             return "ok", "Shared excerpt_supports_street complete-address rule passes."
-        if said and census and not direction_proven:
+        # Opposite stated directions are never settled by a range proof: the
+        # source and the map disagree about which side of the street it is on.
+        if said and census and said != census:
             return "needs_review", (
                 f"Direction contradiction ({'/'.join(sorted(said))} vs "
                 f"{'/'.join(sorted(census))}); manual review required."
@@ -169,8 +307,8 @@ def assess_street(matched_address, input_street, direction_proven=False):
     matched = complete_street_key(matched_street)
     stripped_orig = strip_directions(original)
     stripped_matched = strip_directions(matched)
-    if stripped_orig and stripped_matched and stripped_orig == stripped_matched:
-        if said and census and said != census and not direction_proven:
+    if _same_street_key(stripped_orig, stripped_matched):
+        if said and census and said != census:
             return "needs_review", (
                 f"Direction contradiction ({'/'.join(sorted(said))} vs "
                 f"{'/'.join(sorted(census))}); manual review required."

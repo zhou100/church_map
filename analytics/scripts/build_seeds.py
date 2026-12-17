@@ -279,6 +279,16 @@ CAND_COLS = [
     "personal_phone_withheld", "service_times_unsupported", "address_unsupported", "last_pass", "source_file",
 ]
 
+# Identity/locality fields a later return for the same candidate_ref must not erase
+# by leaving them blank. Re-check packages (new_candidates_WP*.csv) are generated
+# from recheck_input.csv, which has no state column: a re-check row therefore
+# arrives with a blank state and would overwrite the discovery row's state. State
+# is not part of a fact fingerprint, so restoring it changes no verified excerpt;
+# city and candidate_name are the same kind of identity input (while zip and
+# denomination can be deliberately blanked under the source rules, so they stay
+# as the re-check returned them).
+CANDIDATE_IDENTITY_COLS = ("candidate_name", "city", "state")
+
 # Duplicates we established that Muse did not mark (plan §6: B outcome, CN outcome).
 # C-030 and C-064: same name, address and website as a directory church; found when
 # their Census pins landed on that church's pin (dbt assert_new_congregations_are_not_in_the_directory).
@@ -982,6 +992,11 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                 cid = r["candidate_ref"]
                 r = apply_overlays(r, "candidate", cid, overlays, used)
                 r = drop_stale_facts(r, cid)
+                if cid in current:
+                    previous = current[cid]
+                    for col in CANDIDATE_IDENTITY_COLS:
+                        if not (r.get(col) or "").strip() and (previous.get(col) or "").strip():
+                            r[col] = previous[col]
                 for g, fp in raw_fingerprints(r, GROUPS).items():
                     fps[(cid, g)] = fp
                 r = {**r, "candidate_id": cid, "task": r.get("task") or task, "format": "v3"}

@@ -32,22 +32,24 @@ select
         when duplicate_of_church_id is not null                      then 'duplicate'
         when muse_entity_type = 'non_christian'                      then 'out_of_scope'
         when muse_entity_type in ('religious_house', 'business')     then 'not_a_congregation'
-        when muse_entity_type = 'unknown'                            then 'pending'
         when muse_entity_type = 'congregation'
              and denomination_scope = 'pending'                      then 'in_scope'
         when denomination_scope is not null                          then denomination_scope
         when name_is_religious_house                                 then 'not_a_congregation'
+        -- Muse's 'unknown' is an absence of a verdict, not a ruling: it must not
+        -- override the denomination mapping or the religious-house name pattern.
+        when muse_entity_type = 'unknown'                            then 'pending'
         else 'in_scope'
     end as scope_status,
     display_tradition,
     case
         when duplicate_of_church_id is not null                      then 'muse'
-        when muse_entity_type is not null and muse_entity_type <> 'congregation' then 'muse'
+        when muse_entity_type in ('non_christian', 'religious_house', 'business') then 'muse'
         when muse_entity_type = 'congregation'
              and denomination_scope = 'pending'                      then 'muse'
         when denomination_scope is not null                          then 'denomination'
         when name_is_religious_house                                 then 'name_pattern'
-        when muse_entity_type = 'congregation'                       then 'muse'
+        when muse_entity_type in ('congregation', 'unknown')         then 'muse'
         else 'default'
     end as scope_basis
 from base
