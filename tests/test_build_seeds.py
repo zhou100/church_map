@@ -485,6 +485,36 @@ def test_a_recheck_row_replaces_the_candidate_but_keeps_its_region(tmp_path, mon
         ("active", "100 Main St", "WP0006", "WP0014", "new_candidates_WP0014.csv")
 
 
+def test_a_recheck_row_that_leaves_identity_fields_blank_keeps_the_earlier_ones(tmp_path, monkeypatch):
+    """The re-check input omits state, so its output has a blank state; the
+    discovery row's identity/locality must survive that overwrite. zip and
+    denomination are facts that a re-check may deliberately blank under the
+    source rules, so they stay blank."""
+    ret, seeds = tmp_path / "returns", tmp_path / "seeds"
+    ret.mkdir()
+    seeds.mkdir()
+    for name, val in (("RET", ret), ("SEEDS", seeds), ("CANDIDATE_FILES", [])):
+        monkeypatch.setattr(bs, name, val)
+    cols = ["candidate_ref", "task", "candidate_name", "city", "state", "zip", "denomination_stated",
+            "status", "status_source_url", "status_excerpt", "street_address", "address_excerpt",
+            "found_via", "match_confidence", "checked_at", "notes"]
+    first = dict(candidate_ref="WP0006-001", task="WP0006", candidate_name="Grace Church", city="Sacramento",
+                 state="CA", zip="95814", denomination_stated="Baptist", status="unresolved",
+                 status_source_url="", status_excerpt="", street_address="", address_excerpt="",
+                 found_via="web_search", match_confidence="medium", checked_at="2026-10-21T21:00:00Z", notes="")
+    again = {**first, "task": "WP0014", "candidate_name": "", "city": "", "state": "", "zip": "",
+             "denomination_stated": "", "status": "active",
+             "status_source_url": "https://grace.example.org/events",
+             "status_excerpt": "Sunday, October 5, 2026 · Harvest picnic",
+             "checked_at": "2026-10-22T01:00:00Z"}
+    _write(ret / "new_candidates_WP0006.csv", cols, [first])
+    _write(ret / "new_candidates_WP0014.csv", cols, [again])
+    bs.build_candidates()
+    r = list(csv.DictReader((seeds / "muse_candidates.csv").open(encoding="utf-8")))[0]
+    assert (r["candidate_name"], r["city"], r["state"]) == ("Grace Church", "Sacramento", "CA")
+    assert (r["zip"], r["denomination_stated"], r["status"]) == ("", "", "active")
+
+
 def test_a_candidate_found_again_points_at_its_published_first_candidate(tmp_path, monkeypatch):
     """#80: once published, the first candidate is no directory church_id, so the later
     one is marked against the candidate; without a Muse match id it would publish twice."""

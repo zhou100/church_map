@@ -137,7 +137,11 @@ select
         -- stay contact addresses: shown on the profile, not offered as a place to visit.
         and coalesce(address_is_worship_location, '') = 'yes'
         and coords_ok
-        and coalesce(pin_check, 'unknown') <> 'off'
+        -- pin_check='off' says the directory pin is off, but a usable Census pin
+        -- for the verified address supersedes it. Without that pin the row stays
+        -- out; and any proposed pin more than 1,000 m from the current pin is
+        -- still withheld, so a far-away pin is never offered for a visit.
+        and (coalesce(pin_check, 'unknown') <> 'off' or coalesce(proposed_pin_usable, false))
         -- A usable Census pin more than 1,000 m away means the directory pin is
         -- too far from the verified worship location to offer for a visit.
         and coalesce(proposed_pin_moves_m, 0) <= 1000

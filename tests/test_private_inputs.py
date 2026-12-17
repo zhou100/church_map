@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import os
 import shutil
@@ -50,11 +51,25 @@ class MemoryS3:
         return {"Body": io.BytesIO(data), "ETag": etag}
 
 
-STATE = {"muse_handoff/returns/received.csv": b"file,received_at\nresults_A.csv,2026-05-01\n",
-         "muse_handoff/returns/recheck/history/results_A.json": b'{"verified":1}',
-         "muse_handoff/outbox/WP-0001/manifest.csv": b"church_id\n1\n",
-         "analytics/exports/geocode_ledger.csv": b"geo_id\n",
-         "analytics/exports/geocode_history/census_x_raw.csv": b"raw\n"}
+_GEOCODE_OUTPUT = (
+    b"geo_id,status,latitude,longitude,match_type,matched_address,tiger_line_id,side,"
+    b"distance_from_current_pin_m,geocoder,benchmark,geocoded_at,notes\n"
+)
+_GEOCODE_INPUT = b"geo_id,street,city,zip\n"
+_GEOCODE_RECONCILIATION = json.dumps({
+    "input_sha256": hashlib.sha256(_GEOCODE_INPUT).hexdigest(),
+    "output_sha256": hashlib.sha256(_GEOCODE_OUTPUT).hexdigest(),
+}, sort_keys=True).encode()
+STATE = {
+    "muse_handoff/returns/received.csv": b"file,received_at\nresults_WP0001.csv,2026-05-01\n",
+    "muse_handoff/returns/results_WP0001.csv": b"church_id\n1\n",
+    "muse_handoff/returns/recheck/results_WP0001.csv": b"row_key,group\n1,status\n",
+    "muse_handoff/returns/recheck/history/results_WP0001.csv": b"row_key,group,checked_at\n1,status,2026-12-16\n",
+    "muse_handoff/outbox/WP-0001/manifest.csv": b"church_id\n2\n",
+    "analytics/exports/geocode_output.csv": _GEOCODE_OUTPUT,
+    "analytics/exports/geocode_reconciliation.json": _GEOCODE_RECONCILIATION,
+    "analytics/exports/geocode_input_match.csv": _GEOCODE_INPUT,
+}
 _ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -124,10 +139,17 @@ def test_workflow_restore_seeds_generates_untracked_public_seeds(tmp_path, monke
     for name in generated:
         assert not (checkout / "analytics/dbt/seeds" / name).exists()
 
+    geo_out = _GEOCODE_OUTPUT
+    geo_in = _GEOCODE_INPUT
     state = {
         "muse_handoff/returns/received.csv": b"file,received_at\n",
         "muse_handoff/outbox/WP-0001/manifest.csv": b"church_id\n1\n",
-        "analytics/exports/geocode_ledger.csv": b"geo_id\n",
+        "analytics/exports/geocode_output.csv": geo_out,
+        "analytics/exports/geocode_input_match.csv": geo_in,
+        "analytics/exports/geocode_reconciliation.json": json.dumps({
+            "input_sha256": hashlib.sha256(geo_in).hexdigest(),
+            "output_sha256": hashlib.sha256(geo_out).hexdigest(),
+        }, sort_keys=True).encode(),
     }
     source = tmp_path / "state"
     for name, data in state.items():
@@ -180,7 +202,7 @@ def test_inventory_mismatch_is_detected(tmp_path):
     checkout = owner_tree(tmp_path / "copy")
     assert pi.verify_inventory(store, checkout, "inputs-1", receipt["manifest_sha256"]) == {
         "files": len(STATE), "matched": len(STATE)}
-    (checkout / "analytics/exports/geocode_ledger.csv").write_bytes(b"changed\n")
+    (checkout / "analytics/exports/geocode_output.csv").write_bytes(b"changed\n")
     with pytest.raises(ValueError, match="inventory mismatch"):
         pi.verify_inventory(store, checkout, "inputs-1", receipt["manifest_sha256"])
 
@@ -190,6 +212,124 @@ def test_missing_private_seed_fails(tmp_path):
     (checkout / "analytics/dbt/seeds/muse_results.csv").write_text("x")
     with pytest.raises(ValueError, match="seed missing"):
         pi.seed_hashes(checkout)
+
+
+def test_upload_manifest_keeps_only_build_read_files(tmp_path):
+    root = owner_tree(tmp_path)
+    extras = {
+        "analytics/exports/geocode_review_evidence/tl_2026_06037_addr.zip": b"zip",
+        "analytics/exports/geocode_input_old.csv": b"old input",
+        "analytics/exports/geocode_ledger.csv": b"ledger",
+        "analytics/exports/geocode_history/census_x_raw.csv": b"history",
+        "muse_handoff/returns/run_log.md": b"run log",
+        "muse_handoff/returns/staging/results_WP0001.csv": b"copy",
+        "muse_handoff/returns/results_WP0001.muse.csv": b"copy",
+        "muse_handoff/returns/recheck/unused.csv": b"unused",
+        "muse_handoff/outbox/WP-0002/manifest.csv": b"not delivered",
+        "muse_handoff/outbox/WP-0001/known_congregations.csv": b"known",
+        "muse_handoff/outbox/WP-0001/TASK.md": b"task",
+        "muse_handoff/outbox/WP-0001/service_fix_input.csv": b"unread",
+        "muse_handoff/outbox/bulk-queue/queue_plan.csv": b"plan",
+        "muse_handoff/outbox/known_congregations_v7.csv": b"known",
+    }
+    for rel, data in extras.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    # A delivered W package keeps its question input, but not an undelivered
+    # package manifest or the unread service-fix question input.
+    (root / "muse_handoff/returns/worship_location_WP0002.csv").write_bytes(b"subject_id\n1\n")
+    w_input = root / "muse_handoff/outbox/WP-0002/worship_location_input.csv"
+    w_input.parent.mkdir(parents=True, exist_ok=True)
+    w_input.write_bytes(b"subject_id\n1\n")
+    # build_seeds' received-package guard checks this file exists even though
+    # lead outcomes are not parsed into a seed.
+    (root / "muse_handoff/returns/lead_outcomes_WP0003.csv").write_bytes(b"lead_id,outcome\n1,active\n")
+
+    files = dict(pi.collect_inputs_inventory(root))
+    assert set(files) == set(STATE) | {
+        "muse_handoff/returns/worship_location_WP0002.csv",
+        "muse_handoff/outbox/WP-0002/worship_location_input.csv",
+        "muse_handoff/returns/lead_outcomes_WP0003.csv",
+    }
+    assert files["analytics/exports/geocode_input_match.csv"] == _GEOCODE_INPUT
+    assert files["muse_handoff/outbox/WP-0001/manifest.csv"] == STATE["muse_handoff/outbox/WP-0001/manifest.csv"]
+
+
+def test_missing_required_file_fails_publish_before_any_write(tmp_path):
+    root = owner_tree(tmp_path)
+    (root / "analytics/exports/geocode_output.csv").unlink()
+    client = MemoryS3()
+    with pytest.raises(ValueError, match="geocode_output.csv"):
+        pi.publish_inputs(m.Store(client, "private"), root, "a" * 40)
+    assert client.puts == []
+
+
+@pytest.mark.parametrize("missing, pattern", [
+    ("analytics/exports/geocode_output.csv", "geocode_output.csv"),
+    ("analytics/exports/geocode_reconciliation.json", "geocode_reconciliation.json"),
+    ("analytics/exports/geocode_input_match.csv", "geocode_input"),
+    ("muse_handoff/returns/received.csv", "received.csv"),
+    ("muse_handoff/returns/recheck/results_WP0001.csv", "recheck/results_WP0001.csv"),
+    ("muse_handoff/outbox/WP-0001/manifest.csv", "WP-0001/manifest.csv"),
+])
+def test_restore_fails_clearly_before_build_when_manifest_omits_required_file(
+        tmp_path, monkeypatch, missing, pattern):
+    root = owner_tree(tmp_path)
+    (root / missing).unlink()
+    store = m.Store(MemoryS3(), "private")
+    receipt = m.save(store, root, "inputs-1", "a" * 40)
+    monkeypatch.setattr(pi, "rebuild_seeds", lambda *a: pytest.fail("must not build"))
+    checkout, private = clean_checkout(tmp_path), tmp_path / "private"
+    private.mkdir()
+    with pytest.raises(ValueError, match=pattern) as err:
+        pi.restore_seeds(store, checkout, private, "inputs-1", receipt["manifest_sha256"])
+    assert "missing required" in str(err.value)
+    assert not (checkout / "muse_handoff").exists()
+
+
+def test_restore_fails_when_geocode_receipt_does_not_match_output(tmp_path, monkeypatch):
+    root = owner_tree(tmp_path)
+    recon = root / "analytics/exports/geocode_reconciliation.json"
+    value = json.loads(recon.read_text(encoding="utf-8"))
+    value["output_sha256"] = "0" * 64
+    recon.write_text(json.dumps(value), encoding="utf-8")
+    store = m.Store(MemoryS3(), "private")
+    receipt = m.save(store, root, "inputs-1", "a" * 40)
+    monkeypatch.setattr(pi, "rebuild_seeds", lambda *a: pytest.fail("must not build"))
+    checkout, private = clean_checkout(tmp_path), tmp_path / "private"
+    private.mkdir()
+    with pytest.raises(ValueError, match="does not match"):
+        pi.restore_seeds(store, checkout, private, "inputs-1", receipt["manifest_sha256"])
+
+
+def test_restore_fails_clearly_when_w_question_input_is_missing(tmp_path, monkeypatch):
+    root = owner_tree(tmp_path)
+    (root / "muse_handoff/returns/worship_location_WP0002.csv").write_bytes(b"subject_id\n1\n")
+    (root / "muse_handoff/returns/recheck/worship_location_WP0002.csv").write_bytes(
+        b"row_key,group\n1,worship\n"
+    )
+    store = m.Store(MemoryS3(), "private")
+    receipt = m.save(store, root, "inputs-1", "a" * 40)
+    monkeypatch.setattr(pi, "rebuild_seeds", lambda *a: pytest.fail("must not build"))
+    checkout, private = clean_checkout(tmp_path), tmp_path / "private"
+    private.mkdir()
+    with pytest.raises(ValueError, match="WP-0002/worship_location_input.csv"):
+        pi.restore_seeds(store, checkout, private, "inputs-1", receipt["manifest_sha256"])
+
+
+def test_restore_moves_staged_tree_without_copying(tmp_path, monkeypatch):
+    root = owner_tree(tmp_path)
+    store = m.Store(MemoryS3(), "private")
+    receipt = m.save(store, root, "inputs-1", "a" * 40)
+    monkeypatch.setattr(pi, "rebuild_seeds", fake_build)
+    monkeypatch.setattr(pi.shutil, "copytree",
+                        lambda *a, **kw: pytest.fail("restore must move, not copy"))
+    checkout, private = clean_checkout(tmp_path), tmp_path / "private"
+    private.mkdir()
+    result = pi.restore_seeds(store, checkout, private, "inputs-1", receipt["manifest_sha256"])
+    assert result == {"files": len(STATE), "matched": len(STATE), "seeds": len(pi.PRIVATE_SEEDS)}
+    assert not (private / "restored").exists()
 
 
 def test_sqlite_snapshot_roundtrip_and_integrity(tmp_path):
@@ -272,7 +412,7 @@ def test_publish_inputs_conflict_and_monotonic_timestamp_fail_closed(tmp_path):
     t1 = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
     first = pi.publish_inputs(store, root, "a" * 40, now=t1)
 
-    (root / "analytics/exports/geocode_ledger.csv").write_bytes(b"geo_id\n1\n")
+    (root / "muse_handoff/returns/results_WP0001.csv").write_bytes(b"church_id\n2\n")
     with pytest.raises(ValueError, match="timestamp not increasing"):
         pi.publish_inputs(store, root, "a" * 40, now=t1)
 
@@ -409,8 +549,8 @@ def test_publish_inputs_skips_unchanged_blobs_and_commits_in_order(tmp_path, mon
     # Modify 1 file and add 1 file duplicating existing content: only 1 new blob is uploaded.
     new_received = b"file,received_at\nresults_A.csv,2026-05-01\nresults_C.csv,2026-12-16\n"
     (root / "muse_handoff/returns/received.csv").write_bytes(new_received)
-    dup_path = root / "analytics/exports/geocode_ledger_copy.csv"
-    dup_path.write_bytes(STATE["analytics/exports/geocode_ledger.csv"])
+    dup_path = root / "muse_handoff/returns/new_candidates_E.csv"
+    dup_path.write_bytes(STATE["muse_handoff/returns/results_WP0001.csv"])
     client.puts.clear()
 
     second = pi.publish_inputs(store, root, "b" * 40, now=t1 + timedelta(hours=24))
@@ -427,7 +567,7 @@ def test_publish_inputs_skips_unchanged_blobs_and_commits_in_order(tmp_path, mon
     result = pi.restore_latest_seeds(store, checkout, private)
     assert result["files"] == len(STATE) + 1
     assert (checkout / "muse_handoff/returns/received.csv").read_bytes() == new_received
-    assert (checkout / "analytics/exports/geocode_ledger_copy.csv").read_bytes() == STATE["analytics/exports/geocode_ledger.csv"]
+    assert (checkout / "muse_handoff/returns/new_candidates_E.csv").read_bytes() == STATE["muse_handoff/returns/results_WP0001.csv"]
 
     # If the current manifest is tampered with, publish_inputs fails closed and writes nothing.
     client.puts.clear()
@@ -526,7 +666,7 @@ def test_publish_inputs_failed_blob_never_writes_manifest_or_latest(tmp_path):
         def put_object(self, *, Bucket, Key, Body, IfNoneMatch=None, IfMatch=None, **kw):
             if "/blobs/" in Key:
                 time.sleep(0.01)
-                if Key.endswith(m.digest(STATE["analytics/exports/geocode_ledger.csv"])):
+                if Key.endswith(m.digest(STATE["muse_handoff/returns/results_WP0001.csv"])):
                     raise RuntimeError("transient R2 error")
             return super().put_object(Bucket=Bucket, Key=Key, Body=Body,
                                       IfNoneMatch=IfNoneMatch, IfMatch=IfMatch, **kw)

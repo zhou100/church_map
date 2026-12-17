@@ -106,7 +106,7 @@ def review_row(row, raw, data):
     assert not row["zip"] or components["zip"]==row["zip"]
     accepted = False
     if row["geo_id"] in CABRILLO:
-        accepted = (original[-1] in {"N", "S"} and matched == (original[0], original[-1], *original[1:-1])
+        accepted = (original[-1].upper() in {"N", "S"} and matched == (original[0], original[-1], *original[1:-1])
                     and components["streetName"]=="CABRILLO" and components["suffixType"]=="HWY"
                     and raw[9]=="081" and any(p["NAME"]=="Half Moon Bay city" for p in geographies.get("Incorporated Places", [])))
         note = "Reviewed direction placement: same house, CABRILLO HWY and N/S direction; unique Census segment/range, ZIP and Half Moon Bay/San Mateo geography agree."
