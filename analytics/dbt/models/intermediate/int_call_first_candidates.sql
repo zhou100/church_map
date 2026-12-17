@@ -6,17 +6,37 @@
 -- published duplicates and out-of-scope denominations.
 --
 -- The enable_call_first dbt var is OFF by default.
-with c as (
-    select * from {{ ref('int_candidate_readiness') }}
-),
-m as (
+with c as materialized (
     select
         candidate_id,
-        call_first_note_blocked,
-        call_first_pre2023_stale,
-        call_first_live_verified,
-        call_first_live_checked_at
+        is_new_congregation,
+        profile_ready,
+        map_ready,
+        verified_active,
+        muse_status,
+        denomination_stated,
+        address_source_type,
+        address_displayable,
+        address_is_worship_location,
+        service_source_type,
+        service_displayable,
+        website_verified,
+        phone_displayable,
+        phone_source_type,
+        pin_usable,
+        duplicate_of_church_id
+    from {{ ref('int_candidate_readiness') }}
+),
+m as materialized (
+    select candidate_id
     from {{ ref('stg_muse_candidates') }}
+    where not coalesce(call_first_note_blocked, false)
+      and not coalesce(call_first_pre2023_stale, false)
+      and coalesce(call_first_live_verified, false)
+      and call_first_live_checked_at is not null
+      and (call_first_live_checked_at at time zone 'utc')::date
+          between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
+              and '{{ var("as_of_date") }}'::date + 1
 ),
 denom as (
     select denomination_key, scope_status
@@ -48,13 +68,7 @@ eligible as (
                 c.website_verified
                 or (c.phone_displayable and c.phone_source_type = 'own_site')
             )
-            and not coalesce(m.call_first_note_blocked, false)
-            and not coalesce(m.call_first_pre2023_stale, false)
-            and coalesce(m.call_first_live_verified, false)
-            and m.call_first_live_checked_at is not null
-            and (m.call_first_live_checked_at at time zone 'utc')::date
-                between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
-                    and '{{ var("as_of_date") }}'::date + 1
+            and m.candidate_id is not null
                                                                       as call_first_profile_eligible,
         case
             when coalesce(c.muse_status, '') = 'closed' then 'closed'::text
