@@ -406,6 +406,38 @@ unit_tests:
         - {candidate_id: A-4, verified_active: false}
         - {candidate_id: A-5, verified_active: false}
 
+  - name: candidate_other_source_needs_exact_host_and_owner
+    description: >
+      New-congregation candidate facts follow the same church-published host and
+      ownership rule as directory facts: an exact allowed bulletin host works,
+      look-alikes and third-party pages do not.
+    model: int_candidate_readiness
+    overrides:
+      vars:
+        as_of_date: '2026-10-22'
+    given:
+      - input: ref('stg_muse_candidates')
+        rows:
+          - {candidate_id: C-1, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, official_url: 'https://gracechurch.example/', status_source_type: other, status_source_url: 'https://container.parishesonline.com/bulletins/02/1196/20260201B.pdf'}
+          - {candidate_id: C-2, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, official_url: 'https://gracechurch.example/', status_source_type: other, status_source_url: 'https://container.parishesonline.com.evil.example/bulletins/x.pdf'}
+          - {candidate_id: C-3, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, official_url: 'https://gracechurch.example/', status_source_type: other, status_source_url: 'https://otherchurch.churchcenter.com/events'}
+          - {candidate_id: C-4, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, official_url: 'https://gracechurch.example/', status_source_type: other, status_source_url: 'https://grace.churchcenter.com/events'}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: candidate, subject_id: C-1, fact_group: status, is_verified: true}
+          - {subject_type: candidate, subject_id: C-2, fact_group: status, is_verified: true}
+          - {subject_type: candidate, subject_id: C-3, fact_group: status, is_verified: true}
+          - {subject_type: candidate, subject_id: C-4, fact_group: status, is_verified: true}
+      - input: ref('int_geocodes')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude where false"
+    expect:
+      rows:
+        - {candidate_id: C-1, verified_active: true}
+        - {candidate_id: C-2, verified_active: false}
+        - {candidate_id: C-3, verified_active: false}
+        - {candidate_id: C-4, verified_active: true}
+
 
   - name: published_muse_rows_are_not_directory_records
     description: >
@@ -644,6 +676,85 @@ unit_tests:
         - {church_id: 2, visit_ready: false}
         - {church_id: 3, visit_ready: false}
         - {church_id: 4, visit_ready: true}
+
+  - name: other_source_allowed_only_on_exact_church_published_hosts
+    description: >
+      Verified `other` excerpts show only on exact church-published bulletin,
+      newsletter and church-app hosts (domain boundary, no look-alikes), and
+      never on obituaries/news/directories/registries. A church-app tenant must
+      belong to that church; bare look-alike hosts and wrong tenants stay hidden.
+    model: int_location_readiness
+    overrides:
+      vars:
+        visit_ready_coverage: national
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 2, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 3, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 4, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 5, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 6, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 7, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 8, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+      - input: ref('int_scope')
+        rows:
+          - {church_id: 1, scope_status: in_scope}
+          - {church_id: 2, scope_status: in_scope}
+          - {church_id: 3, scope_status: in_scope}
+          - {church_id: 4, scope_status: in_scope}
+          - {church_id: 5, scope_status: in_scope}
+          - {church_id: 6, scope_status: in_scope}
+          - {church_id: 7, scope_status: in_scope}
+          - {church_id: 8, scope_status: in_scope}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: other, status_source_url: 'https://myemail.constantcontact.com/Grace-Church-eNews.html', pin_check: matches, street_address: 100 Main St, address_source_type: other, address_source_url: 'https://container.parishesonline.com/bulletins/02/1196/20260201B.pdf', address_is_worship_location: 'yes'}
+          - {church_id: 2, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: other, status_source_url: 'https://myemail.constantcontact.com.evil.example/news.html', pin_check: matches, street_address: 100 Main St, address_source_type: own_site, address_source_url: 'https://gracechurch.example/', address_is_worship_location: 'yes'}
+          - {church_id: 3, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: other, status_source_url: 'https://notparishesonline.com/news.html', pin_check: matches, street_address: 100 Main St, address_source_type: own_site, address_source_url: 'https://gracechurch.example/', address_is_worship_location: 'yes'}
+          - {church_id: 4, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: other, status_source_url: 'https://www.legacy.com/obituaries/grace', pin_check: matches, street_address: 100 Main St, address_source_type: other, address_source_url: 'https://www.einpresswire.com/article/1', address_is_worship_location: 'yes'}
+          - {church_id: 5, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: other, status_source_url: 'https://grace.churchcenter.com/registrations/events', pin_check: matches, street_address: 100 Main St, address_source_type: own_site, address_source_url: 'https://gracechurch.example/', address_is_worship_location: 'yes'}
+          - {church_id: 6, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: other, status_source_url: 'https://otherchurch.churchcenter.com/registrations/events', pin_check: matches, street_address: 100 Main St, address_source_type: own_site, address_source_url: 'https://gracechurch.example/', address_is_worship_location: 'yes'}
+          - {church_id: 7, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: other, status_source_url: 'https://churchcenter.com/events', pin_check: matches, street_address: 100 Main St, address_source_type: own_site, address_source_url: 'https://gracechurch.example/', address_is_worship_location: 'yes'}
+          - {church_id: 8, muse_batch: A_calibration, muse_status: active, current_name: Grace Church, official_url: 'https://gracechurch.example/', url_evidence: address_matches, status_source_type: own_site, status_source_url: 'https://gracechurch.example/', pin_check: matches, street_address: 100 Main St, address_source_type: other, address_source_url: 'https://files.ecatholic.com/3027/bulletins/20261108.pdf', address_is_worship_location: 'yes'}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '7', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '7', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '8', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '8', fact_group: address, is_verified: true}
+      - input: ref('fact_holds')
+        format: sql
+        rows: "select null::bigint as church_id, null::text as field, null::text as reason where false"
+      - input: ref('int_coordinate_clusters')
+        format: sql
+        rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
+      - input: ref('int_geocodes')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m where false"
+    expect:
+      rows:
+        - {church_id: 1, verified_active: true, address_displayable: true}
+        - {church_id: 2, verified_active: false, address_displayable: true}
+        - {church_id: 3, verified_active: false, address_displayable: true}
+        - {church_id: 4, verified_active: false, address_displayable: false}
+        - {church_id: 5, verified_active: true, address_displayable: true}
+        - {church_id: 6, verified_active: false, address_displayable: true}
+        - {church_id: 7, verified_active: false, address_displayable: true}
+        - {church_id: 8, verified_active: true, address_displayable: true}
 
   - name: published_new_congregations_visit_ready_rules
     description: >

@@ -277,3 +277,141 @@ def test_deleted_page_is_source_gone_not_a_fetch_failure(monkeypatch):
 
     gone, busy = asyncio.run(go())
     assert gone["verdict"] == "source_gone" and busy["verdict"] == "fetch_failed" and busy["http_status"] == 503
+
+
+# --- Z3: redaction marks, street/state/ZIP formats, PDF kerning, transient retries ---
+
+def test_removed_marks_are_fragment_boundaries_not_literal_words():
+    page = _t(
+        "<p>INDEX OF CHURCHES AS OF 09.01.2026</p>"
+        "<p>Sioux City, IA Wesley Bruce Smith</p>"
+        "<p>CONTACT US Wesley 712-239-2382</p>"
+        "<p>A Place of Abundant Life Sermon for April 26, 2026 Rev. Jane Doe "
+        "Pilgrim Congregational Church, UCC, Lexington</p>"
+    )
+    assert rs.match("INDEX OF CHURCHES AS OF 09.01.2026 ... Sioux City, IA Wesley  [removed]", page)[0] == "verified"
+    assert rs.match("CONTACT US [email removed] 712-239-2382", page)[0] == "verified"
+    assert rs.match("A Place of Abundant Life Sermon for April 26, 2026 [removed] "
+                    "Pilgrim Congregational Church, UCC, Lexington", page)[0] == "verified"
+    # The redaction never excuses a different date.
+    assert rs.match("A Place of Abundant Life Sermon for April 27, 2026 [removed] "
+                    "Pilgrim Congregational Church, UCC, Lexington", page)[0] != "verified"
+
+
+def test_street_abbreviations_and_state_names_match_the_same_address():
+    page = _t(
+        "<p>555 Gaines St. NE, Salem, OR 97301</p>"
+        "<p>248 East Derry Rd, Hershey, PA 17033</p>"
+        "<p>Address: 1015 15th Avenue South Great Falls, MT 59405</p>"
+        "<p>12700 Lanham Severn Rd. | Bowie, MD 20720 | (301) 262-2227</p>"
+    )
+    assert rs.match("555 Gaines Street Northeast", page)[0] == "verified"
+    assert rs.match("248 East Derry Road, Hershey, Pennsylvania 17033", page)[0] == "verified"
+    assert rs.match("Address: 1015 15th Avenue South Great Falls , MT (Montana) 59405", page)[0] == "verified"
+    assert rs.match("12700 Lanham Severn Road, Bowie, Maryland 20720-1234", page)[0] == "verified"
+
+
+def test_zip4_and_state_abbreviation_negative_cases_stay_strict():
+    page = _t("<p>123 Main St, Springfield, OR 97401</p>")
+    assert rs.match("123 Main Street, Springfield, Oregon 97401-1234", page)[0] == "verified"
+    assert rs.match("123 Oak Street, Springfield, Oregon 97401-1234", page)[0] != "verified"
+    assert rs.match("124 Main Street, Springfield, Oregon 97401-1234", page)[0] != "verified"
+    assert rs.match("123 Main Street, Springfield, Washington 97401-1234", page)[0] != "verified"
+    assert rs.match("123 Main Street, Springfield, Oregon 97402-1234", page)[0] != "verified"
+
+
+def test_pdf_kerning_and_p_o_box_spacing():
+    page = _t(
+        "<p>1 2 0 0 L y on s A ve . T ur l o ck , C A 953 80</p>"
+        "<p>24 East Marion Street P. O . B o x 4 5 Foxworth, MS 39483 Phone: 601-736-4401</p>"
+    )
+    assert rs.match("1200 Lyons Ave. Turlock, CA 95380", page)[0] == "verified"
+    assert rs.match("24 East Marion Street P.O. Box 45 Foxworth, MS 39483 Phone: 601-736-4401", page)[0] == "verified"
+    # Different numbers/addresses still fail through the same spacing.
+    assert rs.match("1201 Lyons Ave. Turlock, CA 95380", page)[0] != "verified"
+    assert rs.match("24 East Marion Street P.O. Box 46 Foxworth, MS 39483 Phone: 601-736-4401", page)[0] != "verified"
+    assert rs.match("1200 Oak Ave. Turlock, CA 95380", page)[0] != "verified"
+
+
+def test_different_date_still_fails_with_spacing_and_abbreviations():
+    page = _t("<p>Sunday, April 26, 2026 at 10 am on Main Street</p>")
+    assert rs.match("Sunday, April 26, 2026", page)[0] == "verified"
+    assert rs.match("Sunday, April 27, 2026", page)[0] != "verified"
+    assert rs.match("Monday, April 26, 2026", page)[0] != "verified"
+
+
+def _fetch_result(handler, url="https://church.example.org/page", robots=None, monkeypatch=None):
+    monkeypatch.setattr(rs, "is_public", lambda host: True)
+    monkeypatch.setattr(rs, "PER_HOST_DELAY_S", 0)
+    monkeypatch.setattr(rs, "RETRY_BACKOFF_S", 0)
+
+    def routed(req):
+        if req.url.path == "/robots.txt":
+            return robots(req) if robots else httpx.Response(404)
+        return handler(req)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(routed)) as client:
+            return await rs.Fetcher(client).fetch(url)
+
+    return asyncio.run(go())
+
+
+def test_transient_429_and_5xx_are_retried(monkeypatch):
+    calls = []
+
+    def flask(req):
+        calls.append(req.url.path)
+        statuses = [429, 503, 200]
+        status = statuses[min(len(calls) - 1, len(statuses) - 1)]
+        if status == 200:
+            return httpx.Response(200, text="<p>Sunday worship 10 am</p>", headers={"content-type": "text/html"})
+        return httpx.Response(status, headers={"Retry-After": "0"})
+
+    res = _fetch_result(flask, monkeypatch=monkeypatch)
+    assert res["verdict"] == "fetched" and len(calls) == 3
+
+
+def test_timeout_is_retried(monkeypatch):
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("timed out", request=req)
+        return httpx.Response(200, text="<p>Welcome</p>", headers={"content-type": "text/html"})
+
+    res = _fetch_result(handler, monkeypatch=monkeypatch)
+    assert res["verdict"] == "fetched" and len(calls) == 2
+
+
+def test_403_is_not_retried_and_robots_still_blocks(monkeypatch):
+    calls = []
+
+    def forbidden(req):
+        calls.append(req.url.path)
+        return httpx.Response(403, text="forbidden")
+
+    res = _fetch_result(forbidden, monkeypatch=monkeypatch)
+    assert res["verdict"] == "fetch_failed" and res["http_status"] == 403 and len(calls) == 1
+
+    page_calls = []
+    def handler(req):
+        page_calls.append(req.url.path)
+        return httpx.Response(200, text="<p>ok</p>", headers={"content-type": "text/html"})
+
+    res = _fetch_result(handler, monkeypatch=monkeypatch,
+                        robots=lambda req: httpx.Response(200, text="User-agent: *\nDisallow: /page\n"))
+    assert res["verdict"] == "robots_blocked" and page_calls == []
+
+
+def test_persistent_5xx_stops_after_max_attempts(monkeypatch):
+    calls = []
+
+    def busy(req):
+        calls.append(req.url.path)
+        return httpx.Response(503, text="busy")
+
+    res = _fetch_result(busy, monkeypatch=monkeypatch)
+    assert res["verdict"] == "fetch_failed" and res["http_status"] == 503
+    assert len(calls) == rs.MAX_ATTEMPTS
