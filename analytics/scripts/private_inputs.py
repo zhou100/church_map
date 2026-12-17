@@ -3,7 +3,8 @@
 The seeds that dbt needs from research (muse_results, muse_candidates,
 quality_reviews, source_checks, geocodes) are built by ``build_seeds.py`` from
 gitignored trees: Muse returns with ``received.csv``, recheck history, outbox
-manifests and geocode history/ledger. Those trees live in R2 as an immutable
+manifests, geocode history/ledger and the optional website probe receipt. Those
+trees live in R2 as an immutable
 state snapshot (``scripts/muse_state_store.py``, prefix
 ``analytics_private/v1/``). The 2026-05 SQLite snapshot exceeds that store's
 per-file bound, so it is kept content-addressed under
@@ -56,6 +57,10 @@ PRIVATE_SEEDS = ("geocodes.csv", "muse_candidates.csv", "muse_results.csv",
                  "quality_reviews.csv", "source_checks.csv")
 GEOCODE_OUTPUT = "analytics/exports/geocode_output.csv"
 GEOCODE_RECONCILIATION = "analytics/exports/geocode_reconciliation.json"
+# Optional Probe 4 receipt: URL, expected name/address/city and verdict only
+# (no page text or excerpts). It lets the weekly cloud rebuild see the same
+# live-verified websites as the Mac intake.
+WEBSITE_PROBES = "analytics/exports/website_probes.csv"
 RECEIVED = "muse_handoff/returns/received.csv"
 
 # build_seeds.py reads only these return files (fixed historical names plus
@@ -306,8 +311,9 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
 
     Only files the weekly cloud build reads are included: fixed/package returns
     and their referenced recheck/history CSVs, delivered outbox manifests and W
-    question inputs, and the three-file geocode binding (output, receipt, and
-    the matching input). Review evidence zips, superseded geocode inputs, run
+    question inputs, the three-file geocode binding (output, receipt, and the
+    matching input), and the optional website probe receipt (metadata and
+    verdicts only, no page text). Review evidence zips, superseded geocode inputs, run
     logs, temporary/staging copies, package known lists and queue plans stay
     local and are never read; a missing required file fails clearly before upload.
 
@@ -343,7 +349,7 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
                 return f"WP{match.group(1)}" in delivered_worship
             return rel == "worship_location_W_input.csv" and legacy_w
         if name.startswith("analytics/exports/"):
-            return name in geocode_paths
+            return name in geocode_paths or name == WEBSITE_PROBES
         return False
 
     registry_received = None

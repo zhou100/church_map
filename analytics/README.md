@@ -50,12 +50,14 @@ DBT_PROFILES_DIR=analytics/dbt analytics/.venv/bin/dbt build --project-dir analy
 analytics/scripts/muse_intake.sh results_C.csv new_candidates_C.csv --received-at <UTC time received>
 ```
 
-The intake script runs four steps:
+The intake script runs six steps:
 
 1. Validate. It stops on errors, which go back to Muse.
 2. Re-check the cited sources.
 3. Rebuild the seeds.
-4. Run `dbt build`.
+4. Probe name-only/blank official websites (optional, time-limited; a failure or timeout is logged and never stops intake).
+5. Rebuild the seeds with any new website verifications.
+6. Run `dbt build`.
 
 ### Through the shared Drive queue
 
@@ -111,6 +113,12 @@ Measured 2026-12-12: 600 rows in 73 s (~29k rows/hour); validation ~0.05 s per 1
 intake dbt build now excludes the two slow full-coverage assertions (`--exclude tag:slow`) and
 takes ~72 s instead of ~11 min; run the full build nightly with
 [`muse_handoff/nightly_dbt.sh`](../muse_handoff/nightly_dbt.sh).
+
+`drive_sync.rebuild()` runs `probe_websites.py` between the two `build_seeds.py` calls with
+`CHURCHMAP_WEBSITE_PROBE_TIMEOUT` (default 600 s). A failed or timed-out probe leaves the previous
+website probe receipt in place and the rebuild continues, so P4 runs on the Mac/desktop intake
+without ever stopping ingestion. The manual `analytics/scripts/muse_intake.sh` has the same
+time-limited probe step.
 
 ### Duplicate rows
 
@@ -267,6 +275,43 @@ move together.
 its denomination **whose excerpt our re-check found on the cited page**, or (D-3) from
 its fresh Facebook Page; valid coordinates; pin not off; and a verified website,
 fresh Page or displayable phone.
+
+### Owner-approved publishing rules (2026-12-17)
+
+- **Safe corrections (`scripts/publish_gate.py`):** a replacement on an existing row
+  no longer holds the row when match confidence is high/medium and every replaced
+  field is (a) a city paired with a newly filled address whose pin matches or a
+  usable Census pin is within 500 m, (b) an address completing a house number on
+  the same street name without contradicting directions or street types, (c) a
+  phone whose source is `own_site`, or (d) a verified website URL that does not
+  downgrade a root URL to a sub-page (never `/staff`, `/events` or `/calendar`).
+  Every guard fails closed when its evidence (source type, URL evidence, either
+  city) is missing. One unsafe replacement still holds the whole row, and the
+  publish log keeps every old/new value.
+- **Census pin corrections (`int_location_readiness`, `mart_publish_churches`):**
+  a usable Census pin more than 50 m away is emitted, except when `pin_check = 'matches'`
+  and the move is <= 1 km (keep the Muse-checked building pin); the gate auto-approves
+  moves <= 5 km when both cities are known and match, with an `Exact` Census match, high/medium
+  confidence and no conflict/closure in the notes. Larger moves stay held. Visit-readiness
+  still requires the pin be within 1 km of the verified worship address: a > 1 km move
+  stays not visit-ready until the corrected pin is published and appears in the next
+  snapshot. Every pin change remains in `publish_log`.
+- **Name-only websites (`analytics/scripts/probe_websites.py`):** a `name_only` or
+  blank `url_evidence` official URL becomes verified only after a polite HTTP-200
+  live fetch shows the church's street address, or its name and city, with no
+  conflicting street address. Run `probe_websites.py`, then `build_seeds.py`, before
+  dbt. The receipt (`analytics/exports/website_probes.csv`) stores URL, expected
+  identity/address and verdict; `build_seeds.py` sets `website_live_verified` only
+  while those match. The Mac/desktop intake runs this step between seed builds with
+  a time limit; a failed probe never stops intake. Receipt rows are reused while
+  URL, name, street and city match: verified for 30 days, not verified for 7 days
+  and temporary failures (timeout/429/5xx) for 1 day; only new, changed or expired
+  rows are fetched, oldest first. Results are saved atomically as they finish and
+  an internal time budget (default 540 s, below the 600 s outer timeout) exits
+  cleanly; a temporary failure never overwrites an earlier matching verified row,
+  while a loaded conflict page does. The receipt contains no page text and is in
+  the R2 private-inputs upload allowlist, so the weekly cloud build restores it and
+  counts the same verified websites as the Mac.
 
 ## Source re-verification
 

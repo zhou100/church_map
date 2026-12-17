@@ -50,6 +50,7 @@ select
     nullif(match_confidence, '')                             as match_confidence,
     found_via,
     personal_phone_withheld,
+    website_live_verified,
     checked_at,
     checked_at_reliable,
     last_pass,

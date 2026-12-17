@@ -47,7 +47,8 @@ joined as (
         coalesce(k.service_source_verified, false)                       as service_source_verified,
         coalesce(k.kids_source_verified, false)                          as kids_source_verified,
         cand.official_url is not null
-            and coalesce(cand.url_evidence, 'name_only') <> 'name_only'  as website_verified,
+            and (coalesce(cand.url_evidence, 'name_only') <> 'name_only'
+                 or coalesce(cand.website_live_verified, false))       as website_verified,
         cand.facebook_page_url is not null and cand.fb_page_evidence is not null as fb_page_linkable
     from cand
     left join checks k using (candidate_id)

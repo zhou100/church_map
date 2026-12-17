@@ -78,6 +78,8 @@ seeds:
         checked_at_reliable: boolean
         service_times_unsupported: boolean
         address_unsupported: boolean
+        notes_conflict: boolean
+        website_live_verified: boolean
         last_pass: text
         source_file: text
     muse_candidates:
@@ -125,6 +127,7 @@ seeds:
         personal_phone_withheld: boolean
         service_times_unsupported: boolean
         address_unsupported: boolean
+        website_live_verified: boolean
         last_pass: text
         source_file: text
     quality_reviews:

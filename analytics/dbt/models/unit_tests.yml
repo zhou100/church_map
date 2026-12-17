@@ -800,3 +800,243 @@ unit_tests:
         - {church_id: 104, is_in_scope: true, visit_ready: false}
         - {church_id: 105, is_in_scope: true, visit_ready: false}
         - {church_id: 106, is_in_scope: false, visit_ready: false}
+
+  - name: pin_correction_safe_does_not_make_far_pin_visit_ready
+    description: >
+      Proposal 2 records a safe Census pin correction (<= 5 km, same city, Exact,
+      high/medium confidence, no conflict/closure notes) for publishing, but a
+      pin more than 1,000 m off is still not visit-ready until the corrected pin
+      is in production and the next snapshot. Moves over 5 km, different cities,
+      Non_Exact, low confidence, conflict notes and missing pin proofs also stay
+      not safe and not visit-ready.
+    model: int_location_readiness
+    overrides:
+      vars:
+        visit_ready_coverage: national
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 2, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 3, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 4, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 5, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 6, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 7, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 8, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 9, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+      - input: ref('int_scope')
+        rows:
+          - {church_id: 1, scope_status: in_scope}
+          - {church_id: 2, scope_status: in_scope}
+          - {church_id: 3, scope_status: in_scope}
+          - {church_id: 4, scope_status: in_scope}
+          - {church_id: 5, scope_status: in_scope}
+          - {church_id: 6, scope_status: in_scope}
+          - {church_id: 7, scope_status: in_scope}
+          - {church_id: 8, scope_status: in_scope}
+          - {church_id: 9, scope_status: in_scope}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: high, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 2, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: high, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 3, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: high, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 4, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: low, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 5, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Shelbyville, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: high, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 6, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: high, notes_conflict: true, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 7, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: medium, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 8, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: 'off', street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: high, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+          - {church_id: 9, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, phone: '650-555-0100', phone_source_type: own_site, address_is_worship_location: 'yes', match_confidence: high, notes_conflict: false, official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '7', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '7', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '7', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '8', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '8', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '8', fact_group: phone, is_verified: true}
+          - {subject_type: church, subject_id: '9', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '9', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '9', fact_group: phone, is_verified: true}
+      - input: ref('fact_holds')
+        format: sql
+        rows: "select null::bigint as church_id, null::text as field, null::text as reason where false"
+      - input: ref('int_coordinate_clusters')
+        format: sql
+        rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
+      - input: ref('int_geocodes')
+        rows:
+          - {subject_type: church, subject_id: '1', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
+          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 5001.0, match_type: Exact}
+          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Non_Exact}
+          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
+          - {subject_type: church, subject_id: '5', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
+          - {subject_type: church, subject_id: '6', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
+          - {subject_type: church, subject_id: '7', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
+          - {subject_type: church, subject_id: '8', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
+          - {subject_type: church, subject_id: '9', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 5000.0, match_type: Exact}
+    expect:
+      rows:
+        - {church_id: 1, pin_correction_safe: true, visit_ready: false}
+        - {church_id: 2, pin_correction_safe: false, visit_ready: false}
+        - {church_id: 3, pin_correction_safe: false, visit_ready: false}
+        - {church_id: 4, pin_correction_safe: false, visit_ready: false}
+        - {church_id: 5, pin_correction_safe: false, visit_ready: false}
+        - {church_id: 6, pin_correction_safe: false, visit_ready: false}
+        - {church_id: 7, pin_correction_safe: true, visit_ready: false}
+        - {church_id: 8, pin_correction_safe: true, visit_ready: false}
+        - {church_id: 9, pin_correction_safe: true, visit_ready: false}
+
+  - name: name_only_website_is_accepted_only_after_live_verification
+    description: >
+      Proposal 4: a name-only or blank url_evidence website becomes verified only
+      when a live probe recorded website_live_verified; url_evidence already tied
+      to the church (address_matches etc.) stays verified without a probe. A church
+      with neither a website contact, phone nor fresh Facebook is still not ready.
+    model: int_location_readiness
+    overrides:
+      vars:
+        visit_ready_coverage: national
+    given:
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 2, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 3, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 4, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 5, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+          - {church_id: 6, source: osm, osm_name: Grace Church, street_text: Main St, has_house_number: true, has_google_address: false, city: Springfield, state: OR, coords_ok: true}
+      - input: ref('int_scope')
+        rows:
+          - {church_id: 1, scope_status: in_scope}
+          - {church_id: 2, scope_status: in_scope}
+          - {church_id: 3, scope_status: in_scope}
+          - {church_id: 4, scope_status: in_scope}
+          - {church_id: 5, scope_status: in_scope}
+          - {church_id: 6, scope_status: in_scope}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: name_only, website_live_verified: true, match_confidence: high, notes_conflict: false}
+          - {church_id: 2, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: name_only, website_live_verified: false, match_confidence: high, notes_conflict: false}
+          - {church_id: 3, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: null, website_live_verified: true, match_confidence: high, notes_conflict: false}
+          - {church_id: 4, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: address_matches, website_live_verified: false, match_confidence: high, notes_conflict: false}
+          - {church_id: 5, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, address_is_worship_location: 'yes', official_url: null, url_evidence: null, website_live_verified: true, match_confidence: high, notes_conflict: false}
+          - {church_id: 6, muse_batch: A_calibration, muse_status: active, status_source_type: own_site, pin_check: matches, street_address: 100 Main St, city: Springfield, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: name_only, website_live_verified: false, phone: '650-555-0100', phone_source_type: own_site, match_confidence: high, notes_conflict: false}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '1', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '2', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '3', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '4', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '5', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: status, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: address, is_verified: true}
+          - {subject_type: church, subject_id: '6', fact_group: phone, is_verified: true}
+      - input: ref('fact_holds')
+        format: sql
+        rows: "select null::bigint as church_id, null::text as field, null::text as reason where false"
+      - input: ref('int_coordinate_clusters')
+        format: sql
+        rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
+      - input: ref('int_geocodes')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type where false"
+    expect:
+      rows:
+        - {church_id: 1, website_verified: true, visit_ready: true}
+        - {church_id: 2, website_verified: false, visit_ready: false}
+        - {church_id: 3, website_verified: true, visit_ready: true}
+        - {church_id: 4, website_verified: true, visit_ready: true}
+        - {church_id: 5, website_verified: false, visit_ready: false}
+        - {church_id: 6, website_verified: false, visit_ready: true}
+
+  - name: candidate_name_only_website_needs_live_verification
+    description: >
+      Proposal 4 applies equally to new-congregation candidates: a name-only or
+      blank url_evidence website becomes a verified contact only after the live
+      probe marked it verified; otherwise the candidate profile stays unready.
+    model: int_candidate_readiness
+    overrides:
+      vars:
+        as_of_date: '2026-10-22'
+    given:
+      - input: ref('stg_muse_candidates')
+        rows:
+          - {candidate_id: C-1, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, status_source_type: own_site, city: Springfield, street_address: 100 Main St, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: name_only, website_live_verified: true}
+          - {candidate_id: C-2, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, status_source_type: own_site, city: Springfield, street_address: 100 Main St, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: name_only, website_live_verified: false}
+          - {candidate_id: C-3, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, status_source_type: own_site, city: Springfield, street_address: 100 Main St, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: null, website_live_verified: true}
+          - {candidate_id: C-4, candidate_name: Grace Church, is_new_congregation: true, muse_status: active, status_source_type: own_site, city: Springfield, street_address: 100 Main St, address_source_type: own_site, address_is_worship_location: 'yes', official_url: 'https://grace.example/', url_evidence: null, website_live_verified: false}
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: candidate, subject_id: C-1, fact_group: status, is_verified: true}
+          - {subject_type: candidate, subject_id: C-1, fact_group: address, is_verified: true}
+          - {subject_type: candidate, subject_id: C-2, fact_group: status, is_verified: true}
+          - {subject_type: candidate, subject_id: C-2, fact_group: address, is_verified: true}
+          - {subject_type: candidate, subject_id: C-3, fact_group: status, is_verified: true}
+          - {subject_type: candidate, subject_id: C-3, fact_group: address, is_verified: true}
+          - {subject_type: candidate, subject_id: C-4, fact_group: status, is_verified: true}
+          - {subject_type: candidate, subject_id: C-4, fact_group: address, is_verified: true}
+      - input: ref('int_geocodes')
+        rows:
+          - {subject_type: candidate, subject_id: C-1, geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32}
+          - {subject_type: candidate, subject_id: C-2, geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32}
+          - {subject_type: candidate, subject_id: C-3, geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32}
+          - {subject_type: candidate, subject_id: C-4, geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32}
+    expect:
+      rows:
+        - {candidate_id: C-1, website_verified: true, profile_ready: true, map_ready: true}
+        - {candidate_id: C-2, website_verified: false, profile_ready: false, map_ready: false}
+        - {candidate_id: C-3, website_verified: true, profile_ready: true, map_ready: true}
+        - {candidate_id: C-4, website_verified: false, profile_ready: false, map_ready: false}
+
+  - name: publish_pin_guard_keeps_verified_building_pin_within_1km
+    description: >
+      Proposal 2 pin emission: when Muse checked the pin (pin_check='matches')
+      and the Census point is 1,000 m or less away, mart_publish_churches leaves
+      the building pin alone (no latitude/longitude). A matches row more than
+      1,000 m away and a pin_check='off' row still emit the usable Census pin.
+    model: mart_publish_churches
+    given:
+      - input: ref('dim_church')
+        rows:
+          - {church_id: 1, scope_status: in_scope, display_tradition: null, display_street_address: 1 Main St, display_zip: '94000', address_source_type: own_site, proposed_pin_usable: true, proposed_pin_moves_m: 600.0, proposed_latitude: 45.0, proposed_longitude: -122.0, muse_checked_at: '2026-11-01T00:00:00Z'}
+          - {church_id: 2, scope_status: in_scope, display_tradition: null, display_street_address: 2 Main St, display_zip: '94000', address_source_type: own_site, proposed_pin_usable: true, proposed_pin_moves_m: 2500.0, proposed_latitude: 45.1, proposed_longitude: -122.1, muse_checked_at: '2026-11-01T00:00:00Z'}
+          - {church_id: 3, scope_status: in_scope, display_tradition: null, display_street_address: 3 Main St, display_zip: '94000', address_source_type: own_site, proposed_pin_usable: true, proposed_pin_moves_m: 600.0, proposed_latitude: 45.2, proposed_longitude: -122.2, muse_checked_at: '2026-11-01T00:00:00Z'}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1}
+          - {church_id: 2}
+          - {church_id: 3}
+      - input: ref('int_location_readiness')
+        rows:
+          - {church_id: 1, pin_check: matches}
+          - {church_id: 2, pin_check: matches}
+          - {church_id: 3, pin_check: 'off'}
+    expect:
+      rows:
+        - {church_id: 1, latitude: null, longitude: null}
+        - {church_id: 2, latitude: 45.1, longitude: -122.1}
+        - {church_id: 3, latitude: 45.2, longitude: -122.2}

@@ -1227,12 +1227,52 @@ def built_marker() -> Path:
     return ROOT / "analytics/exports/geocode_output.built_sha256"
 
 
+WEBSITE_PROBE_TIMEOUT_S = 600
+
+
+def probe_websites() -> str:
+    """Run the P4 live probe between seed builds. Bounded, and never stops intake."""
+    script = ROOT / "analytics/scripts/probe_websites.py"
+    if not script.exists():
+        return "website probe script missing"
+    try:
+        timeout = int(os.environ.get("CHURCHMAP_WEBSITE_PROBE_TIMEOUT", str(WEBSITE_PROBE_TIMEOUT_S)))
+    except ValueError:
+        timeout = WEBSITE_PROBE_TIMEOUT_S
+    if timeout <= 0:
+        timeout = WEBSITE_PROBE_TIMEOUT_S
+    margin = min(60.0, max(0.1, timeout * 0.1))
+    budget = max(0.0, timeout - margin)
+    try:
+        p = subprocess.run(
+            [sys.executable, str(script), "--time-budget-seconds", f"{budget:g}"],
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"website probe timed out after {timeout}s; continuing with existing verifications",
+              file=sys.stderr)
+        return "website probe timed out"
+    except OSError as exc:
+        print(f"website probe could not run ({type(exc).__name__}); continuing", file=sys.stderr)
+        return "website probe could not run"
+    if p.returncode != 0:
+        print("website probe failed; continuing with existing verifications", file=sys.stderr)
+        return "website probe failed"
+    return ""
+
+
 def rebuild(allow_missing_inputs: bool = False) -> str:
     """Rebuild seeds and dbt. Returns "" on success, else what failed."""
     reading = geocode_build_key()
     cmd = [sys.executable, str(ROOT / "analytics/scripts/build_seeds.py")]
     if allow_missing_inputs:
         cmd.append("--allow-missing-inputs")
+    if subprocess.run(cmd).returncode != 0:
+        return "build_seeds.py failed"
+    # P4 needs current seeds/source checks, then a second seed build to apply any
+    # new live website verification. A failed or timed-out probe leaves the
+    # existing receipt and never stops intake.
+    probe_websites()
     if subprocess.run(cmd).returncode != 0:
         return "build_seeds.py failed"
     env = {**os.environ, "DBT_PROFILES_DIR": str(ROOT / "analytics/dbt")}
