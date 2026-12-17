@@ -19,10 +19,15 @@ where cf.call_first_eligible
       and r.service_displayable
       and (r.website_verified or (r.phone_displayable and r.phone_source_type = 'own_site'))
       and r.coords_ok
-      and coalesce(r.pin_check, 'unknown') <> 'off'
+      and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
       and coalesce(r.proposed_pin_moves_m, 0) <= 1000
       and not coalesce(m.call_first_note_blocked, false)
       and not coalesce(m.call_first_pre2023_stale, false)
+      and coalesce(m.call_first_live_verified, false)
+      and m.call_first_live_checked_at is not null
+      and (m.call_first_live_checked_at at time zone 'utc')::date
+          between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
+              and '{{ var("as_of_date") }}'::date + 1
   )
 union all
 select 'candidate', cf.candidate_id
@@ -44,4 +49,9 @@ where cf.call_first_map_eligible
       and c.pin_usable
       and not coalesce(m.call_first_note_blocked, false)
       and not coalesce(m.call_first_pre2023_stale, false)
+      and coalesce(m.call_first_live_verified, false)
+      and m.call_first_live_checked_at is not null
+      and (m.call_first_live_checked_at at time zone 'utc')::date
+          between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
+              and '{{ var("as_of_date") }}'::date + 1
   )

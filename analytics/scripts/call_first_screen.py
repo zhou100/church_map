@@ -14,8 +14,12 @@ public counts stay unchanged until the owner flips it on.
 """
 from __future__ import annotations
 
+import csv
+import hashlib
 import os
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Mapping
 
 CALL_FIRST_MIN_YEAR = 2023
@@ -52,6 +56,54 @@ _COPYRIGHT_BEFORE_RE = re.compile(
     re.I,
 )
 _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
+
+_MONTHS_RE = (
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"ene(?:ro)?|febrero|marzo|abr(?:il)?|mayo|junio|julio|ago(?:sto)?|"
+    r"septiembre|octubre|noviembre|diciembre"
+)
+
+# Historical/founding phrases masked before scanning live-page dates so a
+# church's founding year never flags an otherwise undated or active site.
+_FOUNDING_DATE_RE = re.compile(
+    rf"\b(?:founded|established|est\.?|since|organized|chartered|built|dedicated|"
+    rf"incorporated|constituted|planted|started|began|formed|born|died)\s+"
+    rf"(?:on\s+|in\s+)?(?:(?:{_MONTHS_RE})\.?\s+\d{{1,2}},?\s*|(?:{_MONTHS_RE})\.?\s+|"
+    rf"\d{{1,2}}\s+(?:{_MONTHS_RE})\.?\s+|\d{{1,2}}/\d{{1,2}}/)?(19\d{{2}}|20\d{{2}})\b",
+    re.I,
+)
+
+_LIVE_DATE_PATTERNS = (
+    re.compile(rf"\b(?:{_MONTHS_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+(19\d{{2}}|20\d{{2}})\b", re.I),
+    re.compile(rf"\b(?:{_MONTHS_RE})\.?,?\s+(19\d{{2}}|20\d{{2}})\b", re.I),
+    re.compile(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTHS_RE})\.?,?\s+(19\d{{2}}|20\d{{2}})\b", re.I),
+    re.compile(r"\b(19\d{2}|20\d{2})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b"),
+    re.compile(r"\b(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])/(19\d{2}|20\d{2})\b"),
+    re.compile(r"(19\d{2}|20\d{2})\s*年\s*(?:0?[1-9]|1[0-2])\s*月"),
+    re.compile(r"(19\d{2}|20\d{2})\s*년\s*(?:0?[1-9]|1[0-2])\s*월"),
+)
+
+_COPYRIGHT_BEFORE_LIVE_RE = re.compile(
+    r"\b(19\d{2}|20\d{2})\b[^.;\n]{0,25}?(?:©|\bcopyright\b|\ball\s+rights\s+reserved\b)",
+    re.I,
+)
+
+_BARE_TIME_RE = re.compile(r"(?<!\d)(\d{1,2}:\d{2})(?!\d)")
+
+RECEIPT_FILENAME = "call_first_live.csv"
+RECEIPT_COLS = (
+    "subject_type",
+    "subject_id",
+    "fingerprint",
+    "verdict",
+    "address_ok",
+    "service_ok",
+    "newest_year",
+    "address_http_status",
+    "service_http_status",
+    "checked_at",
+)
 
 EXCERPT_COLUMNS = (
     "status_excerpt",
@@ -116,3 +168,112 @@ def call_first_screen_flags(row: Mapping[str, str]) -> dict[str, str]:
         "call_first_note_blocked": "true" if has_conflict_or_closure_note(notes) else "false",
         "call_first_pre2023_stale": "true" if is_pre_2023_stale(notes, excerpts) else "false",
     }
+
+
+def _norm_fp_part(value: object) -> str:
+    return " ".join(str(value or "").split())
+
+
+def call_first_live_fingerprint(
+    street_address: object,
+    service_times: object,
+    address_source_url: object,
+    service_source_url: object,
+) -> str:
+    """SHA-256 binding a live-page receipt to the exact verified facts and URLs.
+
+    Returns '' if any of the four required inputs is blank so no receipt matches.
+    """
+    parts = (
+        _norm_fp_part(street_address),
+        _norm_fp_part(service_times),
+        _norm_fp_part(address_source_url),
+        _norm_fp_part(service_source_url),
+    )
+    if not all(parts):
+        return ""
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
+
+
+def live_page_newest_year(text: str, *, max_year: int | None = None) -> int | None:
+    """Return the newest explicit calendar date or copyright year on a live page.
+
+    Founding/established phrases are masked so a church's founding year does not
+    brand an otherwise undated page as stale. Returns None when no date or
+    copyright year appears on the page.
+    """
+    if not text:
+        return None
+    upper = max_year if max_year is not None else datetime.now(timezone.utc).year + 1
+    cleaned = _FOUNDING_DATE_RE.sub(" ", text)
+    years: list[int] = []
+    for pattern in _LIVE_DATE_PATTERNS:
+        for match in pattern.finditer(cleaned):
+            year = int(match.group(1))
+            if 1900 <= year <= upper:
+                years.append(year)
+    for match in _COPYRIGHT_AFTER_RE.finditer(cleaned):
+        for raw in _YEAR_RE.findall(match.group(0)):
+            year = int(raw)
+            if 1900 <= year <= upper:
+                years.append(year)
+    for match in _COPYRIGHT_BEFORE_LIVE_RE.finditer(cleaned):
+        year = int(match.group(1))
+        if 1900 <= year <= upper:
+            years.append(year)
+    return max(years) if years else None
+
+
+def bare_clock_times(text: str) -> set[str]:
+    """Normalized bare HH:MM tokens (e.g. '09:30' -> '9:30') for schedules without AM/PM."""
+    return {m.group(1).lstrip("0") or "0:00" for m in _BARE_TIME_RE.finditer(text or "")}
+
+
+def load_call_first_receipts(path: Path) -> dict[tuple[str, str], dict[str, str]]:
+    """Load call-first live-page receipts keyed by (subject_type, subject_id).
+
+    Returns {} when the receipt file does not exist yet.
+    """
+    if not path.is_file():
+        return {}
+    out: dict[tuple[str, str], dict[str, str]] = {}
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            stype = (row.get("subject_type") or "").strip()
+            sid = (row.get("subject_id") or "").strip()
+            if stype and sid:
+                out[(stype, sid)] = {col: (row.get(col) or "").strip() for col in RECEIPT_COLS}
+    return out
+
+
+def call_first_live_flags(
+    subject_type: str,
+    subject_id: str,
+    row: Mapping[str, object],
+    receipts: Mapping[tuple[str, str], Mapping[str, str]] | None,
+) -> dict[str, str]:
+    """Return ('call_first_live_verified', 'call_first_live_checked_at') for one seed row.
+
+    Only a receipt whose verdict is 'verified' and whose SHA-256 fingerprint
+    matches the current sanitized street address, service times, and cited URLs
+    sets call_first_live_verified='true'. Freshness (max age) is checked in dbt
+    against as_of_date.
+    """
+    default = {"call_first_live_verified": "false", "call_first_live_checked_at": ""}
+    if not receipts:
+        return default
+    rec = receipts.get((subject_type, str(subject_id)))
+    if not rec or rec.get("verdict") != "verified":
+        return default
+    checked_at = (rec.get("checked_at") or "").strip()
+    if not checked_at:
+        return default
+    fp = call_first_live_fingerprint(
+        row.get("street_address"),
+        row.get("service_times_verbatim"),
+        row.get("address_source_url"),
+        row.get("service_source_url"),
+    )
+    if not fp or rec.get("fingerprint") != fp:
+        return default
+    return {"call_first_live_verified": "true", "call_first_live_checked_at": checked_at}

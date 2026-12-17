@@ -17,7 +17,9 @@ m as (
     select
         church_id,
         call_first_note_blocked,
-        call_first_pre2023_stale
+        call_first_pre2023_stale,
+        call_first_live_verified,
+        call_first_live_checked_at
     from {{ ref('stg_muse_results') }}
 ),
 eligible as (
@@ -39,10 +41,17 @@ eligible as (
                 or (r.phone_displayable and r.phone_source_type = 'own_site')
             )
             and r.coords_ok
-            and coalesce(r.pin_check, 'unknown') <> 'off'
+            -- Follow int_location_readiness: a usable Census pin supersedes
+            -- pin_check='off', and any pin move > 1,000 m stays excluded.
+            and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
             and coalesce(r.proposed_pin_moves_m, 0) <= 1000
             and not coalesce(m.call_first_note_blocked, false)
             and not coalesce(m.call_first_pre2023_stale, false)
+            and coalesce(m.call_first_live_verified, false)
+            and m.call_first_live_checked_at is not null
+            and (m.call_first_live_checked_at at time zone 'utc')::date
+                between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
+                    and '{{ var("as_of_date") }}'::date + 1
                                                                       as call_first_eligible
     from r
     left join m using (church_id)

@@ -13,7 +13,9 @@ m as (
     select
         candidate_id,
         call_first_note_blocked,
-        call_first_pre2023_stale
+        call_first_pre2023_stale,
+        call_first_live_verified,
+        call_first_live_checked_at
     from {{ ref('stg_muse_candidates') }}
 ),
 denom as (
@@ -48,6 +50,11 @@ eligible as (
             )
             and not coalesce(m.call_first_note_blocked, false)
             and not coalesce(m.call_first_pre2023_stale, false)
+            and coalesce(m.call_first_live_verified, false)
+            and m.call_first_live_checked_at is not null
+            and (m.call_first_live_checked_at at time zone 'utc')::date
+                between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
+                    and '{{ var("as_of_date") }}'::date + 1
                                                                       as call_first_profile_eligible
     from c
     left join m using (candidate_id)

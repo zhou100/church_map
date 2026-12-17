@@ -62,6 +62,7 @@ from pathlib import Path
 
 from scripts import publish_verified as publisher
 from scripts import scope_clear
+from scripts.call_first_publish import READINESS_FIELD, is_readiness_only_row
 from muse_handoff.dataless_io import allow_dataless_materialization
 
 allow_dataless_materialization()
@@ -102,6 +103,8 @@ def section(row: dict, run_reasons: set[str]) -> str | None:
         if fields == [("scope_status", "fill")] and not own and directory \
                 and not scope_clear.hides_visible(row):
             return "E"
+        if is_readiness_only_row(row) and not own:
+            return "R"
     return None
 
 
@@ -255,7 +258,12 @@ def check_production(prod, run: dict, approved: list[dict]) -> tuple[list[dict],
         is_muse = now["source"] == "muse"
         if is_muse != (subject != str(entry["church_id"])) or (is_muse and now["external_id"] != subject):
             raise SystemExit(f"{subject}: production row is not the reviewed church")
-        planned = publisher.plan_fields(now, row, new_fields if is_muse else church_fields)
+        planned = publisher.plan_fields(
+            now,
+            row,
+            new_fields if is_muse else church_fields,
+            clear_readiness=has_readiness and READINESS_FIELD in row,
+        )
         if planned == entry["changes"]:
             todo.append({**entry, "current": now})
         elif not planned and ("update", entry["church_id"]) in written:
@@ -265,18 +273,34 @@ def check_production(prod, run: dict, approved: list[dict]) -> tuple[list[dict],
     return todo, done
 
 
-def apply_approved(run_dir: Path, url: str, write: bool, max_age_hours: float) -> dict:
+def apply_approved(
+    run_dir: Path,
+    url: str,
+    write: bool,
+    max_age_hours: float,
+    *,
+    max_rows: int | None = None,
+) -> dict:
     import psycopg
     from scripts.publish_gate import fetch_health
+    if max_rows is not None and max_rows <= 0:
+        raise SystemExit("--max-rows must be a positive integer")
     run, approved = verified_entries(run_dir, max_age_hours)
     health = fetch_health(os.environ.get("BACKEND_URL", ""))
     if not isinstance(health, dict) or health.get("read_only") is not False:
         raise SystemExit("production health is unavailable or READ_ONLY")
     with psycopg.connect(url, autocommit=True, prepare_threshold=None) as prod:
         todo, done = check_production(prod, run, approved)
-        counts = {"approved": len(approved), "already_done": done, "to_write": len(todo)}
-        if write and todo:
-            counts.update(publisher.apply(prod, todo, run["run_id"]))
+        batch = todo[:max_rows] if max_rows is not None else todo
+        counts = {
+            "approved": len(approved),
+            "already_done": done,
+            "to_write": len(todo),
+            "batch_size": len(batch),
+            "remaining": len(todo) - len(batch),
+        }
+        if write and batch:
+            counts.update(publisher.apply(prod, batch, run["run_id"]))
     if write:
         receipt = run_dir / f"apply-{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S.%fZ}.json"
         with receipt.open("x", encoding="utf-8") as out:
@@ -298,21 +322,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run-dir", type=Path, required=True)
     p.add_argument("--apply", action="store_true", help="write to production (default: checks only)")
     p.add_argument("--max-age-hours", type=float, default=96)
+    p.add_argument("--max-rows", type=int, default=None,
+                   help="apply at most this many remaining rows per run (for batched bulk fills)")
     args = ap.parse_args(argv)
     if args.command == "approve":
         sections = {s.strip().upper() for s in args.sections.split(",") if s.strip()}
         full_review = read_subjects(args.full_review_file) if args.full_review_file else frozenset()
         if not sections and not full_review:
             raise SystemExit("give --sections, --full-review-file or both")
-        if not sections <= {"A", "B", "C", "D", "E"}:
-            raise SystemExit("sections must be among A, B, C, D, E")
+        if not sections <= {"A", "B", "C", "D", "E", "R"}:
+            raise SystemExit("sections must be among A, B, C, D, E, R")
         exclude = frozenset(x.strip() for x in args.exclude_subjects.split(",") if x.strip())
         print(json.dumps(approve(args.run_dir, sections, exclude, full_review), sort_keys=True))
         return 0
     url = os.environ.get("PUBLISH_DATABASE_URL")
     if not url:
         raise SystemExit("PUBLISH_DATABASE_URL (the publisher role) is not set")
-    print(json.dumps(apply_approved(args.run_dir, url, args.apply, args.max_age_hours), sort_keys=True))
+    print(json.dumps(apply_approved(args.run_dir, url, args.apply, args.max_age_hours, max_rows=args.max_rows), sort_keys=True))
     return 0
 
 

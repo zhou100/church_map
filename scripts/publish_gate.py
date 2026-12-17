@@ -14,6 +14,7 @@ import math
 from zoneinfo import ZoneInfo
 
 from scripts import scope_clear
+from scripts.call_first_publish import READINESS_FIELD, is_readiness_only_row, is_readiness_transition
 from scripts.publish_verified import COLUMNS, _blank
 from muse_handoff.dataless_io import allow_dataless_materialization
 
@@ -99,6 +100,10 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
         if p['kind'] not in {'insert', 'update'} or not changes:
             reasons.add('invalid_change')
         for field, action, old, new in changes:
+            if field == READINESS_FIELD:
+                if not is_readiness_transition((field, action, old, new), kind=p['kind']):
+                    reasons.add('invalid_change')
+                continue
             if field not in COLUMNS or action not in {'fill', 'replace'} or _blank(new):
                 reasons.add('invalid_change')
             if action == 'replace' or not _blank(old):
@@ -142,8 +147,9 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
                               'match_confidence', 'personal_phone_withheld',
                               'name', 'address', 'city', 'state', 'zip_code')},
                           'reasons': sorted(reasons)})
-    # The fact limit counts a row unless a pending fill is all it writes.
+    # The fact limit counts a row unless a pending fill or readiness-status write is all it writes.
     if sum(not r['reasons'] and not all(is_pending_fill(r['kind'], c) for c in r['changes'])
+           and not is_readiness_only_row(r)
            for r in decisions) > FACT_ROW_LIMIT:
         global_reasons.add('auto_limit')
     if sum(any(is_pending_fill(r['kind'], c) for c in r['changes']) for r in decisions) > PENDING_FILL_LIMIT:

@@ -56,6 +56,7 @@ from psycopg.rows import dict_row
 from analytics.scripts.call_first_screen import call_first_enabled_from_env
 from backend.db.lock_retry import with_lock_retry_sync
 from scripts import scope_clear
+from scripts.call_first_publish import READINESS_FIELD, READINESS_VALUES
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORTS = ROOT / "analytics" / "exports"
@@ -118,7 +119,13 @@ def _address_changes(current: dict | None, desired: dict, fields: list[str]) -> 
     return _blank(old) or not _same(old, new, "address")
 
 
-def plan_fields(current: dict | None, desired: dict, fields: list[str]) -> list[tuple[str, str, object, object]]:
+def plan_fields(
+    current: dict | None,
+    desired: dict,
+    fields: list[str],
+    *,
+    clear_readiness: bool = False,
+) -> list[tuple[str, str, object, object]]:
     """(field, action, old, new) for every field this run would write: 'fill' a blank,
     'replace' a different value. Unchanged, empty and unsafe values are skipped.
 
@@ -135,6 +142,10 @@ def plan_fields(current: dict | None, desired: dict, fields: list[str]) -> list[
             continue
         new = desired.get(field)
         if _blank(new):
+            if clear_readiness and field == READINESS_FIELD and field in desired:
+                old = (current or {}).get(field)
+                if old in READINESS_VALUES:
+                    out.append((field, "clear", old, None))
             continue  # never blank a field
         if field == "website" and "facebook.com" in str(new).lower():
             continue  # a Page goes to facebook_url, never into website
@@ -247,7 +258,7 @@ def build_plan(prod, churches: list[dict], new: list[dict], *, call_first_enable
     for c in churches:
         if c["church_id"] not in current:
             continue  # not in this production database (a different snapshot); nothing to update
-        changes = plan_fields(current[c["church_id"]], c, church_fields)
+        changes = plan_fields(current[c["church_id"]], c, church_fields, clear_readiness=enabled)
         if changes:
             plan.append({"kind": "update", "church_id": c["church_id"], "subject": str(c["church_id"]),
                          "changes": changes, "row": c, "current": current[c["church_id"]]})
@@ -255,13 +266,43 @@ def build_plan(prod, churches: list[dict], new: list[dict], *, call_first_enable
         if not enabled and n.get("readiness_status") == "call_first":
             continue
         existing = muse.get(n["external_id"])
-        changes = plan_fields(existing, n, new_fields)
+        changes = plan_fields(existing, n, new_fields, clear_readiness=enabled and existing is not None)
         if existing is None:
             if changes:
                 plan.append({"kind": "insert", "church_id": None, "subject": n["external_id"], "changes": changes, "row": n, "current": existing or {}})
         elif changes:
             plan.append({"kind": "update", "church_id": existing["church_id"], "subject": n["external_id"],
                          "changes": changes, "row": n, "current": existing or {}})
+    if enabled and has_readiness:
+        # Clear readiness_status on production rows dropped from the publish marts
+        # (e.g. closed or out of scope) so stale call_first/visit_ready labels clear.
+        mart_church_ids = {c["church_id"] for c in churches}
+        mart_new_ids = {n["external_id"] for n in new}
+        with prod.cursor(row_factory=dict_row) as cur:
+            stale = cur.execute(
+                "select church_id, source, external_id, readiness_status "
+                "from churches where readiness_status is not null order by church_id"
+            ).fetchall()
+        for sr in stale:
+            if sr["readiness_status"] not in READINESS_VALUES:
+                continue
+            is_muse = sr["source"] == "muse"
+            if (not is_muse and sr["church_id"] in mart_church_ids) or (is_muse and sr["external_id"] in mart_new_ids):
+                continue
+            subject = sr["external_id"] if is_muse else str(sr["church_id"])
+            row = (
+                {"external_id": sr["external_id"], READINESS_FIELD: None}
+                if is_muse
+                else {"church_id": sr["church_id"], READINESS_FIELD: None}
+            )
+            plan.append({
+                "kind": "update",
+                "church_id": sr["church_id"],
+                "subject": subject,
+                "changes": [(READINESS_FIELD, "clear", sr["readiness_status"], None)],
+                "row": row,
+                "current": sr,
+            })
     return plan
 
 

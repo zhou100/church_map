@@ -80,6 +80,17 @@ def _section(row: dict, run_reasons: set[str]) -> str:
             # Visible-label fills are routine and have no d1_write reason; a label
             # that hides the church is never routine.
             return "E"
+        readiness_vals = {"call_first", "visit_ready"}
+        changes = row.get("changes") or []
+        if changes and not own and all(
+            c[0] == "readiness_status" and (
+                (c[1] == "fill" and (c[2] is None or str(c[2]).strip() == "") and c[3] in readiness_vals)
+                or (c[1] == "replace" and c[2] in readiness_vals and c[3] in readiness_vals and c[2] != c[3])
+                or (c[1] == "clear" and c[2] in readiness_vals and (c[3] is None or str(c[3]).strip() == ""))
+            )
+            for c in changes
+        ):
+            return "R"
     return "full_review"
 
 
@@ -87,7 +98,7 @@ def _counts(run_dir: Path) -> dict[str, int]:
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     rows = json.loads((run_dir / "rows.json").read_text(encoding="utf-8"))
     run_reasons = set(run.get("run_reasons") or [])
-    counts = {key: 0 for key in ("A", "B", "C", "D", "E", "full_review")}
+    counts = {key: 0 for key in ("A", "B", "C", "D", "E", "R", "full_review")}
     for row in rows.get("rows") or []:
         counts[_section(row, run_reasons)] += 1
     counts["rows"] = len(rows.get("rows") or [])
@@ -97,7 +108,7 @@ def _counts(run_dir: Path) -> dict[str, int]:
 
 def sections(run_dir: Path) -> int:
     counts = _counts(run_dir)
-    for key in ("A", "B", "E", "C", "D", "full_review", "rows", "run_blocked"):
+    for key in ("A", "B", "E", "C", "D", "R", "full_review", "rows", "run_blocked"):
         print(f"{key}={counts[key]}")
     return 0
 

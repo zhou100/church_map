@@ -37,6 +37,8 @@ select
     checked_at_reliable,
     coalesce(call_first_note_blocked, false)                 as call_first_note_blocked,
     coalesce(call_first_pre2023_stale, false)                as call_first_pre2023_stale,
+    coalesce(call_first_live_verified, false)                as call_first_live_verified,
+    call_first_live_checked_at,
     last_pass,
     source_file
 from {{ ref('muse_results') }}

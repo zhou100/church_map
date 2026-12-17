@@ -21,6 +21,9 @@ vars:
   # Proposal 3 ("call first") publishing and public count toggle: OFF by default.
   # Flipped on only when CALL_FIRST_ENABLED=true after owner review passes.
   enable_call_first: false
+  # Maximum age (days) of a matching live-page verification receipt before a
+  # call-first church or candidate must be re-checked.
+  call_first_receipt_max_age_days: 30
 
 models:
   churchmap_analytics:
@@ -83,6 +86,8 @@ seeds:
         address_unsupported: boolean
         call_first_note_blocked: boolean
         call_first_pre2023_stale: boolean
+        call_first_live_verified: boolean
+        call_first_live_checked_at: timestamptz
         last_pass: text
         source_file: text
     muse_candidates:
@@ -132,6 +137,8 @@ seeds:
         address_unsupported: boolean
         call_first_note_blocked: boolean
         call_first_pre2023_stale: boolean
+        call_first_live_verified: boolean
+        call_first_live_checked_at: timestamptz
         last_pass: text
         source_file: text
     quality_reviews:

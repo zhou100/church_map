@@ -71,7 +71,9 @@ from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E40
 
 allow_dataless_materialization()
 
-from call_first_screen import call_first_screen_flags  # noqa: E402
+from call_first_screen import (  # noqa: E402
+    RECEIPT_FILENAME, call_first_live_flags, call_first_screen_flags, load_call_first_receipts,
+)
 from fact_fingerprint import FACT_FIELDS, fact_fingerprint  # noqa: E402
 from validate_returns import NEGATED_PERSONAL_RE, PERSONAL_PHONE_RE, STRICT_TS_RE  # noqa: E402
 from validate_returns import excerpt_supports_service, excerpt_supports_street  # noqa: E402
@@ -252,7 +254,7 @@ RESULT_COLS = [
     "kids_source_url", "kids_source_type", "match_confidence", "duplicate_of_church_id",
     "checked_at", "personal_phone_withheld", "checked_at_reliable", "service_times_unsupported",
     "address_unsupported", "call_first_note_blocked", "call_first_pre2023_stale",
-    "last_pass", "source_file",
+    "call_first_live_verified", "call_first_live_checked_at", "last_pass", "source_file",
 ]
 
 # Candidate files in override order; task E rebuilds A/B rows under the same ref.
@@ -279,7 +281,8 @@ CAND_COLS = [
     "kids_source_url", "kids_source_type", "possible_match_church_id", "possible_match_candidate_id",
     "duplicate_of_church_id", "match_confidence", "found_via", "checked_at", "checked_at_reliable",
     "personal_phone_withheld", "service_times_unsupported", "address_unsupported",
-    "call_first_note_blocked", "call_first_pre2023_stale", "last_pass", "source_file",
+    "call_first_note_blocked", "call_first_pre2023_stale",
+    "call_first_live_verified", "call_first_live_checked_at", "last_pass", "source_file",
 ]
 
 # Identity/locality fields a later return for the same candidate_ref must not erase
@@ -937,6 +940,7 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
     """Returns ({church_id: source file}, {(church_id, group): fact fingerprint})."""
     used = {} if used is None else used
     pilot_passes = pilot_pass_map()
+    live_receipts = load_call_first_receipts(RET / "recheck" / RECEIPT_FILENAME)
     current: dict[str, dict] = {}
     fps: dict[tuple[str, str], str] = {}
     for fname, label in RESULT_FILES + package_files("results"):
@@ -954,6 +958,7 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
             r["last_pass"] = label or pilot_passes.get(r["church_id"], "A")
             r["source_file"] = fname
             r["batch"] = batch_of.get(r["church_id"], "")
+            r.update(call_first_live_flags("church", r["church_id"], r, live_receipts))
             current[r["church_id"]] = r
     out = sorted(current.values(), key=lambda r: int(r["church_id"]))
     write("muse_results.csv", RESULT_COLS, out)
@@ -984,6 +989,7 @@ def drop_stale_facts(raw: dict, cid: str) -> dict:
 def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None = None
                      ) -> tuple[dict[str, str], dict[tuple[str, str], str]]:
     used = {} if used is None else used
+    live_receipts = load_call_first_receipts(RET / "recheck" / RECEIPT_FILENAME)
     current: dict[str, dict] = {}
     fps: dict[tuple[str, str], str] = {}
     for fname, task in CANDIDATE_FILES + package_files("new_candidates"):
@@ -1026,6 +1032,7 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                                            or CANDIDATE_DUPLICATES_BY_NAME.get((task, r["candidate_name"]), ""))
             r["last_pass"] = task
             r["source_file"] = fname
+            r.update(call_first_live_flags("candidate", cid, r, live_receipts))
             current[cid] = r
     out = sorted(current.values(), key=lambda r: r["candidate_id"])
     write("muse_candidates.csv", CAND_COLS, out)

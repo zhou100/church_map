@@ -287,7 +287,6 @@ async def list_churches(
     language: str = "",
     worship_style: str = "",
     stance: str = "",
-    visit_ready: bool = False,
     sort: str = "",
     lat: Annotated[float | None, Query(ge=-90, le=90)] = None,
     lon: Annotated[float | None, Query(ge=-180, le=180)] = None,
@@ -413,7 +412,6 @@ async def list_churches(
         "language": language,
         "worship_style": worship_style,
         "stance": stance,
-        "visit_ready": visit_ready,
     }
     async with pool.acquire() as con:
         repo = ChurchRepository(con)

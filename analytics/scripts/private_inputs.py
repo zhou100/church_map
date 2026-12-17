@@ -331,7 +331,9 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
                 if rest.startswith("history/"):
                     stem = rest[len("history/"):]
                     return re.fullmatch(r"[^/]+\.csv", stem) is not None and Path(stem).stem in stems
-                return re.fullmatch(r"[^/]+\.csv", rest) is not None and Path(rest).stem in stems
+                return rest == "call_first_live.csv" or (
+                    re.fullmatch(r"[^/]+\.csv", rest) is not None and Path(rest).stem in stems
+                )
             return False
         if name.startswith("muse_handoff/outbox/"):
             rel = name[len("muse_handoff/outbox/"):]

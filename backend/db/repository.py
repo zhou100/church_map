@@ -223,7 +223,6 @@ def extracted_filters(
     language: str | None = None,
     worship_style: str | None = None,
     stance: str | None = None,
-    visit_ready: bool = False,
 ) -> tuple[str, list]:
     """SQL fragment + params for filtering on verified facts and website extraction.
 
@@ -261,10 +260,6 @@ def extracted_filters(
     if stance:
         clauses.append("LOWER(c.extracted_tags->>'theological_stance') = LOWER(%s)")
         params.append(stance)
-
-    if visit_ready:
-        # Visit-ready filters strictly exclude call_first and unverified listings.
-        clauses.append("c.readiness_status = 'visit_ready'")
 
     return "".join(f"\n              AND ({c})" for c in clauses), params
 
