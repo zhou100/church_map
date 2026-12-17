@@ -56,7 +56,15 @@ from psycopg.rows import dict_row
 from analytics.scripts.call_first_screen import call_first_enabled_from_env
 from backend.db.lock_retry import with_lock_retry_sync
 from scripts import scope_clear
-from scripts.call_first_publish import READINESS_FIELD, READINESS_VALUES
+from scripts.call_first_publish import (
+    READINESS_CLEAR_REASON_FIELD,
+    READINESS_DOWNGRADE_LIMIT,
+    READINESS_FIELD,
+    READINESS_VALUES,
+    can_clear_readiness,
+    has_readiness_write,
+    is_readiness_downgrade_or_clear,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORTS = ROOT / "analytics" / "exports"
@@ -144,7 +152,7 @@ def plan_fields(
         if _blank(new):
             if clear_readiness and field == READINESS_FIELD and field in desired:
                 old = (current or {}).get(field)
-                if old in READINESS_VALUES:
+                if can_clear_readiness(old, desired):
                     out.append((field, "clear", old, None))
             continue  # never blank a field
         if field == "website" and "facebook.com" in str(new).lower():
@@ -167,6 +175,25 @@ def load_marts(con) -> tuple[list[dict], list[dict]]:
         churches = cur.execute("select * from analytics.mart_publish_churches order by church_id").fetchall()
         new = cur.execute("select * from analytics.mart_publish_new order by external_id").fetchall()
     return churches, new
+
+
+def load_readiness_clear_reasons(con) -> dict[tuple[str, str], str]:
+    """Positive reasons to clear call_first: closed, out_of_scope, not_a_congregation, duplicate."""
+    reasons: dict[tuple[str, str], str] = {}
+    with con.cursor() as cur:
+        for cid, reason in cur.execute(
+            "select church_id::text, readiness_clear_reason "
+            "from analytics.int_call_first_readiness "
+            "where readiness_clear_reason is not null"
+        ).fetchall():
+            reasons[("church", cid)] = reason
+        for cid, reason in cur.execute(
+            "select candidate_id, readiness_clear_reason "
+            "from analytics.int_call_first_candidates "
+            "where readiness_clear_reason is not null"
+        ).fetchall():
+            reasons[("candidate", cid)] = reason
+    return reasons
 
 
 def _has_readiness_column(prod) -> bool:
@@ -236,7 +263,14 @@ def check_visibility(prod) -> None:
                              "security policies before planning (they would be inserted again)")
 
 
-def build_plan(prod, churches: list[dict], new: list[dict], *, call_first_enabled: bool | None = None) -> list[dict]:
+def build_plan(
+    prod,
+    churches: list[dict],
+    new: list[dict],
+    *,
+    call_first_enabled: bool | None = None,
+    clear_reasons: dict[tuple[str, str], str] | None = None,
+) -> list[dict]:
     """One entry per church to write: kind ('update' / 'insert'), ids, field changes, sources."""
     check_visibility(prod)
     enabled = call_first_enabled_from_env() if call_first_enabled is None else bool(call_first_enabled)
@@ -258,24 +292,36 @@ def build_plan(prod, churches: list[dict], new: list[dict], *, call_first_enable
     for c in churches:
         if c["church_id"] not in current:
             continue  # not in this production database (a different snapshot); nothing to update
-        changes = plan_fields(current[c["church_id"]], c, church_fields, clear_readiness=enabled)
+        row_c = c
+        if enabled and clear_reasons and READINESS_CLEAR_REASON_FIELD not in c:
+            reason = clear_reasons.get(("church", str(c["church_id"])))
+            if reason:
+                row_c = {**c, READINESS_CLEAR_REASON_FIELD: reason}
+        changes = plan_fields(current[c["church_id"]], row_c, church_fields, clear_readiness=enabled)
         if changes:
             plan.append({"kind": "update", "church_id": c["church_id"], "subject": str(c["church_id"]),
-                         "changes": changes, "row": c, "current": current[c["church_id"]]})
+                         "changes": changes, "row": row_c, "current": current[c["church_id"]]})
     for n in new:
         if not enabled and n.get("readiness_status") == "call_first":
             continue
         existing = muse.get(n["external_id"])
-        changes = plan_fields(existing, n, new_fields, clear_readiness=enabled and existing is not None)
+        row_n = n
+        if enabled and existing is not None and clear_reasons and READINESS_CLEAR_REASON_FIELD not in n:
+            reason = clear_reasons.get(("candidate", n["external_id"]))
+            if reason:
+                row_n = {**n, READINESS_CLEAR_REASON_FIELD: reason}
+        changes = plan_fields(existing, row_n, new_fields, clear_readiness=enabled and existing is not None)
         if existing is None:
             if changes:
-                plan.append({"kind": "insert", "church_id": None, "subject": n["external_id"], "changes": changes, "row": n, "current": existing or {}})
+                plan.append({"kind": "insert", "church_id": None, "subject": n["external_id"], "changes": changes, "row": row_n, "current": existing or {}})
         elif changes:
             plan.append({"kind": "update", "church_id": existing["church_id"], "subject": n["external_id"],
-                         "changes": changes, "row": n, "current": existing or {}})
+                         "changes": changes, "row": row_n, "current": existing or {}})
     if enabled and has_readiness:
         # Clear readiness_status on production rows dropped from the publish marts
-        # (e.g. closed or out of scope) so stale call_first/visit_ready labels clear.
+        # only when allowed: visit_ready whose proof expired is cleared; call_first
+        # is cleared ONLY on a positive reason (closed / out_of_scope / duplicate).
+        # Missing, expired, or failed evidence keeps call_first intact.
         mart_church_ids = {c["church_id"] for c in churches}
         mart_new_ids = {n["external_id"] for n in new}
         with prod.cursor(row_factory=dict_row) as cur:
@@ -290,11 +336,16 @@ def build_plan(prod, churches: list[dict], new: list[dict], *, call_first_enable
             if (not is_muse and sr["church_id"] in mart_church_ids) or (is_muse and sr["external_id"] in mart_new_ids):
                 continue
             subject = sr["external_id"] if is_muse else str(sr["church_id"])
+            reason = (clear_reasons or {}).get(("candidate" if is_muse else "church", subject))
             row = (
                 {"external_id": sr["external_id"], READINESS_FIELD: None}
                 if is_muse
                 else {"church_id": sr["church_id"], READINESS_FIELD: None}
             )
+            if reason:
+                row[READINESS_CLEAR_REASON_FIELD] = reason
+            if not can_clear_readiness(sr["readiness_status"], row):
+                continue
             plan.append({
                 "kind": "update",
                 "church_id": sr["church_id"],
@@ -467,17 +518,23 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         with psycopg.connect(ANALYTICS_URL) as ana:
             churches, new = load_marts(ana)
+            clear_reasons = load_readiness_clear_reasons(ana) if call_first_enabled_from_env() else None
         run_id = "pub-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        plan = build_plan(prod, churches, new)
+        plan = build_plan(prod, churches, new, clear_reasons=clear_reasons)
         hiding = sum(scope_clear.hides_visible(p) for p in plan)
         plan = [p for p in plan if not scope_clear.hides_visible(p)]
         held_d1 = sum(d1_held(p) for p in plan)
         plan = [p for p in plan if not d1_held(p)]
+        held_readiness = 0
+        if sum(any(is_readiness_downgrade_or_clear(c) for c in p["changes"]) for p in plan) > READINESS_DOWNGRADE_LIMIT:
+            held_readiness = sum(has_readiness_write(p) for p in plan)
+            plan = [p for p in plan if not has_readiness_write(p)]
         diff = write_diff(plan, run_id, args.diff_dir)
         counts = {"mart_churches": len(churches), "mart_new": len(new),
                   "update_rows": sum(p["kind"] == "update" for p in plan),
                   "insert_rows": sum(p["kind"] == "insert" for p in plan),
-                  "set_aside_hiding": hiding, "set_aside_d1": held_d1}
+                  "set_aside_hiding": hiding, "set_aside_d1": held_d1,
+                  "set_aside_readiness_downgrade": held_readiness}
         if not args.json_summary:
             print(f"{'APPLY' if args.apply else 'DRY RUN'} {run_id}: marts {len(churches)} churches, {len(new)} new\n"
                   f"{summarize(plan)}\nset aside, would hide a visible church: {hiding}\n"

@@ -467,7 +467,7 @@ if [[ ${CALL_FIRST_ENABLED:-false} == true || ${CALL_FIRST_ENABLED:-false} == 1 
     if [[ ! $cf_timeout =~ ^[1-9][0-9]*$ ]]; then
         cf_timeout=600
     fi
-    cf_inner_timeout=$((cf_timeout > 30 ? cf_timeout - 30 : cf_timeout))
+    cf_inner_timeout=$((cf_timeout > 60 ? cf_timeout - 60 : cf_timeout))
     cf_rc=0
     cf_out="$(churchmap_run_timeout "$cf_timeout" "$PY" \
         "$REPO/analytics/scripts/check_call_first_live.py" \
@@ -607,15 +607,25 @@ else
         a=$(get_count "$expected" A)
         b=$(get_count "$expected" B)
         e=$(get_count "$expected" E)
+        r=$(get_count "$expected" R)
+        r=${r:-0}
+        r_limit=200
+        approve_sections="A,B,E"
         routine=$((a + b + e))
+        if ((r > 0 && r <= r_limit)); then
+            approve_sections="A,B,E,R"
+            routine=$((routine + r))
+        elif ((r > r_limit)); then
+            log "publish: R=$r exceeds routine limit ($r_limit); status-only rows wait for explicit --sections R approval"
+        fi
         if ((routine == 0)); then
-            log "publish: dry run has no A/B/E rows; full-review rows stay for review"
+            log "publish: dry run has no $approve_sections rows; full-review rows stay for review"
             publish_note="nothing-routine"
         else
             can_apply=1
             if [[ -f $run_dir/approval.json ]]; then
-                log "publish: reusing the existing A/B/E approval for this run"
-            elif ! "$PY" -m scripts.publish_approved approve --run-dir "$run_dir" --sections A,B,E >>"$LOG" 2>&1; then
+                log "publish: reusing the existing $approve_sections approval for this run"
+            elif ! "$PY" -m scripts.publish_approved approve --run-dir "$run_dir" --sections "$approve_sections" >>"$LOG" 2>&1; then
                 log "publish: approval failed (blocked run or no rows); nothing was written"
                 publish_note="approval-failed"
                 can_apply=0
@@ -638,7 +648,7 @@ else
                     inserted=$(printf '%s' "$result" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("inserted", 0))' 2>/dev/null || printf '0')
                     updated=$(printf '%s' "$result" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("updated", 0))' 2>/dev/null || printf '0')
                     written=$((inserted + updated))
-                    log "publish: approved A/B/E=$approved, wrote $written (inserted=$inserted updated=$updated); full-review rows untouched"
+                    log "publish: approved $approve_sections=$approved, wrote $written (inserted=$inserted updated=$updated); full-review rows untouched"
                     publish_note="published"
                 else
                     log "publish: apply failed; see $LOG"

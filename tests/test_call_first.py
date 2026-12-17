@@ -34,7 +34,12 @@ from muse_handoff.mac import intake_counts
 from scripts import publish_approved as pa
 from scripts import publish_gate as gate
 from scripts import publish_verified as publisher
-from scripts.call_first_publish import is_readiness_only_row, is_readiness_transition
+from scripts.call_first_publish import (
+    READINESS_DOWNGRADE_REASON,
+    can_clear_readiness,
+    is_readiness_only_row,
+    is_readiness_transition,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -411,9 +416,19 @@ def test_db_call_first_publisher_gating_transitions_and_clear(monkeypatch):
                 "SELECT readiness_status FROM churches WHERE church_id = %s", (dir_cf_id,)
             ).fetchone()[0] == "visit_ready"
 
-            # 5. Clear readiness_status when mart sets NULL and when row is dropped from mart (closed).
+            # 5. Dropped call_first with NO positive reason keeps call_first (never cleared on expiry/drop).
             cleared_mart = [{**mart_churches[0], "readiness_status": None}]  # dir_vr_id dropped, mart_new dropped
-            plan_clear = publisher.build_plan(con, cleared_mart, [], call_first_enabled=True)
+            plan_no_reason = publisher.build_plan(con, cleared_mart, [], call_first_enabled=True)
+            by_subj_nr = {p["subject"]: p["changes"] for p in plan_no_reason}
+            assert by_subj_nr[str(dir_cf_id)] == [("readiness_status", "clear", "visit_ready", None)]
+            assert by_subj_nr[str(dir_vr_id)] == [("readiness_status", "clear", "visit_ready", None)]
+            assert "CF-TEST-NEW-1" not in by_subj_nr
+
+            # With a positive reason (closed), call_first IS cleared and old_value is logged.
+            plan_clear = publisher.build_plan(
+                con, cleared_mart, [], call_first_enabled=True,
+                clear_reasons={("candidate", "CF-TEST-NEW-1"): "closed"},
+            )
             by_subj = {p["subject"]: p["changes"] for p in plan_clear}
             assert by_subj[str(dir_cf_id)] == [("readiness_status", "clear", "visit_ready", None)]
             assert by_subj[str(dir_vr_id)] == [("readiness_status", "clear", "visit_ready", None)]
@@ -690,8 +705,19 @@ def test_readiness_transition_rules_and_plan_fields_clear():
     current = {"readiness_status": "call_first", "phone": "555-0100", "website": "https://a.example.org"}
     desired = {"readiness_status": None, "phone": None, "website": None}
     assert publisher.plan_fields(current, desired, ["readiness_status", "phone", "website"]) == []
-    assert publisher.plan_fields(current, desired, ["readiness_status", "phone", "website"], clear_readiness=True) == [
+    # Without a positive reason, call_first is NOT cleared even with clear_readiness=True.
+    assert publisher.plan_fields(current, desired, ["readiness_status", "phone", "website"], clear_readiness=True) == []
+    # With a positive reason (closed / out_of_scope / not_a_congregation / duplicate), call_first IS cleared.
+    desired_closed = {**desired, "readiness_clear_reason": "closed"}
+    assert publisher.plan_fields(current, desired_closed, ["readiness_status", "phone", "website"], clear_readiness=True) == [
         ("readiness_status", "clear", "call_first", None)
+    ]
+    # visit_ready IS cleared when its proof expires (no positive reason needed), or downgraded to call_first.
+    assert publisher.plan_fields({"readiness_status": "visit_ready"}, {"readiness_status": None}, ["readiness_status"], clear_readiness=True) == [
+        ("readiness_status", "clear", "visit_ready", None)
+    ]
+    assert publisher.plan_fields({"readiness_status": "visit_ready"}, {"readiness_status": "call_first"}, ["readiness_status"], clear_readiness=True) == [
+        ("readiness_status", "replace", "visit_ready", "call_first")
     ]
 
     assert is_readiness_only_row({"kind": "update", "changes": [("readiness_status", "fill", None, "visit_ready")]})
@@ -707,16 +733,18 @@ def test_gate_allows_readiness_moves_and_exempts_from_fact_limit():
     ok_results = {"results": [{"status": "success"}]}
     health = {"read_only": False}
 
-    def _upd(i, changes):
-        return {"kind": "update", "church_id": i, "subject": str(i), "changes": changes, "row": {"church_id": i}}
+    def _upd(i, changes, **row_extra):
+        return {"kind": "update", "church_id": i, "subject": str(i), "changes": changes, "row": {"church_id": i, **row_extra}}
 
     plan = [
         _upd(1, [("readiness_status", "replace", "call_first", "visit_ready")]),
         _upd(2, [("readiness_status", "replace", "visit_ready", "call_first")]),
-        _upd(3, [("readiness_status", "clear", "call_first", None)]),
+        _upd(3, [("readiness_status", "clear", "call_first", None)], readiness_clear_reason="closed"),
         _upd(4, [("readiness_status", "fill", None, "bogus")]),
         _upd(5, [("phone", "replace", "555-0100", "555-0200")]),
         _upd(6, [("phone", "clear", "555-0100", None)]),
+        _upd(7, [("readiness_status", "clear", "call_first", None)]),  # missing positive reason
+        _upd(8, [("readiness_status", "clear", "visit_ready", None)]),
     ]
     res = gate.evaluate(plan, ok_results, "2026-12-17", [], health, now=now)
     by_id = {r["church_id"]: r for r in res["rows"]}
@@ -726,6 +754,8 @@ def test_gate_allows_readiness_moves_and_exempts_from_fact_limit():
     assert "invalid_change" in by_id[4]["reasons"]
     assert "replace" in by_id[5]["reasons"]
     assert "invalid_change" in by_id[6]["reasons"]
+    assert "invalid_change" in by_id[7]["reasons"]
+    assert by_id[8]["reasons"] == [] and by_id[8]["decision"] == "auto"
 
     for cid in (1, 2, 3):
         assert pa.section(by_id[cid], set()) == "R"
@@ -792,7 +822,10 @@ def test_db_section_r_batched_bulk_fill_and_revert(tmp_path, monkeypatch):
             ).fetchall()
             mart_churches.extend({"church_id": cid, "readiness_status": st} for cid, st in others)
 
-            plan = publisher.build_plan(con, mart_churches, [], call_first_enabled=True)
+            plan = publisher.build_plan(
+                con, mart_churches, [], call_first_enabled=True,
+                clear_reasons={("church", str(created_ids[4])): "closed"},
+            )
             assert len(plan) == 5
             diff = publisher.write_diff(plan, run_id, run_dir)
             sha = gate.digest_of(diff)
@@ -840,3 +873,207 @@ def test_db_section_r_batched_bulk_fill_and_revert(tmp_path, monkeypatch):
             with con.cursor() as cur:
                 cur.execute("DELETE FROM publish_log WHERE run_id = %s", (run_id,))
                 cur.execute("DELETE FROM churches WHERE external_id = ANY(%s)", (ext_ids,))
+
+
+# ---------------------------------------------------------------------------
+# Final round: safe clear rules, 200-row downgrade stop, auto R, probe parity
+# ---------------------------------------------------------------------------
+
+def test_can_clear_readiness_requires_positive_reason_for_call_first():
+    assert not can_clear_readiness("call_first", None)
+    assert not can_clear_readiness("call_first", {})
+    assert not can_clear_readiness("call_first", {"scope_status": "in_scope", "muse_status": "unresolved"})
+    for reason in ("closed", "out_of_scope", "not_a_congregation", "duplicate"):
+        assert can_clear_readiness("call_first", {"readiness_clear_reason": reason})
+    assert can_clear_readiness("call_first", {"muse_status": "closed"})
+    assert can_clear_readiness("call_first", {"scope_status": "out_of_scope"})
+    assert can_clear_readiness("call_first", {"scope_status": "duplicate"})
+    assert can_clear_readiness("visit_ready", None)
+    assert can_clear_readiness("visit_ready", {})
+
+
+def test_gate_stops_all_status_writes_when_downgrades_or_clears_exceed_200():
+    now = dt.datetime(2026, 12, 17, 10, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+    ok_results = {"results": [{"status": "success"}]}
+    health = {"read_only": False}
+
+    def _upd(i, changes, **extra):
+        return {"kind": "update", "church_id": i, "subject": str(i), "changes": changes, "row": {"church_id": i, **extra}}
+
+    # Exactly 200 clears/downgrades + 10 upgrades + 5 plain phone fills -> allowed.
+    base = (
+        [_upd(i, [("readiness_status", "replace", "visit_ready", "call_first")]) for i in range(1, 101)]
+        + [_upd(100 + i, [("readiness_status", "clear", "visit_ready", None)]) for i in range(1, 101)]
+        + [_upd(200 + i, [("readiness_status", "replace", "call_first", "visit_ready")]) for i in range(1, 11)]
+        + [_upd(300 + i, [("phone", "fill", None, f"555-010-{i:04d}")]) for i in range(1, 6)]
+    )
+    res_ok = gate.evaluate(base, ok_results, "2026-12-17", [], health, now=now)
+    assert res_ok["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 0
+
+    # 201st clear/downgrade stops ALL status writes (including upgrades), leaving plain phone fills auto.
+    over = base + [_upd(999, [("readiness_status", "clear", "call_first", None)], readiness_clear_reason="closed")]
+    res_over = gate.evaluate(over, ok_results, "2026-12-17", [], health, now=now)
+    assert res_over["run_reasons"] == []
+    by_id = {r["church_id"]: r for r in res_over["rows"]}
+    assert res_over["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 211
+    for cid in (*range(1, 211), 999):
+        assert READINESS_DOWNGRADE_REASON in by_id[cid]["reasons"]
+        assert by_id[cid]["decision"] == "pending"
+        assert pa.section(by_id[cid], set()) is None
+        assert intake_counts._section(by_id[cid], set()) == "full_review"
+    for cid in range(301, 306):
+        assert by_id[cid]["reasons"] == []
+        assert by_id[cid]["decision"] == "auto"
+
+
+def test_intake_counts_verify_approval_includes_r_up_to_200_only(tmp_path):
+    def _make_run(name: str, r_count: int, a_count: int = 1, approved_sections: list[str] | None = None):
+        d = tmp_path / name
+        d.mkdir()
+        rows = []
+        for i in range(a_count):
+            rows.append({"kind": "insert", "subject": f"A-{i}", "church_id": None, "changes": [["name", "fill", None, "X"]], "reasons": []})
+        for i in range(r_count):
+            rows.append({"kind": "update", "subject": str(100 + i), "church_id": 100 + i,
+                         "changes": [["readiness_status", "replace", "call_first", "visit_ready"]], "reasons": []})
+        (d / "run.json").write_text(json.dumps({"run_id": name, "diff_sha256": "x", "run_reasons": []}))
+        (d / "rows.json").write_text(json.dumps({"run_id": name, "diff_sha256": "x", "rows": rows}))
+        secs = approved_sections if approved_sections is not None else (["A", "B", "E", "R"] if 0 < r_count <= 200 else ["A", "B", "E"])
+        counts = {"A": a_count, "B": 0, "E": 0}
+        subjects = [f"A-{i}" for i in range(a_count)]
+        if "R" in secs:
+            counts["R"] = r_count
+            subjects += [str(100 + i) for i in range(r_count)]
+        (d / "approval.json").write_text(json.dumps({
+            "run_id": name, "diff_sha256": "x", "sections": secs, "counts": counts, "subjects": subjects,
+            "full_review_subjects": [],
+        }))
+        return d
+
+    assert intake_counts.verify_approval(_make_run("r5_ok", 5)) == 0
+    assert intake_counts.verify_approval(_make_run("r5_missing", 5, approved_sections=["A", "B", "E"])) == 1
+    assert intake_counts.verify_approval(_make_run("r200_ok", 200)) == 0
+    assert intake_counts.verify_approval(_make_run("r201_ok", 201)) == 0
+    assert intake_counts.verify_approval(_make_run("r201_bad", 201, approved_sections=["A", "B", "E", "R"])) == 1
+    assert intake_counts.verify_approval(_make_run("r0_ok", 0)) == 0
+
+
+def test_intake_cycle_approves_r_up_to_200_and_holds_over_200(tmp_path):
+    from tests.test_intake_cycle_no_commit import _run_cycle, _stage_repo
+
+    for label, r_count, a_count, expect_secs, expect_hold in (
+        ("small", 5, 0, "A,B,E,R", False),
+        ("bulk", 201, 2, "A,B,E", True),
+    ):
+        case_dir = tmp_path / label
+        case_dir.mkdir()
+        repo, pgbin, order_log = _stage_repo(case_dir, seeds=True, check_seeds=True)
+        run_dir = case_dir / "run"
+        run_dir.mkdir()
+        (run_dir / "run.json").write_text("{}")
+        fake_py = repo / "analytics" / ".venv" / "bin" / "python"
+        body = fake_py.read_text(encoding="utf-8")
+        hook = (
+            "  *intake_counts.py*sections*)\n"
+            f"    printf 'A={a_count}\\nB=0\\nE=0\\nC=0\\nD=0\\nR={r_count}\\nfull_review=0\\nrows={a_count + r_count}\\nrun_blocked=0\\n'\n"
+            "    exit 0 ;;\n"
+            "  *intake_counts.py*verify-approval*)\n"
+            '    echo "VERIFY_APPROVAL" >> "$ORDER_LOG"\n'
+            "    exit 0 ;;\n"
+        )
+        fake_py.write_text(body.replace("  *build_seeds.py*)\n", hook + "  *build_seeds.py*)\n"), encoding="utf-8")
+        proc = _run_cycle(
+            case_dir, repo, pgbin,
+            env_extra={
+                "PUBLISH_DATABASE_URL": "postgresql://example.invalid/db",
+                "BACKEND_URL": "http://127.0.0.1:1",
+                "CHURCHMAP_PUBLISH_RUN_DIR": str(run_dir),
+            },
+        )
+        assert proc.returncode == 0
+        lines = order_log.read_text(encoding="utf-8").splitlines()
+        assert any(f"--sections {expect_secs}" in l for l in lines), lines
+        log = (case_dir / "private" / "intake.log").read_text(encoding="utf-8")
+        assert ("exceeds routine limit (200)" in log) is expect_hold
+
+
+def test_live_check_matches_probe_websites_semantics(tmp_path):
+    now = dt.datetime(2026, 12, 17, 12, 0, tzinfo=dt.timezone.utc)
+    subj = live_check._subject_from_row("church", "1", {
+        "street_address": "10 Main St", "service_times_verbatim": "Sun 9:00 AM",
+        "address_source_url": "https://a.example.org", "service_source_url": "https://a.example.org",
+    })
+    assert subj
+
+    def _rec(verdict: str, days_ago: float, attempt_hours_ago: float | None = None, http_status: str = "200"):
+        checked = (now - dt.timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        attempted = (now - dt.timedelta(hours=attempt_hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ") if attempt_hours_ago is not None else checked
+        return {
+            "subject_type": "church", "subject_id": "1", "fingerprint": subj.fingerprint,
+            "verdict": verdict, "address_ok": "true" if verdict == "verified" else "false",
+            "service_ok": "true" if verdict == "verified" else "false", "newest_year": "2026",
+            "address_http_status": http_status, "service_http_status": http_status,
+            "checked_at": checked, "last_attempt_at": attempted,
+        }
+
+    # Verified 30-day TTL with proactive 5-day refresh window (due at age >= 25 days).
+    assert live_check.is_receipt_fresh(_rec("verified", 24), subj.fingerprint, now=now) is True
+    assert live_check.is_receipt_fresh(_rec("verified", 26), subj.fingerprint, now=now) is False
+    # After a recent failed attempt inside the refresh window, wait 1 day before retrying.
+    assert live_check.is_receipt_fresh(_rec("verified", 26, attempt_hours_ago=2), subj.fingerprint, now=now) is True
+    assert live_check.is_receipt_fresh(_rec("verified", 26, attempt_hours_ago=25), subj.fingerprint, now=now) is False
+    # Non-verified 7-day TTL.
+    assert live_check.is_receipt_fresh(_rec("mismatch", 6), subj.fingerprint, now=now) is True
+    assert live_check.is_receipt_fresh(_rec("mismatch", 8), subj.fingerprint, now=now) is False
+    # Temporary failure 1-day TTL.
+    assert live_check.is_receipt_fresh(_rec("fetch_failed", 0.5, attempt_hours_ago=12, http_status="503"), subj.fingerprint, now=now) is True
+    assert live_check.is_receipt_fresh(_rec("fetch_failed", 1.1, attempt_hours_ago=25, http_status="503"), subj.fingerprint, now=now) is False
+
+    # Temporary failure preserves earlier verified row (keeps original checked_at, updates last_attempt_at).
+    prev = _rec("verified", 26)
+    temp_fail = {"verdict": "fetch_failed", "http_status": 503, "note": "ServiceUnavailable"}
+    merged, preserved = live_check.apply_live_result(prev, subj, temp_fail, temp_fail, checked_at="2026-12-17T12:00:00Z")
+    assert preserved is True
+    assert merged["verdict"] == "verified"
+    assert merged["checked_at"] == prev["checked_at"]
+    assert merged["last_attempt_at"] == "2026-12-17T12:00:00Z"
+
+    # Loaded page that conflicts replaces earlier verified row.
+    conflict = {"verdict": "fetched", "http_status": 200, "text": "999 Other Rd. Sun 11:00 AM."}
+    replaced, preserved2 = live_check.apply_live_result(prev, subj, conflict, conflict, checked_at="2026-12-17T12:00:00Z")
+    assert preserved2 is False and replaced["verdict"] == "mismatch" and replaced["checked_at"] == "2026-12-17T12:00:00Z"
+
+    # Oldest-first ordering & incremental atomic save during run_check.
+    s_new = live_check._subject_from_row("church", "2", {
+        "street_address": "20 Main St", "service_times_verbatim": "Sun 9:00 AM",
+        "address_source_url": "https://new.example.org", "service_source_url": "https://new.example.org",
+    })
+    s_old = live_check._subject_from_row("church", "3", {
+        "street_address": "30 Main St", "service_times_verbatim": "Sun 9:00 AM",
+        "address_source_url": "https://old.example.org", "service_source_url": "https://old.example.org",
+    })
+    assert s_new and s_old
+    order = []
+
+    class _OrderFetcher:
+        async def fetch(self, url: str) -> dict:
+            order.append(url)
+            if "old" in url:
+                return {"verdict": "fetched", "http_status": 200, "text": "30 Main St. Sun 9:00 AM."}
+            if "new" in url:
+                return {"verdict": "fetched", "http_status": 200, "text": "20 Main St. Sun 9:00 AM."}
+            return temp_fail
+
+    existing = {
+        ("church", "1"): _rec("verified", 26),
+        ("church", "3"): {**_rec("verified", 29), "subject_id": "3", "fingerprint": s_old.fingerprint},
+    }
+    out_csv = tmp_path / "call_first_live.csv"
+    receipts, summary = asyncio.run(live_check.run_check(
+        [subj, s_old, s_new], existing, out_path=out_csv, timeout_seconds=5.0,
+        concurrency=1, fetcher_factory=_OrderFetcher, now=now,
+    ))
+    assert order == ["https://new.example.org", "https://old.example.org", "https://a.example.org"]
+    assert summary["preserved"] == 1
+    assert out_csv.is_file() and stat.S_IMODE(out_csv.stat().st_mode) == 0o600
+    assert receipts[("church", "1")]["verdict"] == "verified"

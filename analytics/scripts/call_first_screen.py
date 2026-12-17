@@ -103,6 +103,7 @@ RECEIPT_COLS = (
     "address_http_status",
     "service_http_status",
     "checked_at",
+    "last_attempt_at",
 )
 
 EXCERPT_COLUMNS = (

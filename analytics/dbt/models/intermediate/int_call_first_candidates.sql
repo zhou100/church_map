@@ -55,7 +55,13 @@ eligible as (
             and (m.call_first_live_checked_at at time zone 'utc')::date
                 between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
                     and '{{ var("as_of_date") }}'::date + 1
-                                                                      as call_first_profile_eligible
+                                                                      as call_first_profile_eligible,
+        case
+            when coalesce(c.muse_status, '') = 'closed' then 'closed'::text
+            when dups.candidate_id is not null or c.duplicate_of_church_id is not null then 'duplicate'::text
+            when coalesce(ds.scope_status, 'in_scope') in ('out_of_scope', 'not_a_congregation', 'duplicate')
+                then ds.scope_status::text
+        end                                                           as readiness_clear_reason
     from c
     left join m using (candidate_id)
     left join denom ds
@@ -68,6 +74,7 @@ select
     map_ready,
     call_first_profile_eligible,
     call_first_profile_eligible and pin_usable                        as call_first_map_eligible,
+    readiness_clear_reason,
 {% if var('enable_call_first', false) %}
     call_first_profile_eligible and pin_usable                        as call_first_map_ready,
     case

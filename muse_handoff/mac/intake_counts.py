@@ -30,6 +30,7 @@ allow_dataless_materialization()
 
 OPEN_STATES = ("queued", "started", "needs_fix")
 ALL_STATES = OPEN_STATES + ("delivered", "pending_build", "build_failed", "ingested")
+READINESS_AUTO_LIMIT = 200
 
 
 def _rows(path: Path) -> list[dict]:
@@ -114,22 +115,29 @@ def sections(run_dir: Path) -> int:
 
 
 def verify_approval(run_dir: Path) -> int:
-    """Exit 0 only if the recorded approval is exactly the expected A/B/E set."""
+    """Exit 0 only if the recorded approval matches the expected routine set.
+
+    Includes section R alongside A, B, E when 0 < R <= 200; larger status-only
+    runs (such as the initial bulk fill) wait for explicit approval.
+    """
     expected = _counts(run_dir)
     approval = json.loads((run_dir / "approval.json").read_text(encoding="utf-8"))
     got = approval.get("counts") or {}
+    want_r = 0 < expected["R"] <= READINESS_AUTO_LIMIT
+    expected_sections = ("A", "B", "E", "R") if want_r else ("A", "B", "E")
     problems = []
-    for key in ("A", "B", "E"):
+    for key in expected_sections:
         if int(got.get(key, -1)) != expected[key]:
             problems.append(f"{key}: approved {got.get(key, 'missing')}, dry run {expected[key]}")
     approved_total = len(approval.get("subjects") or [])
-    if approved_total != expected["A"] + expected["B"] + expected["E"]:
-        problems.append(f"subjects: approved {approved_total}, dry run {expected['A'] + expected['B'] + expected['E']}")
-    if set((approval.get("sections") or [])) != {"A", "B", "E"}:
+    expected_total = sum(expected[key] for key in expected_sections)
+    if approved_total != expected_total:
+        problems.append(f"subjects: approved {approved_total}, dry run {expected_total}")
+    if set((approval.get("sections") or [])) != set(expected_sections):
         problems.append(f"sections: {approval.get('sections')!r}")
     if approval.get("full_review_subjects"):
         problems.append("full-review subjects were approved by the unattended cycle")
-    print(f"approved={approved_total} expected={expected['A'] + expected['B'] + expected['E']}")
+    print(f"approved={approved_total} expected={expected_total}")
     for problem in problems:
         print(f"mismatch: {problem}", file=sys.stderr)
     return 1 if problems else 0

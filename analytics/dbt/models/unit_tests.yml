@@ -871,20 +871,20 @@ unit_tests:
           - {church_id: 14, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-11-01T12:00:00Z"}
     expect:
       rows:
-        - {church_id: 1, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first}
-        - {church_id: 2, visit_ready: true, call_first_eligible: false, call_first: false, readiness_status: visit_ready}
-        - {church_id: 3, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 4, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 5, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 6, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 7, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 8, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 9, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first}
-        - {church_id: 10, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first}
-        - {church_id: 11, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 12, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 13, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
-        - {church_id: 14, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null}
+        - {church_id: 1, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {church_id: 2, visit_ready: true, call_first_eligible: false, call_first: false, readiness_status: visit_ready, readiness_clear_reason: null}
+        - {church_id: 3, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: closed}
+        - {church_id: 4, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 5, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 6, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 7, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 8, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 9, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {church_id: 10, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {church_id: 11, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 12, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 13, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 14, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
 
   - name: call_first_is_off_by_default
     description: >
@@ -943,13 +943,13 @@ unit_tests:
           - {candidate_id: C-DUP}
     expect:
       rows:
-        - {candidate_id: C-CF, map_ready: false, call_first_map_eligible: true, call_first_map_ready: true, readiness_status: call_first}
-        - {candidate_id: C-NOPIN, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null}
-        - {candidate_id: C-VR, map_ready: true, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: visit_ready}
-        - {candidate_id: C-DUP, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null}
-        - {candidate_id: C-OOS, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null}
-        - {candidate_id: C-NOREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null}
-        - {candidate_id: C-OLDREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null}
+        - {candidate_id: C-CF, map_ready: false, call_first_map_eligible: true, call_first_map_ready: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {candidate_id: C-NOPIN, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
+        - {candidate_id: C-VR, map_ready: true, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: visit_ready, readiness_clear_reason: null}
+        - {candidate_id: C-DUP, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: duplicate}
+        - {candidate_id: C-OOS, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: out_of_scope}
+        - {candidate_id: C-NOREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
+        - {candidate_id: C-OLDREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
 
   - name: pin_correction_safe_does_not_make_far_pin_visit_ready
     description: >

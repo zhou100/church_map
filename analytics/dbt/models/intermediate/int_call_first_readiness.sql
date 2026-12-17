@@ -52,7 +52,11 @@ eligible as (
             and (m.call_first_live_checked_at at time zone 'utc')::date
                 between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
                     and '{{ var("as_of_date") }}'::date + 1
-                                                                      as call_first_eligible
+                                                                      as call_first_eligible,
+        case
+            when coalesce(r.muse_status, '') = 'closed' then 'closed'::text
+            when r.scope_status in ('out_of_scope', 'not_a_congregation', 'duplicate') then r.scope_status::text
+        end                                                           as readiness_clear_reason
     from r
     left join m using (church_id)
 )
@@ -60,6 +64,7 @@ select
     church_id,
     visit_ready,
     call_first_eligible,
+    readiness_clear_reason,
 {% if var('enable_call_first', false) %}
     call_first_eligible                                               as call_first,
     case
