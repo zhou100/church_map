@@ -1192,7 +1192,7 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
     shutil.rmtree(stage, ignore_errors=True)
     cited = [str(RET / p.name) for p in staged if p.name.rsplit("_", 1)[0] in RECHECKED]
     if recheck and cited:  # lead_outcomes.csv alone (say, every lead no_trace) cites nothing to re-check
-        p = subprocess.run([os.environ.get("CHURCHMAP_ANALYTICS_PYTHON", str(ROOT / "analytics/.venv/bin/python")), str(ROOT / "analytics/scripts/recheck_sources.py"),
+        p = subprocess.run([analytics_python(), str(ROOT / "analytics/scripts/recheck_sources.py"),
                             *cited])
         if p.returncode != 0:  # DONE.md not recorded as handled, so the next pull retries
             return "waiting: source re-check failed; will retry"
@@ -1230,6 +1230,22 @@ def built_marker() -> Path:
 WEBSITE_PROBE_TIMEOUT_S = 600
 
 
+def analytics_python() -> str:
+    """Interpreter for analytics children (probe, seed build, re-check).
+
+    launchd starts intake_incremental.sh with the system python3; sys.executable
+    there lacks the analytics venv packages (httpx for probe_websites.py). The
+    child must use CHURCHMAP_ANALYTICS_PYTHON when set, else the checkout venv.
+    """
+    configured = os.environ.get("CHURCHMAP_ANALYTICS_PYTHON")
+    if configured:
+        return configured
+    venv = ROOT / "analytics/.venv/bin/python"
+    if venv.is_file():
+        return str(venv)
+    return sys.executable
+
+
 def probe_websites() -> str:
     """Run the P4 live probe between seed builds. Bounded, and never stops intake."""
     script = ROOT / "analytics/scripts/probe_websites.py"
@@ -1245,7 +1261,7 @@ def probe_websites() -> str:
     budget = max(0.0, timeout - margin)
     try:
         p = subprocess.run(
-            [sys.executable, str(script), "--time-budget-seconds", f"{budget:g}"],
+            [analytics_python(), str(script), "--time-budget-seconds", f"{budget:g}"],
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
@@ -1264,7 +1280,7 @@ def probe_websites() -> str:
 def rebuild(allow_missing_inputs: bool = False) -> str:
     """Rebuild seeds and dbt. Returns "" on success, else what failed."""
     reading = geocode_build_key()
-    cmd = [sys.executable, str(ROOT / "analytics/scripts/build_seeds.py")]
+    cmd = [analytics_python(), str(ROOT / "analytics/scripts/build_seeds.py")]
     if allow_missing_inputs:
         cmd.append("--allow-missing-inputs")
     if subprocess.run(cmd).returncode != 0:
@@ -1397,7 +1413,7 @@ def cmd_pull(args) -> int:
         if need:
             files = sorted({p for wp, _ in need for p in cited_return_files(wp)})
             print(f"re-checking {len(files)} new return file(s) in one pass")
-            python = os.environ.get("CHURCHMAP_ANALYTICS_PYTHON", str(ROOT / "analytics/.venv/bin/python"))
+            python = analytics_python()
             p = subprocess.run([python, str(ROOT / "analytics/scripts/recheck_sources.py"),
                                 *map(str, files)])
             if p.returncode != 0:

@@ -46,6 +46,14 @@ if command -v pg_isready >/dev/null 2>&1 && [ -d analytics/.pgdata ]; then
     for _ in $(seq 60); do pg_isready -h localhost -p 5433 -q && break; sleep 1; done
 fi
 
+PY="$REPO/analytics/.venv/bin/python"
+if [[ ! -x $PY ]]; then
+    echo "intake: analytics venv python missing at $PY" >&2
+    exit 1
+fi
+# Run the intake child with the analytics venv interpreter so launchd does not
+# fall back to the system python3 (which lacks httpx for probe_websites.py and
+# the call-first live check).
 echo "intake: start $(date -u +%FT%TZ)"
-python3 muse_handoff/drive_sync.py pull "$@"
+"$PY" muse_handoff/drive_sync.py pull "$@"
 echo "intake: done $(date -u +%FT%TZ)"

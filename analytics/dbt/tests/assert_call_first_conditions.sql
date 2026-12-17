@@ -2,12 +2,52 @@
 -- own_site re-verified worship address and service times, verified contact,
 -- usable pin within 1 km, in scope, unresolved (not closed), and clear of
 -- conflict/closure and pre-2023 stale screens.
+--
+-- Materialize the three inputs once. Without materialized CTEs PostgreSQL inlines
+-- the nested readiness views on both sides of the join and recomputes them per
+-- row; on the full snapshot with receipts this assertion took >27 minutes. The
+-- predicates below are unchanged from the original assertion.
+with cf_church as materialized (
+    select church_id
+    from {{ ref('int_call_first_readiness') }}
+    where call_first_eligible
+),
+r as materialized (
+    select
+        church_id,
+        in_visit_ready_coverage,
+        is_in_scope,
+        visit_ready,
+        verified_active,
+        muse_status,
+        address_source_type,
+        address_displayable,
+        address_is_worship_location,
+        service_source_type,
+        service_displayable,
+        website_verified,
+        phone_displayable,
+        phone_source_type,
+        coords_ok,
+        pin_check,
+        proposed_pin_usable,
+        proposed_pin_moves_m
+    from {{ ref('int_location_readiness') }}
+),
+m as materialized (
+    select
+        church_id,
+        call_first_note_blocked,
+        call_first_pre2023_stale,
+        call_first_live_verified,
+        call_first_live_checked_at
+    from {{ ref('stg_muse_results') }}
+)
 select 'church' as kind, cf.church_id::text as subject_id
-from {{ ref('int_call_first_readiness') }} cf
-join {{ ref('int_location_readiness') }} r using (church_id)
-left join {{ ref('stg_muse_results') }} m using (church_id)
-where cf.call_first_eligible
-  and not (
+from cf_church cf
+join r using (church_id)
+left join m using (church_id)
+where not (
       r.is_in_scope
       and not r.visit_ready
       and not r.verified_active
@@ -28,14 +68,42 @@ where cf.call_first_eligible
       and (m.call_first_live_checked_at at time zone 'utc')::date
           between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
               and '{{ var("as_of_date") }}'::date + 1
-  )
+)
 union all
-select 'candidate', cf.candidate_id
-from {{ ref('int_call_first_candidates') }} cf
-join {{ ref('int_candidate_readiness') }} c using (candidate_id)
-left join {{ ref('stg_muse_candidates') }} m using (candidate_id)
-where cf.call_first_map_eligible
-  and not (
+select 'candidate', cc.candidate_id
+from (
+    select candidate_id
+    from {{ ref('int_call_first_candidates') }}
+    where call_first_map_eligible
+) cc
+join (
+    select
+        candidate_id,
+        is_new_congregation,
+        map_ready,
+        verified_active,
+        muse_status,
+        address_source_type,
+        address_displayable,
+        address_is_worship_location,
+        service_source_type,
+        service_displayable,
+        website_verified,
+        phone_displayable,
+        phone_source_type,
+        pin_usable
+    from {{ ref('int_candidate_readiness') }}
+) c using (candidate_id)
+left join (
+    select
+        candidate_id,
+        call_first_note_blocked,
+        call_first_pre2023_stale,
+        call_first_live_verified,
+        call_first_live_checked_at
+    from {{ ref('stg_muse_candidates') }}
+) m using (candidate_id)
+where not (
       c.is_new_congregation
       and not c.map_ready
       and not c.verified_active
@@ -54,4 +122,4 @@ where cf.call_first_map_eligible
       and (m.call_first_live_checked_at at time zone 'utc')::date
           between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
               and '{{ var("as_of_date") }}'::date + 1
-  )
+)

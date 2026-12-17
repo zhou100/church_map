@@ -518,6 +518,36 @@ def test_rebuild_runs_website_probe_between_seed_builds_and_survives_failure(tmp
     assert [label(cmd) for cmd, _ in commands] == ["seeds", "probe", "seeds", "dbt", "dedup"]
 
 
+def test_rebuild_children_use_analytics_venv_python_under_launchd(tmp_path, monkeypatch):
+    # launchd starts intake_incremental.sh with system python3; the probe and seed
+    # builder must still run with the checkout's analytics venv interpreter.
+    import os
+    monkeypatch.setattr(ds, "ROOT", tmp_path)
+    venv = tmp_path / "analytics/.venv/bin/python"
+    venv.parent.mkdir(parents=True)
+    venv.write_text("#!/bin/sh\n")
+    exports = tmp_path / "analytics/exports"
+    exports.mkdir(parents=True)
+    out = exports / "geocode_output.csv"
+    out.write_text("geo_id\n")
+    script = tmp_path / "analytics/scripts/probe_websites.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("")
+    commands = []
+    ok = type("P", (), dict(returncode=0))()
+    monkeypatch.setattr(ds.subprocess, "run", lambda cmd, **kw: commands.append([str(c) for c in cmd]) or ok)
+    monkeypatch.delenv("CHURCHMAP_ANALYTICS_PYTHON", raising=False)
+    assert ds.rebuild() == ""
+    for cmd in commands:
+        if any(c.endswith(("build_seeds.py", "probe_websites.py", "dedup_review.py")) for c in cmd):
+            assert cmd[0] == str(venv), cmd
+    # an explicit override still wins (used by tests/other hosts)
+    monkeypatch.setenv("CHURCHMAP_ANALYTICS_PYTHON", "/opt/churchmap/python")
+    commands.clear()
+    assert ds.rebuild() == ""
+    assert all(cmd[0] == "/opt/churchmap/python" for cmd in commands if any(c.endswith("build_seeds.py") for c in cmd))
+
+
 def test_a_receipt_fixed_after_a_build_without_binding_rebuilds_with_the_same_output(tmp_path, monkeypatch):
     # Review of 0b692bf: the output was replaced but the interrupted write left the old
     # receipt. The next build finds no binding (no pins) and marks the output built. A
