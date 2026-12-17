@@ -88,6 +88,8 @@ seeds:
         call_first_pre2023_stale: boolean
         call_first_live_verified: boolean
         call_first_live_checked_at: timestamptz
+        notes_conflict: boolean
+        website_live_verified: boolean
         last_pass: text
         source_file: text
     muse_candidates:
@@ -139,6 +141,7 @@ seeds:
         call_first_pre2023_stale: boolean
         call_first_live_verified: boolean
         call_first_live_checked_at: timestamptz
+        website_live_verified: boolean
         last_pass: text
         source_file: text
     quality_reviews:

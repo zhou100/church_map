@@ -42,6 +42,12 @@ select
     r.proposed_latitude,
     r.proposed_longitude,
     r.proposed_pin_moves_m,
+    r.pin_correction_safe,
+    r.directory_city,
+    r.muse_city,
+    r.geocode_match_type,
+    r.website_verified,
+    coalesce(m.notes_conflict, false)                            as notes_conflict,
     m.match_confidence,
     m.checked_at                                                 as muse_checked_at,
     m.last_pass                                                  as muse_last_pass

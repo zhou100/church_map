@@ -56,6 +56,9 @@ OUT_DIR = ROOT / "muse_handoff" / "returns" / "recheck"
 USER_AGENT = "ChurchMapBot/1.0 (+https://churchmap.yujun.net)"
 PER_HOST_DELAY_S = 2.0
 TIMEOUT_S = 20.0
+MAX_ATTEMPTS = 3          # first try + two retries for transient failures
+RETRY_BACKOFF_S = 1.0     # doubled per retry; capped Retry-After is respected
+MAX_RETRY_AFTER_S = 30.0
 MAX_BYTES = 15 * 1024 * 1024
 MAX_REDIRECTS = 5
 # Distinct hosts in flight. One request per host and the 2 s per-host delay below are
@@ -70,7 +73,10 @@ GROUPS = ("status", "address", "phone", "service", "kids")
 BLOCK_TAGS = ("p", "div", "br", "li", "ul", "ol", "tr", "td", "th", "table", "h1", "h2", "h3", "h4", "h5",
               "h6", "section", "article", "header", "footer", "nav", "aside", "address", "blockquote", "dd",
               "dt", "pre", "figcaption", "option")  # block-level only: inline tags can split a word
-SEGMENT_SPLIT = re.compile(r"\s+(?:\.\.\.|…|/|\|)\s+|…|\s\.\.\.\s?")
+# `[removed]` is our own PII redaction marker in an excerpt (N1): the page has
+# some other text there, so it is a fragment boundary, never a literal word to find.
+REMOVED_MARK = r"\[\s*(?:email\s+)?removed\s*\]"
+SEGMENT_SPLIT = re.compile(r"\s+(?:\.\.\.|…|/|\|)\s+|…|\s\.\.\.\s?|" + REMOVED_MARK, re.I)
 # Second pass: fragments joined with dashes, semicolons or "+" (common in the agent's excerpts).
 FRAGMENT_SPLIT = re.compile(r"\s+[—–+·]\s+|\s*[;；]\s+|\s\|\s")
 # An "excerpt" that describes the page instead of quoting it (seen in task CN status fields).
@@ -102,11 +108,45 @@ def fact_rows(path: Path) -> list[dict]:
 
 # ---------------------------------------------------------------- matching
 
+# Full US state names become abbreviations only in address-like context (after a
+# comma or before a ZIP), so common words such as "in" or "or" are not rewritten.
+US_STATE_NAMES = {
+    "alabama": "al", "alaska": "ak", "arizona": "az", "arkansas": "ar", "california": "ca",
+    "colorado": "co", "connecticut": "ct", "delaware": "de", "florida": "fl", "georgia": "ga",
+    "hawaii": "hi", "idaho": "id", "illinois": "il", "indiana": "in", "iowa": "ia",
+    "kansas": "ks", "kentucky": "ky", "louisiana": "la", "maine": "me", "maryland": "md",
+    "massachusetts": "ma", "michigan": "mi", "minnesota": "mn", "mississippi": "ms",
+    "missouri": "mo", "montana": "mt", "nebraska": "ne", "nevada": "nv", "new hampshire": "nh",
+    "new jersey": "nj", "new mexico": "nm", "new york": "ny", "north carolina": "nc",
+    "north dakota": "nd", "ohio": "oh", "oklahoma": "ok", "oregon": "or", "pennsylvania": "pa",
+    "rhode island": "ri", "south carolina": "sc", "south dakota": "sd", "tennessee": "tn",
+    "texas": "tx", "utah": "ut", "vermont": "vt", "virginia": "va", "washington": "wa",
+    "west virginia": "wv", "wisconsin": "wi", "wyoming": "wy", "district of columbia": "dc",
+}
+US_STATE_CODES = set(US_STATE_NAMES.values())
+_STATE_ALT = "|".join(sorted((re.escape(k) for k in US_STATE_NAMES), key=len, reverse=True))
+_PAREN_STATE_FULL_RE = re.compile(r"\(\s*(?:" + _STATE_ALT + r")\s*\)", re.I)
+_PAREN_STATE_CODE_RE = re.compile(r"\(\s*(?:" + "|".join(sorted(US_STATE_CODES)) + r")\s*\)")
+_AFTER_COMMA_STATE_RE = re.compile(r"(,\s*)(" + _STATE_ALT + r")\b", re.I)
+_BEFORE_ZIP_STATE_RE = re.compile(r"\b(" + _STATE_ALT + r")(?=\s+\d{5}\b)", re.I)
+_ZIP4_RE = re.compile(r"\b(\d{5})-\d{4}\b")
+
+
+def _normalize_states(s: str) -> str:
+    s = _PAREN_STATE_FULL_RE.sub(" ", s)
+    s = _PAREN_STATE_CODE_RE.sub(" ", s)
+    s = _ZIP4_RE.sub(r"\1", s)
+    s = _AFTER_COMMA_STATE_RE.sub(lambda m: m.group(1) + US_STATE_NAMES[m.group(2).lower()], s)
+    s = _BEFORE_ZIP_STATE_RE.sub(lambda m: US_STATE_NAMES[m.group(1).lower()], s)
+    return s
+
+
 def norm(s: str) -> str:
-    s = unicodedata.normalize("NFKC", s).lower()
+    s = unicodedata.normalize("NFKC", s)
     s = s.translate(str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", " ": " "}))
     s = re.sub(r"[\u200b-\u200d\u2060\ufeff]", "", s)  # zero-width characters in page markup
     s = re.sub(r"[#*_`]", " ", s)  # markdown left over from the agent's text extraction
+    s = _normalize_states(s).lower()
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -115,12 +155,94 @@ def loose(s: str) -> str:
     return "".join(ch for ch in norm(s) if ch.isalnum())
 
 
+def _collapse_kerning(text: str) -> str:
+    """Remove character-kerning spaces inside runs of mostly one-character tokens.
+
+    PDF extraction splits words and numbers into characters ("P. O . B o x 4 5",
+    "1 2 0 0 L y on s"); normal prose does not have long runs of one-character
+    tokens, so its spaces (and number boundaries) stay intact.
+    """
+    return "\n".join(_collapse_kerning_line(line) for line in text.split("\n"))
+
+
+def _collapse_kerning_line(text: str) -> str:
+    tokens = list(re.finditer(r"[^\W_]+", text))
+    if len(tokens) < 4:
+        return text
+    marked = [False] * len(tokens)
+    i = 0
+    while i < len(tokens):
+        j = i
+        while j < len(tokens) and len(tokens[j].group()) <= 3:
+            j += 1
+        if j - i >= 4 and sum(1 for m in tokens[i:j] if len(m.group()) == 1) >= 4:
+            for k in range(i, j):
+                marked[k] = True
+        i = max(j, i + 1)
+    if not any(marked):
+        return text
+    out, last, i = [], 0, 0
+    while i < len(tokens):
+        if not marked[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(tokens) and marked[j + 1]:
+            j += 1
+        start, end = tokens[i].start(), tokens[j].end()
+        out.append(text[last:start])
+        out.append(re.sub(r"\s+", "", text[start:end]))
+        last, i = end, j + 1
+    out.append(text[last:])
+    return "".join(out)
+
+
+# Street-type/direction words canonicalize the same way on both sides. The public
+# squash() spelling stays unchanged for callers/tests; match() uses canonical_spaced().
+_CANON_WORDS = {
+    "street": "st", "st": "st", "avenue": "ave", "ave": "ave", "av": "ave",
+    "road": "rd", "rd": "rd", "boulevard": "blvd", "blvd": "blvd",
+    "drive": "dr", "dr": "dr", "lane": "ln", "ln": "ln", "court": "ct", "ct": "ct",
+    "place": "pl", "pl": "pl", "circle": "cir", "cir": "cir", "highway": "hwy", "hwy": "hwy",
+    "parkway": "pkwy", "pkwy": "pkwy", "terrace": "ter", "ter": "ter", "trail": "trl", "trl": "trl",
+    "way": "way", "north": "n", "south": "s", "east": "e", "west": "w",
+    "northeast": "ne", "northwest": "nw", "southeast": "se", "southwest": "sw",
+    "saint": "st", "mount": "mt", "fort": "ft",
+    "camino": "cam", "cam": "cam", "calle": "cll", "cll": "cll",
+    "avenida": "ave", "avda": "ave", "paseo": "pso", "pso": "pso",
+}
+
+
 def spaced(s: str) -> str:
     """Letters and digits (any script) as space-separated runs: punctuation, table
     borders and line breaks drop out, but numbers and words keep their boundaries."""
-    out = " ".join(re.findall(r"[^\W_]+", norm(s)))
+    text = norm(_collapse_kerning(s))
+    out = " ".join(re.findall(r"[^\W_]+", text))
     # "11:15am" and "11:15 am", "下午1:30" and "下午 1:30" compare equal.
-    return re.sub(r"(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)", " ", out)
+    out = re.sub(r"(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)", " ", out)
+    toks = out.split()
+    merged = []
+    i = 0
+    while i < len(toks):
+        if toks[i:i + 3] == ["p", "o", "box"]:
+            merged.append("pobox")
+            i += 3
+            continue
+        if toks[i:i + 2] == ["po", "box"]:
+            merged.append("pobox")
+            i += 2
+            continue
+        merged.append(toks[i])
+        i += 1
+    return " ".join(merged)
+
+
+def canonical_spaced(s: str) -> str:
+    return " ".join(_CANON_WORDS.get(t, t) for t in spaced(s).split())
+
+
+def canonical_squash(s: str) -> str:
+    return re.sub(r"(?<!\d) | (?!\d)", "", canonical_spaced(s))
 
 
 MIN_FRAGMENT = 6     # letters/digits; shorter fragments get stricter matching, never dropped
@@ -191,7 +313,7 @@ def _digit_bounded_at(hay: str, needle: str) -> bool:
 def _score(segs: list[str], page_s: str, page_q: str, capped: bool = False) -> tuple[int, set]:
     found, modes, last = 0, set(), None
     for i, seg in enumerate(segs):
-        ss = spaced(seg)
+        ss = canonical_spaced(seg)
         positions = _bounded_positions(page_s, ss)
         if not positions and capped and i in (0, len(segs) - 1):
             positions = _bounded_positions(page_s, _trim_cut_words(ss))
@@ -202,7 +324,7 @@ def _score(segs: list[str], page_s: str, page_q: str, capped: bool = False) -> t
         if positions:
             found, last = found + 1, positions[0]
             modes.add("exact")
-        elif not short and len(segments(seg, fine=True)) == 1 and _digit_bounded_at(page_q, squash(seg)):
+        elif not short and len(segments(seg, fine=True)) == 1 and _digit_bounded_at(page_q, canonical_squash(seg)):
             # Spaceless matching (PDF text, words split by markup) for an indivisible
             # fragment, with number boundaries checked at that very occurrence.
             found, last = found + 1, None
@@ -216,7 +338,7 @@ def match(excerpt: str, page_text: str) -> tuple[str, int, int, str]:
     Every part of the excerpt has to be found. Numbers and Latin words match whole;
     short fragments must also appear near the fragment before them.
     """
-    page_s, page_q = spaced(page_text), squash(page_text)
+    page_s, page_q = canonical_spaced(page_text), canonical_squash(page_text)
     best = None
     capped = len(excerpt) >= EXCERPT_CAP - 10
     for segs in ([excerpt], segments(excerpt), segments(excerpt, fine=True)):
@@ -297,13 +419,38 @@ class Fetcher:
     async def _polite_get(self, url: str) -> httpx.Response:
         host = host_of(url)
         async with self.host_locks[host]:
-            wait = PER_HOST_DELAY_S - (time.monotonic() - self.last_hit.get(host, 0))
-            if wait > 0:
-                await asyncio.sleep(wait)
-            try:
-                return await self.client.get(url, timeout=TIMEOUT_S, follow_redirects=False)
-            finally:
-                self.last_hit[host] = time.monotonic()
+            for attempt in range(MAX_ATTEMPTS):
+                wait = PER_HOST_DELAY_S - (time.monotonic() - self.last_hit.get(host, 0))
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                try:
+                    response = await self.client.get(url, timeout=TIMEOUT_S, follow_redirects=False)
+                except httpx.TimeoutException:
+                    self.last_hit[host] = time.monotonic()
+                    if attempt + 1 < MAX_ATTEMPTS:
+                        await asyncio.sleep(RETRY_BACKOFF_S * (2 ** attempt))
+                        continue
+                    raise
+                except httpx.TransportError:
+                    self.last_hit[host] = time.monotonic()
+                    if attempt + 1 < MAX_ATTEMPTS:
+                        await asyncio.sleep(RETRY_BACKOFF_S * (2 ** attempt))
+                        continue
+                    raise
+                finally:
+                    self.last_hit[host] = time.monotonic()
+                # 429, 408/425 and 5xx are transient; 403/404/410 are not retried and
+                # robots.txt rules were already enforced before this request.
+                if (response.status_code in (408, 425, 429) or 500 <= response.status_code < 600) \
+                        and attempt + 1 < MAX_ATTEMPTS:
+                    delay = RETRY_BACKOFF_S * (2 ** attempt)
+                    retry_after = response.headers.get("Retry-After", "").strip()
+                    if retry_after.isdigit():
+                        delay = min(float(retry_after), MAX_RETRY_AFTER_S)
+                    await asyncio.sleep(delay)
+                    continue
+                return response
+            raise AssertionError("unreachable")
 
     async def _robots(self, url: str) -> RobotFileParser:
         p = urlparse(url)
@@ -337,7 +484,7 @@ class Fetcher:
                 # (e.g. utf-16 without a BOM) must not crash the whole batch.
                 robots_text = r.content.decode("utf-8-sig", errors="replace")
                 rp.parse(robots_text.splitlines())
-            elif 400 <= r.status_code < 500:
+            elif 400 <= r.status_code < 500 and r.status_code != 429:
                 rp.parse([])
             else:
                 rp.disallow_all = True

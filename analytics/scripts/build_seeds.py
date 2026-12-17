@@ -76,7 +76,7 @@ from call_first_screen import (  # noqa: E402
 )
 from fact_fingerprint import FACT_FIELDS, fact_fingerprint  # noqa: E402
 from validate_returns import NEGATED_PERSONAL_RE, PERSONAL_PHONE_RE, STRICT_TS_RE  # noqa: E402
-from validate_returns import excerpt_supports_service, excerpt_supports_street  # noqa: E402
+from validate_returns import excerpt_supports_service, excerpt_supports_street, notes_have_conflict  # noqa: E402
 from validate_returns import TIME_RE as EXCERPT_TIME_RE  # noqa: E402  (grading has its own TIME_RE)
 
 RET = HANDOFF / "returns"  # replaced by --returns
@@ -254,7 +254,8 @@ RESULT_COLS = [
     "kids_source_url", "kids_source_type", "match_confidence", "duplicate_of_church_id",
     "checked_at", "personal_phone_withheld", "checked_at_reliable", "service_times_unsupported",
     "address_unsupported", "call_first_note_blocked", "call_first_pre2023_stale",
-    "call_first_live_verified", "call_first_live_checked_at", "last_pass", "source_file",
+    "call_first_live_verified", "call_first_live_checked_at",
+    "notes_conflict", "website_live_verified", "last_pass", "source_file",
 ]
 
 # Candidate files in override order; task E rebuilds A/B rows under the same ref.
@@ -282,7 +283,8 @@ CAND_COLS = [
     "duplicate_of_church_id", "match_confidence", "found_via", "checked_at", "checked_at_reliable",
     "personal_phone_withheld", "service_times_unsupported", "address_unsupported",
     "call_first_note_blocked", "call_first_pre2023_stale",
-    "call_first_live_verified", "call_first_live_checked_at", "last_pass", "source_file",
+    "call_first_live_verified", "call_first_live_checked_at",
+    "website_live_verified", "last_pass", "source_file",
 ]
 
 # Identity/locality fields a later return for the same candidate_ref must not erase
@@ -807,6 +809,7 @@ def sanitize(r: dict, fname: str = "", bulk: frozenset = frozenset()) -> dict:
     r["address_is_worship_location"] = {"true": "yes", "false": "no"}.get(wl, wl)  # agent wrote True/False
     r["service_languages"] = normalize_languages(r.get("service_languages", ""))
     r.update(call_first_screen_flags(r))
+    r["notes_conflict"] = "true" if notes_have_conflict(r.get("notes", "")) else "false"
     return r
 
 
@@ -930,6 +933,37 @@ def apply_overlays(raw: dict, subject_type: str, sid: str, overlays: tuple[dict,
     return raw
 
 
+def load_website_probes() -> dict[tuple[str, str], dict]:
+    """Verified live website probes from analytics/exports/website_probes.csv, if any."""
+    path = EXPORTS / "website_probes.csv"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8-sig") as f:
+        return {(r.get("subject_type", ""), r.get("subject_id", "")): r
+                for r in csv.DictReader(f) if r.get("verdict") == "verified"}
+
+
+def _probe_norm(value) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def website_probe_verified(subject_type: str, row: dict, id_col: str, name_col: str,
+                           probes: dict[tuple[str, str], dict]) -> str:
+    """True only when a verified probe still matches this row's URL, address and name."""
+    probe = probes.get((subject_type, str(row.get(id_col, "")).strip()))
+    if not probe:
+        return "false"
+    if _norm_url(str(probe.get("official_url", ""))) != _norm_url(str(row.get("official_url", ""))):
+        return "false"
+    if _probe_norm(probe.get("expected_street")) != _probe_norm(row.get("street_address")):
+        return "false"
+    if _probe_norm(probe.get("expected_city")) != _probe_norm(row.get("city")):
+        return "false"
+    if _probe_norm(probe.get("expected_name")) != _probe_norm(row.get(name_col)):
+        return "false"
+    return "true"
+
+
 def raw_fingerprints(raw: dict, groups) -> dict[str, str]:
     """Fingerprints of the facts in a raw returned row (before sanitizing)."""
     return {g: fact_fingerprint(raw, g) for g in groups}
@@ -941,6 +975,7 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
     used = {} if used is None else used
     pilot_passes = pilot_pass_map()
     live_receipts = load_call_first_receipts(RET / "recheck" / RECEIPT_FILENAME)
+    probes = load_website_probes()
     current: dict[str, dict] = {}
     fps: dict[tuple[str, str], str] = {}
     for fname, label in RESULT_FILES + package_files("results"):
@@ -959,6 +994,7 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
             r["source_file"] = fname
             r["batch"] = batch_of.get(r["church_id"], "")
             r.update(call_first_live_flags("church", r["church_id"], r, live_receipts))
+            r["website_live_verified"] = website_probe_verified("church", r, "church_id", "current_name", probes)
             current[r["church_id"]] = r
     out = sorted(current.values(), key=lambda r: int(r["church_id"]))
     write("muse_results.csv", RESULT_COLS, out)
@@ -990,6 +1026,7 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                      ) -> tuple[dict[str, str], dict[tuple[str, str], str]]:
     used = {} if used is None else used
     live_receipts = load_call_first_receipts(RET / "recheck" / RECEIPT_FILENAME)
+    probes = load_website_probes()
     current: dict[str, dict] = {}
     fps: dict[tuple[str, str], str] = {}
     for fname, task in CANDIDATE_FILES + package_files("new_candidates"):
@@ -1033,6 +1070,8 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
             r["last_pass"] = task
             r["source_file"] = fname
             r.update(call_first_live_flags("candidate", cid, r, live_receipts))
+            r["website_live_verified"] = website_probe_verified(
+                "candidate", r, "candidate_id", "candidate_name", probes)
             current[cid] = r
     out = sorted(current.values(), key=lambda r: r["candidate_id"])
     write("muse_candidates.csv", CAND_COLS, out)

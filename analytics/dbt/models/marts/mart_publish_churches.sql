@@ -13,7 +13,8 @@ with d as (
 ),
 m as (
     select church_id, address_source_url, phone_source_url, service_source_url, kids_source_url,
-           phone_source_type, service_source_type, kids_source_type
+           phone_source_type, service_source_type, kids_source_type, url_evidence,
+           status_source_url, status_source_type
     from {{ ref('stg_muse_results') }}
 ),
 r as (
@@ -46,10 +47,30 @@ facts as (
         m.kids_source_url,
         case when d.kids_displayable then m.kids_source_type end            as kids_source_type,
         d.verified_website                                                  as website,
+        m.url_evidence,
+        d.website_verified,
+        d.directory_city,
+        d.muse_city,
+        d.match_confidence,
+        d.notes_conflict,
+        d.geocode_match_type,
+        d.proposed_pin_usable,
+        d.proposed_pin_moves_m,
+        d.pin_correction_safe,
+        r.pin_check,
         d.facebook_page_url                                                 as facebook_url,
-        case when r.pin_check = 'off' and d.proposed_pin_usable and d.proposed_pin_moves_m > 50
+        -- Proposal 2: emit every usable Census pin more than 50 m away, except
+        -- when Muse checked the pin and the move is <= 1,000 m (a building pin
+        -- can be better than the Census street interpolation). The publish gate
+        -- auto-approves guarded <= 5 km same-city Exact corrections and holds
+        -- larger moves for review.
+        case when d.proposed_pin_usable and coalesce(d.proposed_pin_moves_m, 0) > 50
+                  and not (coalesce(r.pin_check, '') = 'matches'
+                           and coalesce(d.proposed_pin_moves_m, 0) <= 1000)
              then d.proposed_latitude end                                   as latitude,
-        case when r.pin_check = 'off' and d.proposed_pin_usable and d.proposed_pin_moves_m > 50
+        case when d.proposed_pin_usable and coalesce(d.proposed_pin_moves_m, 0) > 50
+                  and not (coalesce(r.pin_check, '') = 'matches'
+                           and coalesce(d.proposed_pin_moves_m, 0) <= 1000)
              then d.proposed_longitude end                                  as longitude,
         d.muse_checked_at                                                   as checked_at
     from d
@@ -80,7 +101,9 @@ select
     case when in_scope then facebook_url end         as facebook_url,
     case when in_scope then latitude end             as latitude,
     case when in_scope then longitude end            as longitude,
-    checked_at
+    checked_at,
+    url_evidence, website_verified, directory_city, muse_city, match_confidence, notes_conflict,
+    geocode_match_type, proposed_pin_usable, proposed_pin_moves_m, pin_correction_safe, pin_check
 from facts
 where scope_status is not null
    or (in_scope and coalesce(address, phone, service_times, kids_program, website, facebook_url) is not null)

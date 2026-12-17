@@ -33,6 +33,8 @@ select
     match_confidence,
     duplicate_of_church_id,
     personal_phone_withheld,
+    notes_conflict,
+    website_live_verified,
     checked_at,
     checked_at_reliable,
     coalesce(call_first_note_blocked, false)                 as call_first_note_blocked,
