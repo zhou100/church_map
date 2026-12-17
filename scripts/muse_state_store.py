@@ -34,9 +34,14 @@ EXCLUSIONS = {
     },
 }
 MAX_FILE = 32 * 1024 * 1024
-MAX_TOTAL = 1024 * 1024 * 1024
+# The weekly cloud inputs exclude caches/temporary copies; the remaining
+# build-consumed research files still grow as Muse packages accumulate.
+# 5 GiB leaves years of headroom at the measured post-filter rate.
+MAX_TOTAL = 5 * 1024 * 1024 * 1024
 MAX_MANIFEST = 32 * 1024 * 1024
-MAX_FILES = 50000
+# At the observed ~39 KiB average input file size, 5 GiB is ~135k files; keep
+# the manifest (32 MiB) the binding safety limit rather than the file count.
+MAX_FILES = 150000
 DEFAULT_WORKERS = 16
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 

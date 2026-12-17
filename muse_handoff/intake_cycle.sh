@@ -129,6 +129,31 @@ step() {
     log "step $1: ${2:-starting}"
 }
 
+# Keep in sync with scripts/muse_state_store.MAX_TOTAL (5 GiB); the weekly
+# cloud inputs warn once an upload reaches 70% of that limit.
+r2_upload_limit=5368709120
+r2_warn_percent=70
+
+log_r2_upload_size() {
+    local out=$1 bytes files pct
+    if [[ $out =~ \"bytes\":([0-9]+) ]]; then
+        bytes=${BASH_REMATCH[1]}
+        if [[ $out =~ \"files\":([0-9]+) ]]; then
+            files=${BASH_REMATCH[1]}
+        else
+            files=unknown
+        fi
+        pct=$(( (100 * bytes) / r2_upload_limit ))
+        if (( 100 * bytes >= r2_warn_percent * r2_upload_limit )); then
+            log "r2_inputs: WARNING: upload size ${bytes} bytes (${files} files, ${pct}% of ${r2_upload_limit} byte limit) is at or above ${r2_warn_percent}% of the limit"
+        else
+            log "r2_inputs: upload size ${bytes} bytes (${files} files, ${pct}% of ${r2_upload_limit} byte limit)"
+        fi
+    else
+        log "r2_inputs: WARNING: upload size unavailable (result did not report bytes)"
+    fi
+}
+
 write_summary() {
     local status=$1 pulled=$2 ingested=$3 open=$4 approved=$5 written=$6 note=$7
     [[ -f $SUMMARY ]] || printf 'utc,status,pulled,ingested,open,approved,written,note\n' >"$SUMMARY"
@@ -497,16 +522,21 @@ if [[ -n ${R2_ACCOUNT_ID:-} && -n ${R2_ACCESS_KEY_ID:-} \
         r2_out="$(churchmap_run_timeout "$r2_timeout" "$PY" "${r2_args[@]}" 2>>"$LOG")" || r2_rc=$?
         if ((r2_rc == 0)); then
             log "r2_inputs: $r2_out"
+            log_r2_upload_size "$r2_out"
         elif ((r2_rc == 124)); then
             log "r2_inputs: upload timed out after ${r2_timeout}s; continuing intake"
+            log "r2_inputs: WARNING: upload size unavailable (timed out)"
         else
             log "r2_inputs: upload failed (rc=$r2_rc); continuing intake"
+            log "r2_inputs: WARNING: upload size unavailable (upload failed)"
         fi
     else
         log "r2_inputs: skipped (could not resolve 40-char git revision)"
+        log "r2_inputs: WARNING: upload size unavailable (skipped)"
     fi
 else
     log "r2_inputs: skipped (R2_* or R2_PRIVATE_CONFIRMED not set)"
+    log "r2_inputs: WARNING: upload size unavailable (skipped)"
 fi
 
 # --- 4-5. read-only publication gate, then routine sections ----------------
