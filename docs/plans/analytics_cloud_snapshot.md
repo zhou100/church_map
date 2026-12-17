@@ -296,8 +296,8 @@ LOGIN on `churchmap_snapshot_reader` is set up by the owner.
 ### Private inputs in R2
 
 The research trees (`muse_handoff/returns` with `received.csv` and recheck
-history, `muse_handoff/outbox`, `analytics/exports` with geocode history and
-ledger) are immutable snapshots under `analytics_private/v1/runs/<run-id>/`
+history, `muse_handoff/outbox`, and the `analytics/exports` geocode binding) are
+immutable snapshots under `analytics_private/v1/runs/<run-id>/`
 (`scripts/muse_state_store.py`). The 2026-05 SQLite snapshot exceeds that store's
 32 MiB file bound and is content-addressed at
 `analytics_private/v1/sqlite/blobs/<sha256>`.
@@ -313,6 +313,41 @@ re-verifies the manifest hash in R2, and conditionally advances
 `analytics_private/v1/inputs/latest.json` via compare-and-swap (`IfNoneMatch` /
 `IfMatch`). Manual runs without `--min-age-hours` upload immediately whenever
 the inventory changed:
+
+The uploaded manifest is a **build-consumed allowlist**, not the whole research
+tree. `private_inputs.collect_inputs_inventory` keeps only:
+
+- `muse_handoff/returns`: `received.csv`, the fixed files in
+  `build_seeds.RESULT_FILES` / `CANDIDATE_FILES` / overlay / `pilot_pass_map`
+  / audit files, package
+  `(results|new_candidates|service_fixes|worship_location)_WP*.csv`, the
+  `lead_outcomes_WP*.csv` file checked by the received-package guard, and the
+  `recheck/<stem>.csv` and `recheck/history/<stem>.csv` files referenced by
+  those returns.
+- `muse_handoff/outbox`: `manifest.csv` for delivered `results_WP*.csv`
+  packages, `worship_location_input.csv` for delivered W packages, and the
+  legacy `worship_location_W_input.csv` when its return exists.
+- `analytics/exports`: `geocode_output.csv`, `geocode_reconciliation.json`,
+  and the single `geocode_input*.csv` whose SHA-256 matches the reconciliation
+  `input_sha256` (the exact file `build_seeds.geocode_binding()` selects).
+
+`build_seeds.py` never reads `analytics/exports/geocode_review_evidence/**`,
+`geocode_history/`, the ledger, or superseded `geocode_input*.csv` files; those
+stay on the Mac but are excluded from the upload manifest. Run logs,
+staging/temporary copies, package `known_congregations`, queue plans and other
+unread outbox files are also excluded. Nothing is deleted locally or remotely.
+`restore_seeds` validates the restored tree before `build_seeds` runs and fails
+with a clear path-specific message if a required file (geocode binding,
+`received.csv`, package recheck, delivered manifest or W input) is missing from
+the manifest.
+
+The shared snapshot limits are 5 GiB total (`MAX_TOTAL =
+5 * 1024 * 1024 * 1024`) and 150,000 files; the 32 MiB manifest remains the
+binding safety limit. Every intake cycle logs the current upload size and
+warns when it reaches 70% of the byte limit. Restore moves the staged trees
+into the new checkout instead of copying them, so peak disk is about one
+snapshot rather than two; restore workers fetch one blob at a time, bounding
+in-flight memory by `16 * MAX_FILE` (512 MiB) plus manifest metadata.
 
 ```
 python -m analytics.scripts.private_inputs publish-inputs --root <holyhub> --revision <sha> --receipt <private receipt>

@@ -185,13 +185,13 @@ def test_legacy_manifest_without_exclusion_policy_still_restores(tmp_path):
     m.restore(store, tmp_path / 'restored', 'legacy', m.digest(data))
 
 
-def test_shared_limits_fit_50k_files_and_1gib_with_matching_manifest():
+def test_shared_limits_fit_150k_files_and_5gib_with_matching_manifest():
     assert m.MAX_FILE == 32 * 1024 * 1024
-    assert m.MAX_FILES == 50000
-    assert m.MAX_TOTAL == 1024 * 1024 * 1024
+    assert m.MAX_FILES == 150000
+    assert m.MAX_TOTAL == 5 * 1024 * 1024 * 1024
     assert m.DEFAULT_WORKERS == 16
     assert r2_mod.MAX_POOL_CONNECTIONS >= m.DEFAULT_WORKERS
-    # A 50,000-entry manifest with realistic paths fits well inside MAX_MANIFEST.
+    # A 150,000-entry manifest with realistic paths fits inside MAX_MANIFEST.
     sample_entry = json.dumps({
         "path": "muse_handoff/returns/recheck/history/results_WP-09999_second_pass.json",
         "sha256": "a" * 64,

@@ -54,6 +54,33 @@ MAX_LATEST_INPUTS = 16 * 1024
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 PRIVATE_SEEDS = ("geocodes.csv", "muse_candidates.csv", "muse_results.csv",
                  "quality_reviews.csv", "source_checks.csv")
+GEOCODE_OUTPUT = "analytics/exports/geocode_output.csv"
+GEOCODE_RECONCILIATION = "analytics/exports/geocode_reconciliation.json"
+RECEIVED = "muse_handoff/returns/received.csv"
+
+# build_seeds.py reads only these return files (fixed historical names plus
+# package results), their matching recheck history/verdict files, delivered
+# outbox manifests, and the W input files used by load_overlays(). Everything
+# else in the research trees (run logs, staging copies, package known lists,
+# queue plans, superseded inputs) is preserved locally but not uploaded.
+# Keep this list in sync with build_seeds.RESULT_FILES/CANDIDATE_FILES and the
+# package regex used by package_files().
+FIXED_RETURNS = frozenset({
+    "received.csv", "results_FB.csv", "audit_key.csv", "audit_worksheet.csv",
+    "results_A.csv", "results_B.csv", "results_A_redo.csv",
+    "results_current.csv", "results_E.csv", "results_C.csv", "results_D.csv",
+    "results_F.csv", "results_H.csv",
+    "new_candidates_A.csv", "new_candidates_B.csv", "new_candidates_CN.csv",
+    "new_candidates_C.csv", "new_candidates_D.csv", "new_candidates_E.csv",
+    "new_candidates_F.csv", "new_candidates_L.csv", "new_candidates_H.csv",
+    "service_fixes_S.csv", "worship_location_W.csv",
+})
+PACKAGE_RETURN = re.compile(
+    r"^(results|new_candidates|service_fixes|worship_location)_(WP\d{4})\.csv$"
+)
+LEAD_OUTCOMES = re.compile(r"^lead_outcomes_WP\d{4}\.csv$")
+OUTBOX_MANIFEST = re.compile(r"^WP-(\d{4})/manifest\.csv$")
+OUTBOX_WORSHIP_INPUT = re.compile(r"^WP-(\d{4})/worship_location_input\.csv$")
 
 
 def write_private(path: Path, value) -> None:
@@ -95,14 +122,21 @@ def restore_sqlite(store: Store, sha256: str, destination: Path) -> dict:
 
 
 def install_state(restored: Path, checkout: Path) -> None:
-    """Copy a restored state tree into a checkout that has none of it yet."""
+    """Move a restored state tree into a checkout that has none of it yet.
+
+    Renaming each restored root avoids a second full-size copy, keeping peak
+    disk near one snapshot instead of two (5 GiB snapshots fit the runner's
+    ~14 GiB free disk with margin; a copy would put 10 GiB on that disk).
+    """
     for scope in ROOTS:
         if not (restored / scope).is_dir():
             raise ValueError("incomplete state snapshot")
         if (checkout / scope).exists() or (checkout / scope).is_symlink():
             raise ValueError("checkout already has private state")
     for scope in ROOTS:
-        shutil.copytree(restored / scope, checkout / scope)
+        destination = checkout / scope
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(restored / scope), str(destination))
 
 
 def verify_inventory(store: Store, checkout: Path, run_id: str, manifest_sha256: str) -> dict:
@@ -153,8 +187,129 @@ def _read_stable_file(path: Path) -> bytes:
     return data
 
 
+def required_geocode_paths(root: Path) -> set[str]:
+    """The exact geocode files build_seeds reads, validated against its receipt.
+
+    build_seeds.geocode_binding() reads geocode_output.csv and
+    geocode_reconciliation.json, then scans geocode_input*.csv and uses the
+    first file whose SHA-256 matches the receipt's input_sha256. It never reads
+    geocode_review_evidence/, geocode_history/, the ledger, or superseded
+    geocode_input files. The returned set is the only exports subset uploaded.
+    """
+    exports = root / "analytics" / "exports"
+    output, recon = root / GEOCODE_OUTPUT, root / GEOCODE_RECONCILIATION
+    for rel, path in ((GEOCODE_OUTPUT, output), (GEOCODE_RECONCILIATION, recon)):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"missing required input: {rel} (needed by build_seeds)")
+    try:
+        receipt = json.loads(recon.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError(
+            f"required input invalid: {GEOCODE_RECONCILIATION} (needed by build_seeds)"
+        ) from None
+    if not isinstance(receipt, dict) or receipt.get("output_sha256") != file_sha256(output):
+        raise ValueError(
+            f"required input mismatch: {GEOCODE_RECONCILIATION} does not match {GEOCODE_OUTPUT}"
+        )
+    input_sha = receipt.get("input_sha256")
+    if not isinstance(input_sha, str) or not SHA.fullmatch(input_sha):
+        raise ValueError(
+            f"required input invalid: {GEOCODE_RECONCILIATION} has no valid input hash"
+        )
+    source = None
+    for path in sorted(exports.glob("geocode_input*.csv")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if file_sha256(path) == input_sha:
+            source = path
+            break
+    if source is None:
+        raise ValueError(
+            "missing required input: analytics/exports/geocode_input*.csv matching "
+            f"{GEOCODE_RECONCILIATION} (needed by build_seeds)"
+        )
+    return {GEOCODE_OUTPUT, GEOCODE_RECONCILIATION, source.relative_to(root).as_posix()}
+
+
+def validate_restored_inputs(root: Path) -> None:
+    """Fail clearly before build_seeds if a manifest omitted a required file."""
+    for rel in (GEOCODE_OUTPUT, GEOCODE_RECONCILIATION, RECEIVED):
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(
+                f"restored inputs missing required file: {rel} (needed by build_seeds)"
+            )
+    try:
+        required_geocode_paths(root)
+    except ValueError as exc:
+        raise ValueError(f"restored inputs invalid: {exc}") from None
+    names, _, results, worship, legacy_w = _upload_allowlist(root)
+    for name in sorted(names):
+        match = PACKAGE_RETURN.match(name)
+        if match is None:
+            continue
+        stem = Path(name).stem
+        recheck = f"muse_handoff/returns/recheck/{stem}.csv"
+        path = root / recheck
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(
+                f"restored inputs missing required file: {recheck} (needed for {name})"
+            )
+    for package in sorted(results):
+        rel = f"muse_handoff/outbox/WP-{package[2:]}/manifest.csv"
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(
+                f"restored inputs missing required file: {rel} (for delivered results {package})"
+            )
+    for package in sorted(worship):
+        rel = f"muse_handoff/outbox/WP-{package[2:]}/worship_location_input.csv"
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(
+                f"restored inputs missing required file: {rel} (for W answer {package})"
+            )
+    if legacy_w:
+        rel = "muse_handoff/outbox/worship_location_W_input.csv"
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(
+                f"restored inputs missing required file: {rel} (for the legacy W answer)"
+            )
+
+
+def _upload_allowlist(root: Path) -> tuple[set[str], set[str], set[str], set[str], bool]:
+    """(return names, referenced stems, delivered results, delivered W, legacy W)."""
+    ret = root / "muse_handoff" / "returns"
+    names, results, worship = set(), set(), set()
+    if ret.is_dir() and not ret.is_symlink():
+        for path in ret.iterdir():
+            if path.is_dir() or (path.is_symlink() and not path.is_file()):
+                continue
+            name = path.name
+            match = PACKAGE_RETURN.match(name)
+            if name not in FIXED_RETURNS and match is None and LEAD_OUTCOMES.match(name) is None:
+                continue
+            names.add(name)
+            if match is not None:
+                if match.group(1) == "results":
+                    results.add(match.group(2))
+                elif match.group(1) == "worship_location":
+                    worship.add(match.group(2))
+    stems = {Path(name).stem for name in names
+             if name not in ("received.csv", "audit_key.csv", "audit_worksheet.csv")}
+    return names, stems, results, worship, "worship_location_W.csv" in names
+
+
 def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> list[tuple[str, bytes]]:
     """Capture the three private state trees, including received.csv from registry_dir if used.
+
+    Only files the weekly cloud build reads are included: fixed/package returns
+    and their referenced recheck/history CSVs, delivered outbox manifests and W
+    question inputs, and the three-file geocode binding (output, receipt, and
+    the matching input). Review evidence zips, superseded geocode inputs, run
+    logs, temporary/staging copies, package known lists and queue plans stay
+    local and are never read; a missing required file fails clearly before upload.
 
     Preserves muse_state_store.inventory's symlink, size, and concurrent-mutation
     guards. When ``registry_dir`` is provided (the Mac intake layout), only the
@@ -163,6 +318,34 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
     every other symlink anywhere in the trees is still rejected.
     """
     root = Path(root).resolve()
+    geocode_paths = required_geocode_paths(root)
+    return_names, stems, delivered_results, delivered_worship, legacy_w = _upload_allowlist(root)
+
+    def wanted(name: str) -> bool:
+        if name.startswith("muse_handoff/returns/"):
+            rel = name[len("muse_handoff/returns/"):]
+            if "/" not in rel:
+                return rel in return_names
+            if rel.startswith("recheck/"):
+                rest = rel[len("recheck/"):]
+                if rest.startswith("history/"):
+                    stem = rest[len("history/"):]
+                    return re.fullmatch(r"[^/]+\.csv", stem) is not None and Path(stem).stem in stems
+                return re.fullmatch(r"[^/]+\.csv", rest) is not None and Path(rest).stem in stems
+            return False
+        if name.startswith("muse_handoff/outbox/"):
+            rel = name[len("muse_handoff/outbox/"):]
+            match = OUTBOX_MANIFEST.fullmatch(rel)
+            if match:
+                return f"WP{match.group(1)}" in delivered_results
+            match = OUTBOX_WORSHIP_INPUT.fullmatch(rel)
+            if match:
+                return f"WP{match.group(1)}" in delivered_worship
+            return rel == "worship_location_W_input.csv" and legacy_w
+        if name.startswith("analytics/exports/"):
+            return name in geocode_paths
+        return False
+
     registry_received = None
     if registry_dir is not None:
         candidate = Path(registry_dir) / "received.csv"
@@ -194,7 +377,11 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
                 continue
             else:
                 safe_path(name)
+                if not path.is_file():
+                    raise ValueError("invalid state file")
                 if name in EXCLUSIONS:
+                    continue
+                if not wanted(name):
                     continue
                 state_store.check_inventory_limits(len(files) + 1, total)
                 data = _read_stable_file(path)
@@ -209,8 +396,11 @@ def collect_inputs_inventory(root: Path, registry_dir: Path | None = None) -> li
         data = _read_stable_file(registry_received)
         total += len(data)
         state_store.check_inventory_limits(len(files) + 1, total)
-        files.append(("muse_handoff/returns/received.csv", data))
+        files.append((RECEIVED, data))
+        saw_received = True
 
+    if not saw_received:
+        raise ValueError(f"missing required input: {RECEIVED} (needed by build_seeds)")
     if not files:
         raise ValueError("empty snapshot")
     files.sort(key=lambda item: item[0])
@@ -401,9 +591,11 @@ def restore_seeds(store: Store, checkout: Path, private_dir: Path, run_id: str,
                   manifest_sha256: str) -> dict:
     restored = private_dir / "restored"
     files = restore(store, restored, run_id, manifest_sha256)
+    validate_restored_inputs(restored)
     install_state(restored, checkout)
     shutil.rmtree(restored)
     check = verify_inventory(store, checkout, run_id, manifest_sha256)
+    validate_restored_inputs(checkout)
     seeds = rebuild_seeds(checkout, private_dir / "build_seeds.log")
     write_private(private_dir / "inputs.json", {
         "state_run_id": run_id, "manifest_sha256": manifest_sha256,
