@@ -10,17 +10,39 @@
 --
 -- Kept in its own model (leaving int_location_readiness untouched). The
 -- enable_call_first dbt var is OFF by default.
-with r as (
-    select * from {{ ref('int_location_readiness') }}
-),
-m as (
+with r as materialized (
     select
         church_id,
-        call_first_note_blocked,
-        call_first_pre2023_stale,
-        call_first_live_verified,
-        call_first_live_checked_at
+        visit_ready,
+        in_visit_ready_coverage,
+        is_in_scope,
+        verified_active,
+        muse_status,
+        scope_status,
+        address_source_type,
+        address_displayable,
+        address_is_worship_location,
+        service_source_type,
+        service_displayable,
+        website_verified,
+        phone_displayable,
+        phone_source_type,
+        coords_ok,
+        pin_check,
+        proposed_pin_usable,
+        proposed_pin_moves_m
+    from {{ ref('int_location_readiness') }}
+),
+m as materialized (
+    select church_id
     from {{ ref('stg_muse_results') }}
+    where not coalesce(call_first_note_blocked, false)
+      and not coalesce(call_first_pre2023_stale, false)
+      and coalesce(call_first_live_verified, false)
+      and call_first_live_checked_at is not null
+      and (call_first_live_checked_at at time zone 'utc')::date
+          between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
+              and '{{ var("as_of_date") }}'::date + 1
 ),
 eligible as (
     select
@@ -45,13 +67,7 @@ eligible as (
             -- pin_check='off', and any pin move > 1,000 m stays excluded.
             and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
             and coalesce(r.proposed_pin_moves_m, 0) <= 1000
-            and not coalesce(m.call_first_note_blocked, false)
-            and not coalesce(m.call_first_pre2023_stale, false)
-            and coalesce(m.call_first_live_verified, false)
-            and m.call_first_live_checked_at is not null
-            and (m.call_first_live_checked_at at time zone 'utc')::date
-                between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
-                    and '{{ var("as_of_date") }}'::date + 1
+            and m.church_id is not null
                                                                       as call_first_eligible,
         case
             when coalesce(r.muse_status, '') = 'closed' then 'closed'::text
