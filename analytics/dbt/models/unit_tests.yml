@@ -409,6 +409,11 @@ unit_tests:
           - {candidate_id: C-1, is_new_congregation: true,  map_ready: true}
           - {candidate_id: C-2, is_new_congregation: true,  map_ready: false}
           - {candidate_id: C-3, is_new_congregation: false, map_ready: false}
+      - input: ref('int_call_first_candidates')
+        rows:
+          - {candidate_id: C-1, call_first_map_ready: false}
+          - {candidate_id: C-2, call_first_map_ready: false}
+          - {candidate_id: C-3, call_first_map_ready: false}
     expect:
       rows:
         - {church_id: 10, publication_status: current}
@@ -436,6 +441,10 @@ unit_tests:
         rows:
           - {church_id: 1, pin_check: matches}
           - {church_id: 2, pin_check: matches}
+      - input: ref('int_call_first_readiness')
+        rows:
+          - {church_id: 1, readiness_status: null}
+          - {church_id: 2, readiness_status: null}
     expect:
       rows:
         - {church_id: 1, scope_status: pending, address: null, zip_code: null, address_source_url: null, address_source_type: null, phone: null, phone_source_url: null, phone_source_type: null, service_times: null, service_languages: null, service_source_url: null, service_source_type: null, kids_program: null, kids_source_url: null, kids_source_type: null, website: null, facebook_url: null, latitude: null, longitude: null}

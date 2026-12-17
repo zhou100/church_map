@@ -2143,6 +2143,18 @@ a.verified-badge:focus-visible { outline: 2px solid var(--sienna); outline-offse
   color: var(--sienna);
   text-decoration: none;
 }
+.leaflet-container .map-popup a.call-first-contact,
+.leaflet-container .cluster-popup a.call-first-contact {
+  color: var(--sienna);
+}
+.leaflet-container .map-popup a.call-first-contact:hover,
+.leaflet-container .cluster-popup a.call-first-contact:hover {
+  color: var(--sienna-dark);
+}
+.leaflet-container .map-popup a.popup-link {
+  color: white;
+  text-decoration: none;
+}
 a.call-first-contact:hover {
   color: var(--sienna-dark);
   text-decoration: underline;
