@@ -65,13 +65,22 @@ joined as (
 {% endif %}
         cl.church_id is not null                                      as in_repeated_cluster,
         m.muse_status,
+        coalesce(m.current_name, c.osm_name)                          as display_name,
+        m.official_url,
+        m.status_source_url,
+        m.address_source_url,
+        m.phone_source_url,
+        m.service_source_url,
+        m.kids_source_url,
         -- Active only on evidence that holds up: the dated activity quote re-verified on
         -- the church's own page or its denomination's, or (D-3) the church's own Facebook
         -- Page with a post in the last 12 months. Muse's label alone is not enough: 78
         -- map-ready congregations had a quote our re-check could not find.
         coalesce({{ displayable("m.muse_status = 'active'", 'm.status_source_type',
                                   'coalesce(k.status_source_verified, false)', 'true',
-                                  'coalesce(m.fb_last_post_date >= a.as_of_date - 365, false)') }}, false)
+                                  'coalesce(m.fb_last_post_date >= a.as_of_date - 365, false)',
+                                  'false', 'm.status_source_url',
+                                  'coalesce(m.current_name, c.osm_name)', 'm.official_url') }}, false)
                                                                          as verified_active,
         m.pin_check,
         m.address_is_worship_location,
@@ -111,10 +120,10 @@ joined as (
 rules as (
     select
         *,
-        {{ displayable('muse_has_address', 'address_source_type', 'address_source_verified', 'verified_active', 'fb_page_fresh', 'hold_address') }} as address_displayable,
-        {{ displayable('muse_has_phone',   'phone_source_type',   'phone_source_verified',   'verified_active', 'fb_page_fresh') }}                 as phone_displayable,
-        {{ displayable('muse_has_service', 'service_source_type', 'service_source_verified', 'verified_active', 'fb_page_fresh', 'hold_service') }} as service_displayable,
-        {{ displayable('muse_has_kids',    'kids_source_type',    'kids_source_verified',    'verified_active', 'fb_page_fresh') }}                 as kids_displayable
+        {{ displayable('muse_has_address', 'address_source_type', 'address_source_verified', 'verified_active', 'fb_page_fresh', 'hold_address', 'address_source_url', 'display_name', 'official_url') }} as address_displayable,
+        {{ displayable('muse_has_phone',   'phone_source_type',   'phone_source_verified',   'verified_active', 'fb_page_fresh', 'false', 'phone_source_url', 'display_name', 'official_url') }} as phone_displayable,
+        {{ displayable('muse_has_service', 'service_source_type', 'service_source_verified', 'verified_active', 'fb_page_fresh', 'hold_service', 'service_source_url', 'display_name', 'official_url') }} as service_displayable,
+        {{ displayable('muse_has_kids',    'kids_source_type',    'kids_source_verified',    'verified_active', 'fb_page_fresh', 'false', 'kids_source_url', 'display_name', 'official_url') }} as kids_displayable
     from joined
 )
 select
