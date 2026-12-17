@@ -16,6 +16,7 @@ import math
 from typing import Any, Mapping
 
 from psycopg import AsyncConnection
+from psycopg.errors import UndefinedColumn
 from psycopg.rows import dict_row
 
 from backend.db.lock_retry import claim_church, with_lock_retry
@@ -134,6 +135,7 @@ _DIM_SELECT = f"""
         c.service_languages,
         c.display_tradition,
         c.scope_status,
+        c.readiness_status AS readiness_status,
         c.verified_at,
         -- Where the facts behind the Verified badge were stated (own_site,
         -- denomination, fb_page): only for a church the publisher stamped.
@@ -221,6 +223,7 @@ def extracted_filters(
     language: str | None = None,
     worship_style: str | None = None,
     stance: str | None = None,
+    visit_ready: bool = False,
 ) -> tuple[str, list]:
     """SQL fragment + params for filtering on verified facts and website extraction.
 
@@ -258,6 +261,10 @@ def extracted_filters(
     if stance:
         clauses.append("LOWER(c.extracted_tags->>'theological_stance') = LOWER(%s)")
         params.append(stance)
+
+    if visit_ready:
+        # Visit-ready filters strictly exclude call_first and unverified listings.
+        clauses.append("c.readiness_status = 'visit_ready'")
 
     return "".join(f"\n              AND ({c})" for c in clauses), params
 
@@ -411,9 +418,11 @@ SIMILAR_DISTANCE_MILES = 1.0
 
 # A church counts as having verified visit details only when both service_times
 # and address are non-blank AND have checked_at in church_fact_sources
-# (migration 0006, the publish gate's ledger).
+# (migration 0006, the publish gate's ledger). Call-first listings are excluded
+# so unconfirmed-activity churches never receive the visit-ready tie-break.
 _VISIT_DETAILS_SQL = """(CASE WHEN BTRIM(COALESCE(c.service_times, '')) <> ''
     AND BTRIM(COALESCE(c.address, '')) <> ''
+    AND COALESCE(c.readiness_status, '') <> 'call_first'
     AND EXISTS (
         SELECT 1 FROM church_fact_sources f
          WHERE f.church_id = c.church_id AND f.field = 'service_times'
@@ -428,6 +437,17 @@ _VISIT_DETAILS_SQL = """(CASE WHEN BTRIM(COALESCE(c.service_times, '')) <> ''
 class ChurchRepository:
     def __init__(self, con: AsyncConnection):
         self.con = con
+
+    async def _execute_tolerant(self, cur, sql: str, params) -> None:
+        """Execute SQL, falling back cleanly before migration 0015 adds readiness_status."""
+        try:
+            await cur.execute(sql, params)
+        except UndefinedColumn as exc:
+            if "readiness_status" not in str(exc):
+                raise
+            if hasattr(self.con, "rollback"):
+                await self.con.rollback()
+            await cur.execute(sql.replace("c.readiness_status", "NULL::text"), params)
 
     async def city_center(self, city: str, state: str) -> dict | None:
         """Approximate search origin from mapped, visible city records."""
@@ -567,7 +587,7 @@ class ChurchRepository:
         """
         params = [*params, *([near[2]] if near is not None else []), limit, offset]
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql, params)
+            await self._execute_tolerant(cur, sql, params)
             return await cur.fetchall()
 
     async def list_auto_radius(
@@ -638,7 +658,7 @@ class ChurchRepository:
             f" AND {self._full_fit(selected)}"
         )
         async with self.con.cursor() as cur:
-            await cur.execute(count_sql, [*params, default_radius_miles])
+            await self._execute_tolerant(cur, count_sql, [*params, default_radius_miles])
             full_match_count = (await cur.fetchone())[0]
 
         widened = full_match_count < min_full_matches
@@ -668,7 +688,7 @@ class ChurchRepository:
             LIMIT %s OFFSET %s
         """
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql, (zip_code, *fparams, limit, offset))
+            await self._execute_tolerant(cur, sql, (zip_code, *fparams, limit, offset))
             return await cur.fetchall()
 
     async def list_by_city_state(
@@ -688,7 +708,7 @@ class ChurchRepository:
         """
         order_params = (city, state) * city_pairs
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql, (city, state, *fparams, *order_params, limit, offset))
+            await self._execute_tolerant(cur, sql, (city, state, *fparams, *order_params, limit, offset))
             return await cur.fetchall()
 
     async def search_by_name(
@@ -713,7 +733,8 @@ class ChurchRepository:
             LIMIT %s OFFSET %s
         """
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
+            await self._execute_tolerant(
+                cur,
                 sql,
                 (name, *fparams, name, name, name, limit, offset),
             )
@@ -725,7 +746,7 @@ class ChurchRepository:
             GROUP BY c.church_id
         """
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql, (church_id,))
+            await self._execute_tolerant(cur, sql, (church_id,))
             return await cur.fetchone()
 
     async def list_prerender_profiles(self, limit: int, after_id: int) -> list[dict]:
@@ -745,6 +766,7 @@ class ChurchRepository:
                 c.denomination,
                 c.extracted_denomination,
                 c.scope_status,
+                c.readiness_status AS readiness_status,
                 c.website,
                 c.phone,
                 c.website_summary,
@@ -761,7 +783,7 @@ class ChurchRepository:
              LIMIT %s
         """
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql, (after_id, limit))
+            await self._execute_tolerant(cur, sql, (after_id, limit))
             return await cur.fetchall()
 
     async def similar(self, church_id: int, k: int = 3) -> list[dict]:
@@ -783,7 +805,7 @@ class ChurchRepository:
             SELECT
                 c.church_id AS id, c.name, c.address, c.city, c.state,
                 c.denomination, c.extracted_denomination, c.service_times, c.website, c.phone,
-                c.language, c.cultural_background,
+                c.language, c.cultural_background, c.readiness_status AS readiness_status,
                 c.latitude, c.longitude,
                 ROUND(AVG(r.rating)::numeric, 1)::float8 AS avg_rating,
                 COUNT(r.review_id)                       AS review_count,
@@ -819,7 +841,7 @@ class ChurchRepository:
             LIMIT %s
         """
         async with self.con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql, (church_id, church_id, k))
+            await self._execute_tolerant(cur, sql, (church_id, church_id, k))
             return await cur.fetchall()
 
     async def fact_sources(self, church_id: int) -> list[dict]:

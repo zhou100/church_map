@@ -12,6 +12,7 @@ import {
 import {
   ACCURACY_RULES,
   buildCoverageSeo,
+  callFirstFunnelRow,
   changeText,
   formatPct,
   freshness,
@@ -56,7 +57,7 @@ function stageLabel(stale) {
 }
 
 function Hero({ coverage }) {
-  const { visitReady, change } = heroNumber(coverage)
+  const { visitReady, callFirst, change } = heroNumber(coverage)
   return (
     <section className="coverage-hero" aria-labelledby="coverage-hero-label">
       <strong className="coverage-hero-number">{countText(visitReady)}</strong>
@@ -64,12 +65,19 @@ function Hero({ coverage }) {
         US churches verified. You can plan a visit from them.
       </p>
       <p className={`coverage-hero-change coverage-change-${change.status}`}>{changeText(change)}</p>
+      {callFirst > 0 && (
+        <div className="coverage-call-first">
+          <strong className="coverage-call-first-number">{formatCount(callFirst)}</strong>
+          <span className="coverage-call-first-label">Call or check the website before visiting</span>
+        </div>
+      )}
     </section>
   )
 }
 
 function Funnel({ coverage }) {
   const steps = funnelSteps(coverage)
+  const callFirstRow = callFirstFunnelRow(coverage)
   return (
     <section className="coverage-section" aria-labelledby="funnel-title">
       <h2 id="funnel-title">From listing to visit</h2>
@@ -92,6 +100,21 @@ function Funnel({ coverage }) {
           </li>
         ))}
       </ol>
+      {callFirstRow && (
+        <div className="funnel-separate">
+          <div className="funnel-head">
+            <span className="funnel-label">{callFirstRow.label}</span>
+            <span className="funnel-count">{countText(callFirstRow.count)}</span>
+          </div>
+          <div className="funnel-bar funnel-bar-call-first" aria-hidden="true">
+            <span style={{ width: `${Math.max(callFirstRow.pctOfAll ?? 0, 0.4)}%` }} />
+          </div>
+          <p className="funnel-detail">
+            {callFirstRow.pctOfAll !== null && <>{formatPct(callFirstRow.pctOfAll)} of all listings. </>}
+            {callFirstRow.detail}
+          </p>
+        </div>
+      )}
     </section>
   )
 }

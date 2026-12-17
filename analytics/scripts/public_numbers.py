@@ -28,17 +28,20 @@ from analytics.scripts.cloud_dbt import job_connection
 from analytics.scripts.snapshot_state import AcceptanceStore, previous_record
 from backend.demand_priority import city_key_sql, load_metros, state_key_sql
 from backend.public_numbers import (FUNNEL_FIELDS, LANGUAGE, LANGUAGE_FIELDS, LATEST_KEY,
-                                    MAX_BYTES, PREFIX, SCHEMA, coverage_from_env,
-                                    validate)
+                                    MAX_BYTES, OPTIONAL_FUNNEL_FIELDS, PREFIX, SCHEMA,
+                                    coverage_from_env, validate)
 from scripts.muse_state_store import Store
 
 # A stated language that is not a plain name is counted here, never relayed.
 OTHER_LANGUAGE = "Other (unlisted)"
 
+ALL_FUNNEL_FIELDS = FUNNEL_FIELDS + OPTIONAL_FUNNEL_FIELDS
+
 FUNNEL_SQL = """
 select geo_scope,
        sum(records)::bigint, sum(in_scope)::bigint, sum(verified_active)::bigint,
-       sum(verified_address)::bigint, sum(coords_ok)::bigint, sum(visit_ready)::bigint
+       sum(verified_address)::bigint, sum(coords_ok)::bigint, sum(visit_ready)::bigint,
+       sum(call_first)::bigint
 from analytics.mart_coverage_snapshot
 group by geo_scope
 order by geo_scope
@@ -48,15 +51,17 @@ CITY_SQL = f"""
 with all_churches as (
     select c.city, c.state,
            r.is_in_scope, r.verified_active, r.address_displayable,
-           r.coords_ok, r.visit_ready
+           r.coords_ok, r.visit_ready, coalesce(cf.call_first, false) as call_first
     from analytics.int_location_readiness r
     join analytics.stg_churches c using (church_id)
+    left join analytics.int_call_first_readiness cf using (church_id)
     where c.city is not null and c.state is not null
     union all
     select p.city, p.state,
            p.is_in_scope, p.verified_active, p.address_displayable,
-           p.coords_ok, p.visit_ready
+           p.coords_ok, p.visit_ready, coalesce(cf.call_first, false) as call_first
     from analytics.int_published_candidate_readiness p
+    left join analytics.int_published_call_first_readiness cf using (church_id)
     where p.city is not null and p.state is not null
 )
 select {city_key_sql('city')} as city_key, {state_key_sql('state')} as state_key,
@@ -65,7 +70,8 @@ select {city_key_sql('city')} as city_key, {state_key_sql('state')} as state_key
        count(*) filter (where verified_active)::bigint,
        count(*) filter (where address_displayable)::bigint,
        count(*) filter (where coords_ok)::bigint,
-       count(*) filter (where visit_ready)::bigint
+       count(*) filter (where visit_ready)::bigint,
+       count(*) filter (where call_first)::bigint
 from all_churches
 group by 1, 2
 """
@@ -79,19 +85,24 @@ group by 1, 2
 
 
 def funnel_rows(rows):
-    return [{"geo_scope": scope, **dict(zip(FUNNEL_FIELDS, map(int, counts)))}
-            for scope, *counts in rows]
+    out = []
+    for scope, *counts in rows:
+        fields = ALL_FUNNEL_FIELDS if len(counts) > len(FUNNEL_FIELDS) else FUNNEL_FIELDS
+        out.append({"geo_scope": scope, **dict(zip(fields, map(int, counts)))})
+    return out
 
 
 def metro_rows(city_rows, metros):
     """Sum city-level counts into the priority metros of the demand seed."""
     owner = {key: metro for metro in metros for key in metro.city_keys}
-    totals = {m.slug: dict.fromkeys(FUNNEL_FIELDS, 0) for m in metros}
+    has_optional = any(len(row) - 2 > len(FUNNEL_FIELDS) for row in city_rows)
+    fields = ALL_FUNNEL_FIELDS if has_optional else FUNNEL_FIELDS
+    totals = {m.slug: dict.fromkeys(fields, 0) for m in metros}
     for city_key, state_key, *counts in city_rows:
         metro = owner.get((state_key, city_key))
         if metro is None:
             continue
-        for field, value in zip(FUNNEL_FIELDS, counts):
+        for field, value in zip(fields, counts):
             totals[metro.slug][field] += int(value)
     return [{"slug": m.slug, "name": m.name, "rank": m.rank, **totals[m.slug]}
             for m in sorted(metros, key=lambda m: m.rank)]
@@ -200,6 +211,7 @@ def main(argv=None):
                           "languages": len(record["languages"]),
                           "national_records": national["records"],
                           "visit_ready": national["visit_ready"],
+                          "call_first": national.get("call_first", 0),
                           "visit_ready_coverage": record["visit_ready_coverage"]}))
         return 0
     except Exception as error:

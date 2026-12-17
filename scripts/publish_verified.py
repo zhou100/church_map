@@ -53,6 +53,7 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
+from analytics.scripts.call_first_screen import call_first_enabled_from_env
 from backend.db.lock_retry import with_lock_retry_sync
 from scripts import scope_clear
 
@@ -68,17 +69,17 @@ COLUMNS = {
     "zip_code": "text", "phone": "text", "service_times": "text", "service_languages": "text",
     "kids_program": "text", "website": "text", "facebook_url": "text",
     "latitude": "double precision", "longitude": "double precision",
-    "scope_status": "text", "display_tradition": "text",
+    "scope_status": "text", "display_tradition": "text", "readiness_status": "text",
     "verified_at": "timestamptz", "verified_by": "text",
 }
-CHURCH_FIELDS = ["scope_status", "display_tradition", "address", "city", "state", "zip_code", "phone",
+CHURCH_FIELDS = ["scope_status", "display_tradition", "readiness_status", "address", "city", "state", "zip_code", "phone",
                  "service_times", "service_languages", "kids_program", "website", "facebook_url",
                  "latitude", "longitude"]
-NEW_FIELDS = ["name", "denomination", "address", "city", "state", "zip_code", "phone", "service_times",
+NEW_FIELDS = ["name", "denomination", "readiness_status", "address", "city", "state", "zip_code", "phone", "service_times",
               "service_languages", "kids_program", "website", "facebook_url", "latitude", "longitude"]
 # A written fact -> the mart columns holding where it was stated.
 SOURCES = {"address": "address", "phone": "phone", "service_times": "service", "kids_program": "kids"}
-FACTS = set(CHURCH_FIELDS) - {"scope_status", "display_tradition"}
+FACTS = set(CHURCH_FIELDS) - {"scope_status", "display_tradition", "readiness_status"}
 # --revert also undoes scripts/restore_denomination.py, which logs this column too.
 REVERT_TYPES = COLUMNS | {"extracted_denomination": "text"}
 
@@ -157,14 +158,25 @@ def load_marts(con) -> tuple[list[dict], list[dict]]:
     return churches, new
 
 
-def check_schema(prod) -> None:
+def _has_readiness_column(prod) -> bool:
+    return bool(prod.execute(
+        "select exists (select 1 from information_schema.columns "
+        "where table_schema = 'public' and table_name = 'churches' and column_name = 'readiness_status')"
+    ).fetchone()[0])
+
+
+def check_schema(prod, *, require_readiness: bool | None = None) -> None:
+    if require_readiness is None:
+        require_readiness = call_first_enabled_from_env()
     have = {r[0] for r in prod.execute(
         "select column_name from information_schema.columns where table_schema = 'public' and table_name = 'churches'").fetchall()}
     tables = {r[0] for r in prod.execute(
         "select table_name from information_schema.tables where table_schema = 'public' and table_name in ('church_fact_sources', 'publish_log')").fetchall()}
-    missing = (set(COLUMNS) - have) | ({"church_fact_sources", "publish_log"} - tables)
+    required = set(COLUMNS) if require_readiness else (set(COLUMNS) - {"readiness_status"})
+    missing = (required - have) | ({"church_fact_sources", "publish_log"} - tables)
     if missing:
-        raise SystemExit(f"production is missing {sorted(missing)}: deploy migration 0006 first")
+        migration = "0015" if missing == {"readiness_status"} else "0006"
+        raise SystemExit(f"production is missing {sorted(missing)}: deploy migration {migration} first")
 
 
 # Read completely or not at all: a row RLS hides would be planned as missing.
@@ -213,11 +225,19 @@ def check_visibility(prod) -> None:
                              "security policies before planning (they would be inserted again)")
 
 
-def build_plan(prod, churches: list[dict], new: list[dict]) -> list[dict]:
+def build_plan(prod, churches: list[dict], new: list[dict], *, call_first_enabled: bool | None = None) -> list[dict]:
     """One entry per church to write: kind ('update' / 'insert'), ids, field changes, sources."""
     check_visibility(prod)
+    enabled = call_first_enabled_from_env() if call_first_enabled is None else bool(call_first_enabled)
+    has_readiness = _has_readiness_column(prod)
+    if enabled and not has_readiness:
+        raise SystemExit("production is missing ['readiness_status']: deploy migration 0015 first")
     ids = [c["church_id"] for c in churches]
-    cols = ", ".join(["church_id"] + [f for f in COLUMNS if f not in ("verified_at", "verified_by")])
+    select_fields = [f for f in COLUMNS if f not in ("verified_at", "verified_by")
+                     and (has_readiness or f != "readiness_status")]
+    cols = ", ".join(["church_id"] + select_fields)
+    church_fields = CHURCH_FIELDS if enabled else [f for f in CHURCH_FIELDS if f != "readiness_status"]
+    new_fields = NEW_FIELDS if enabled else [f for f in NEW_FIELDS if f != "readiness_status"]
     with prod.cursor(row_factory=dict_row) as cur:
         current = {r["church_id"]: r for r in cur.execute(
             f"select {cols} from churches where church_id = any(%s)", (ids,)).fetchall()}
@@ -227,13 +247,15 @@ def build_plan(prod, churches: list[dict], new: list[dict]) -> list[dict]:
     for c in churches:
         if c["church_id"] not in current:
             continue  # not in this production database (a different snapshot); nothing to update
-        changes = plan_fields(current[c["church_id"]], c, CHURCH_FIELDS)
+        changes = plan_fields(current[c["church_id"]], c, church_fields)
         if changes:
             plan.append({"kind": "update", "church_id": c["church_id"], "subject": str(c["church_id"]),
                          "changes": changes, "row": c, "current": current[c["church_id"]]})
     for n in new:
+        if not enabled and n.get("readiness_status") == "call_first":
+            continue
         existing = muse.get(n["external_id"])
-        changes = plan_fields(existing, n, NEW_FIELDS)
+        changes = plan_fields(existing, n, new_fields)
         if existing is None:
             if changes:
                 plan.append({"kind": "insert", "church_id": None, "subject": n["external_id"], "changes": changes, "row": n, "current": existing or {}})

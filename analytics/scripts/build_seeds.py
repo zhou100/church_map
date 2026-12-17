@@ -71,6 +71,7 @@ from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E40
 
 allow_dataless_materialization()
 
+from call_first_screen import call_first_screen_flags  # noqa: E402
 from fact_fingerprint import FACT_FIELDS, fact_fingerprint  # noqa: E402
 from validate_returns import NEGATED_PERSONAL_RE, PERSONAL_PHONE_RE, STRICT_TS_RE  # noqa: E402
 from validate_returns import excerpt_supports_service, excerpt_supports_street  # noqa: E402
@@ -250,7 +251,8 @@ RESULT_COLS = [
     "service_languages", "service_source_url", "service_source_type", "kids_program_verbatim",
     "kids_source_url", "kids_source_type", "match_confidence", "duplicate_of_church_id",
     "checked_at", "personal_phone_withheld", "checked_at_reliable", "service_times_unsupported",
-    "address_unsupported", "last_pass", "source_file",
+    "address_unsupported", "call_first_note_blocked", "call_first_pre2023_stale",
+    "last_pass", "source_file",
 ]
 
 # Candidate files in override order; task E rebuilds A/B rows under the same ref.
@@ -276,7 +278,8 @@ CAND_COLS = [
     "service_languages", "service_source_url", "service_source_type", "kids_program_verbatim",
     "kids_source_url", "kids_source_type", "possible_match_church_id", "possible_match_candidate_id",
     "duplicate_of_church_id", "match_confidence", "found_via", "checked_at", "checked_at_reliable",
-    "personal_phone_withheld", "service_times_unsupported", "address_unsupported", "last_pass", "source_file",
+    "personal_phone_withheld", "service_times_unsupported", "address_unsupported",
+    "call_first_note_blocked", "call_first_pre2023_stale", "last_pass", "source_file",
 ]
 
 # Duplicates we established that Muse did not mark (plan §6: B outcome, CN outcome).
@@ -790,6 +793,7 @@ def sanitize(r: dict, fname: str = "", bulk: frozenset = frozenset()) -> dict:
     wl = (r.get("address_is_worship_location") or "").strip().lower()
     r["address_is_worship_location"] = {"true": "yes", "false": "no"}.get(wl, wl)  # agent wrote True/False
     r["service_languages"] = normalize_languages(r.get("service_languages", ""))
+    r.update(call_first_screen_flags(r))
     return r
 
 

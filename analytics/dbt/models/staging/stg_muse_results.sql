@@ -35,6 +35,8 @@ select
     personal_phone_withheld,
     checked_at,
     checked_at_reliable,
+    coalesce(call_first_note_blocked, false)                 as call_first_note_blocked,
+    coalesce(call_first_pre2023_stale, false)                as call_first_pre2023_stale,
     last_pass,
     source_file
 from {{ ref('muse_results') }}

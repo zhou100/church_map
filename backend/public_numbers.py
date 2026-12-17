@@ -29,6 +29,7 @@ MAX_BYTES = 256 * 1024
 
 FUNNEL_FIELDS = ("records", "in_scope", "verified_active", "verified_address",
                  "coords_ok", "visit_ready")
+OPTIONAL_FUNNEL_FIELDS = ("call_first",)
 LANGUAGE_FIELDS = ("congregations", "active", "with_shown_service_times", "ready")
 ORIGINS = ("directory", "new_congregation")
 TOP_KEYS = {"schema", "run_id", "revision", "as_of_date", "snapshot_taken_at",
@@ -99,8 +100,10 @@ def validate(record: Any) -> dict:
     if not isinstance(funnel, list) or not funnel:
         _fail("invalid_funnel")
     scopes = set()
+    funnel_required = {"geo_scope", *FUNNEL_FIELDS}
+    funnel_allowed = funnel_required | set(OPTIONAL_FUNNEL_FIELDS)
     for row in funnel:
-        if not isinstance(row, dict) or set(row) != {"geo_scope", *FUNNEL_FIELDS}:
+        if not isinstance(row, dict) or not (funnel_required <= set(row) <= funnel_allowed):
             _fail("invalid_funnel")
         if not isinstance(row["geo_scope"], str) or not _SCOPE.match(row["geo_scope"]):
             _fail("invalid_funnel")
@@ -108,6 +111,9 @@ def validate(record: Any) -> dict:
             _fail("duplicate_scope")
         scopes.add(row["geo_scope"])
         _counts(row, FUNNEL_FIELDS)
+        for opt in OPTIONAL_FUNNEL_FIELDS:
+            if opt in row:
+                _counts(row, (opt,))
     if "national" not in scopes:
         _fail("missing_national")
 
@@ -115,8 +121,10 @@ def validate(record: Any) -> dict:
     if not isinstance(metros, list):
         _fail("invalid_metros")
     slugs = set()
+    metro_required = {"slug", "name", "rank", *FUNNEL_FIELDS}
+    metro_allowed = metro_required | set(OPTIONAL_FUNNEL_FIELDS)
     for row in metros:
-        if not isinstance(row, dict) or set(row) != {"slug", "name", "rank", *FUNNEL_FIELDS}:
+        if not isinstance(row, dict) or not (metro_required <= set(row) <= metro_allowed):
             _fail("invalid_metros")
         if not isinstance(row["slug"], str) or not _SLUG.match(row["slug"]) or row["slug"] in slugs:
             _fail("invalid_metros")
@@ -126,6 +134,9 @@ def validate(record: Any) -> dict:
         if type(row["rank"]) is not int or row["rank"] <= 0:
             _fail("invalid_metros")
         _counts(row, FUNNEL_FIELDS)
+        for opt in OPTIONAL_FUNNEL_FIELDS:
+            if opt in row:
+                _counts(row, (opt,))
 
     languages = record["languages"]
     if not isinstance(languages, list):

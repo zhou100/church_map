@@ -16,37 +16,41 @@ with manifest as (
 r as (
     select
         'national'::text as geo_scope,
-        source,
-        in_muse,
-        is_in_scope,
-        scope_status,
-        has_street_text,
-        has_house_number,
-        has_routable_directory_address,
-        coords_ok,
-        in_repeated_cluster,
-        verified_active,
-        address_displayable,
-        kids_displayable,
-        visit_ready
-    from {{ ref('int_location_readiness') }}
+        x.source,
+        x.in_muse,
+        x.is_in_scope,
+        x.scope_status,
+        x.has_street_text,
+        x.has_house_number,
+        x.has_routable_directory_address,
+        x.coords_ok,
+        x.in_repeated_cluster,
+        x.verified_active,
+        x.address_displayable,
+        x.kids_displayable,
+        x.visit_ready,
+        coalesce(cf.call_first, false) as call_first
+    from {{ ref('int_location_readiness') }} x
+    left join {{ ref('int_call_first_readiness') }} cf using (church_id)
     union all
     select
         'national'::text as geo_scope,
-        source,
-        in_muse,
-        is_in_scope,
-        scope_status,
-        street_text is not null as has_street_text,
-        has_house_number,
-        has_routable_directory_address,
-        coords_ok,
+        p.source,
+        p.in_muse,
+        p.is_in_scope,
+        p.scope_status,
+        p.street_text is not null as has_street_text,
+        p.has_house_number,
+        p.has_routable_directory_address,
+        p.coords_ok,
         false as in_repeated_cluster,
-        verified_active,
-        address_displayable,
-        kids_displayable,
-        visit_ready
-    from {{ ref('int_published_candidate_readiness') }}
+        p.verified_active,
+        p.address_displayable,
+        p.kids_displayable,
+        p.visit_ready,
+        coalesce(cf.call_first, false) as call_first
+    from {{ ref('int_published_candidate_readiness') }} p
+    left join {{ ref('int_published_call_first_readiness') }} cf using (church_id)
     union all
     select
         m.geo_scope,
@@ -62,8 +66,10 @@ r as (
         x.verified_active,
         x.address_displayable,
         x.kids_displayable,
-        x.visit_ready
+        x.visit_ready,
+        coalesce(cf.call_first, false) as call_first
     from {{ ref('int_location_readiness') }} x
+    left join {{ ref('int_call_first_readiness') }} cf using (church_id)
     join manifest m using (church_id)
 ),
 meta as (
@@ -86,6 +92,7 @@ select
     count(*) filter (where address_displayable)                 as verified_address,
     count(*) filter (where kids_displayable)                    as kids_program_shown,
     count(*) filter (where visit_ready)                         as visit_ready,
+    count(*) filter (where call_first)                          as call_first,
     '{{ var("visit_ready_coverage") }}'::text                   as visit_ready_coverage,
     meta.snapshot_source,
     meta.snapshot_taken_at,

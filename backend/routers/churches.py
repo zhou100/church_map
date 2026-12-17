@@ -97,6 +97,7 @@ def _row_to_church(row: dict, *, include_dims: bool = False) -> dict:
         "service_languages": _split_languages(row.get("service_languages")),
         "display_tradition": row.get("display_tradition") or None,
         "scope_status": row.get("scope_status") or None,
+        "readiness_status": row.get("readiness_status") or None,
         "verified_at": _iso(row.get("verified_at")),
         # Set by scoped listings: the church has a published (checked) service
         # time and address, the #155 tie-break inside a distance band.
@@ -265,6 +266,7 @@ def _row_to_prerender_church(row: dict) -> dict:
         "denomination": row.get("denomination"),
         "extracted_denomination": row.get("extracted_denomination"),
         "scope_status": row.get("scope_status") or None,
+        "readiness_status": row.get("readiness_status") or None,
         "website": row.get("website") or None,
         "phone": row.get("phone") or None,
         "website_summary": row.get("website_summary") or None,
@@ -285,6 +287,7 @@ async def list_churches(
     language: str = "",
     worship_style: str = "",
     stance: str = "",
+    visit_ready: bool = False,
     sort: str = "",
     lat: Annotated[float | None, Query(ge=-90, le=90)] = None,
     lon: Annotated[float | None, Query(ge=-180, le=180)] = None,
@@ -406,7 +409,12 @@ async def list_churches(
             detail="auto_radius needs sort nearest, for_you or starting_point",
         )
 
-    filters = {"language": language, "worship_style": worship_style, "stance": stance}
+    filters = {
+        "language": language,
+        "worship_style": worship_style,
+        "stance": stance,
+        "visit_ready": visit_ready,
+    }
     async with pool.acquire() as con:
         repo = ChurchRepository(con)
         scope_meta = None

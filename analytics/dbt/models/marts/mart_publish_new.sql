@@ -26,9 +26,11 @@ select
     case when n.display_kids_program is not null then c.kids_source_type end as kids_source_type,
     n.verified_website                                               as website,
     n.facebook_page_url                                              as facebook_url,
-    c.status_source_url,
-    c.status_source_type,
+    cf.readiness_status,
+    case when n.map_ready then c.status_source_url end               as status_source_url,
+    case when n.map_ready then c.status_source_type end              as status_source_type,
     c.checked_at
 from {{ ref('mart_new_congregations') }} n
 join {{ ref('stg_muse_candidates') }} c using (candidate_id)
-where n.map_ready
+left join {{ ref('int_call_first_candidates') }} cf using (candidate_id)
+where n.map_ready or coalesce(cf.call_first_map_ready, false)

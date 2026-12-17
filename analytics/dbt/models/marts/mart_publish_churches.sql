@@ -19,11 +19,15 @@ m as (
 r as (
     select church_id, pin_check from {{ ref('int_location_readiness') }}
 ),
+cf as (
+    select church_id, readiness_status from {{ ref('int_call_first_readiness') }}
+),
 facts as (
     select
         d.church_id,
         nullif(d.scope_status, 'in_scope')                                  as scope_status,
         d.display_tradition,
+        cf.readiness_status,
         d.scope_status in ('in_scope', 'in_scope_labeled')                  as in_scope,
         d.display_street_address                                            as address,
         d.display_city                                                      as city,
@@ -51,9 +55,11 @@ facts as (
     from d
     left join m using (church_id)
     left join r using (church_id)
+    left join cf using (church_id)
 )
 select
     church_id, scope_status, display_tradition,
+    case when in_scope then readiness_status end     as readiness_status,
     case when in_scope then address end              as address,
     case when in_scope and address is not null then city end   as city,
     case when in_scope and address is not null then state end  as state,
@@ -79,3 +85,4 @@ from facts
 where scope_status is not null
    or (in_scope and coalesce(address, phone, service_times, kids_program, website, facebook_url) is not null)
    or (in_scope and latitude is not null)
+   or (in_scope and readiness_status is not null)

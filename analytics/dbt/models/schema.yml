@@ -188,6 +188,40 @@ models:
           - accepted_values:
               values: ['california_only', 'national']
 
+  - name: int_call_first_readiness
+    description: >
+      One row per directory church; Proposal 3 ("call first") status, strictly
+      separate from visit_ready and gated by var enable_call_first (off by default).
+    columns:
+      - name: church_id
+        tests: [unique, not_null]
+      - name: readiness_status
+        tests:
+          - accepted_values:
+              values: ['visit_ready', 'call_first']
+
+  - name: int_call_first_candidates
+    description: >
+      One row per candidate congregation; Proposal 3 ("call first") status,
+      strictly separate from map_ready and gated by var enable_call_first (off by default).
+    columns:
+      - name: candidate_id
+        tests: [unique, not_null]
+      - name: readiness_status
+        tests:
+          - accepted_values:
+              values: ['visit_ready', 'call_first']
+
+  - name: int_published_call_first_readiness
+    description: >
+      One row per published Muse congregation; Proposal 3 ("call first") status,
+      strictly separate from visit_ready and gated by var enable_call_first (off by default).
+    columns:
+      - name: church_id
+        tests: [unique, not_null]
+      - name: candidate_id
+        tests: [unique, not_null]
+
   - name: dim_church
     description: One row per church with display-ready, rule-filtered attributes.
     columns:

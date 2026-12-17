@@ -213,8 +213,12 @@ def check_production(prod, run: dict, approved: list[dict]) -> tuple[list[dict],
     """Entries still to write, and how many this run already wrote."""
     publisher.check_schema(prod)
     publisher.check_visibility(prod)
+    has_readiness = publisher._has_readiness_column(prod)
     cols = ", ".join(["church_id", "source", "external_id"]
-                     + [f for f in publisher.COLUMNS if f not in ("verified_at", "verified_by")])
+                     + [f for f in publisher.COLUMNS if f not in ("verified_at", "verified_by")
+                        and (has_readiness or f != "readiness_status")])
+    church_fields = publisher.CHURCH_FIELDS if has_readiness else [f for f in publisher.CHURCH_FIELDS if f != "readiness_status"]
+    new_fields = publisher.NEW_FIELDS if has_readiness else [f for f in publisher.NEW_FIELDS if f != "readiness_status"]
     with prod.cursor() as cur:
         logs = cur.execute("select id, action, run_id from publish_log order by id").fetchall()
         reviewed = {r["id"]: r["action"] for r in run["publish_log"]}
@@ -241,7 +245,7 @@ def check_production(prod, run: dict, approved: list[dict]) -> tuple[list[dict],
                     done += 1
                     continue
                 raise SystemExit(f"{subject} is already published by another run")
-            if publisher.plan_fields(None, row, publisher.NEW_FIELDS) != entry["changes"]:
+            if publisher.plan_fields(None, row, new_fields) != entry["changes"]:
                 raise SystemExit(f"{subject}: the publisher would write different fields today")
             todo.append(entry)
             continue
@@ -251,7 +255,7 @@ def check_production(prod, run: dict, approved: list[dict]) -> tuple[list[dict],
         is_muse = now["source"] == "muse"
         if is_muse != (subject != str(entry["church_id"])) or (is_muse and now["external_id"] != subject):
             raise SystemExit(f"{subject}: production row is not the reviewed church")
-        planned = publisher.plan_fields(now, row, publisher.NEW_FIELDS if is_muse else publisher.CHURCH_FIELDS)
+        planned = publisher.plan_fields(now, row, new_fields if is_muse else church_fields)
         if planned == entry["changes"]:
             todo.append({**entry, "current": now})
         elif not planned and ("update", entry["church_id"]) in written:

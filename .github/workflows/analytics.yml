@@ -63,6 +63,8 @@ jobs:
       R2_PRIVATE_CONFIRMED: ${{ vars.R2_PRIVATE_CONFIRMED }}
       # Coverage switch (#145; owner decision 2026-12-16: national by default).
       VISIT_READY_COVERAGE: ${{ vars.VISIT_READY_COVERAGE || 'national' }}
+      # Proposal 3 ("call first") toggle: OFF by default until review passes.
+      CALL_FIRST_ENABLED: ${{ vars.CALL_FIRST_ENABLED || 'false' }}
     steps:
       - name: Require secrets and variables
         env:
