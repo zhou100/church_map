@@ -801,13 +801,14 @@ unit_tests:
         - {church_id: 105, is_in_scope: true, visit_ready: false}
         - {church_id: 106, is_in_scope: false, visit_ready: false}
 
-  - name: pin_correction_up_to_5km_is_visit_ready_and_guards_still_hold
+  - name: pin_correction_safe_does_not_make_far_pin_visit_ready
     description: >
-      Proposal 2: a usable Census pin up to 5 km away in the same city, with an
-      Exact match and high/medium confidence and no conflict/closure, makes a
-      directory church visit-ready; moves over 5 km, different cities, Non_Exact,
-      low confidence, conflict notes and missing pin proofs stay held. The 1 km
-      rule is evaluated on the corrected pin (distance 0 after the move).
+      Proposal 2 records a safe Census pin correction (<= 5 km, same city, Exact,
+      high/medium confidence, no conflict/closure notes) for publishing, but a
+      pin more than 1,000 m off is still not visit-ready until the corrected pin
+      is in production and the next snapshot. Moves over 5 km, different cities,
+      Non_Exact, low confidence, conflict notes and missing pin proofs also stay
+      not safe and not visit-ready.
     model: int_location_readiness
     overrides:
       vars:
@@ -894,15 +895,15 @@ unit_tests:
           - {subject_type: church, subject_id: '9', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 5000.0, match_type: Exact}
     expect:
       rows:
-        - {church_id: 1, pin_correction_safe: true, visit_ready: true}
+        - {church_id: 1, pin_correction_safe: true, visit_ready: false}
         - {church_id: 2, pin_correction_safe: false, visit_ready: false}
         - {church_id: 3, pin_correction_safe: false, visit_ready: false}
         - {church_id: 4, pin_correction_safe: false, visit_ready: false}
         - {church_id: 5, pin_correction_safe: false, visit_ready: false}
         - {church_id: 6, pin_correction_safe: false, visit_ready: false}
-        - {church_id: 7, pin_correction_safe: true, visit_ready: true}
-        - {church_id: 8, pin_correction_safe: true, visit_ready: true}
-        - {church_id: 9, pin_correction_safe: true, visit_ready: true}
+        - {church_id: 7, pin_correction_safe: true, visit_ready: false}
+        - {church_id: 8, pin_correction_safe: true, visit_ready: false}
+        - {church_id: 9, pin_correction_safe: true, visit_ready: false}
 
   - name: name_only_website_is_accepted_only_after_live_verification
     description: >
@@ -1010,3 +1011,32 @@ unit_tests:
         - {candidate_id: C-2, website_verified: false, profile_ready: false, map_ready: false}
         - {candidate_id: C-3, website_verified: true, profile_ready: true, map_ready: true}
         - {candidate_id: C-4, website_verified: false, profile_ready: false, map_ready: false}
+
+  - name: publish_pin_guard_keeps_verified_building_pin_within_1km
+    description: >
+      Proposal 2 pin emission: when Muse checked the pin (pin_check='matches')
+      and the Census point is 1,000 m or less away, mart_publish_churches leaves
+      the building pin alone (no latitude/longitude). A matches row more than
+      1,000 m away and a pin_check='off' row still emit the usable Census pin.
+    model: mart_publish_churches
+    given:
+      - input: ref('dim_church')
+        rows:
+          - {church_id: 1, scope_status: in_scope, display_tradition: null, display_street_address: 1 Main St, display_zip: '94000', address_source_type: own_site, proposed_pin_usable: true, proposed_pin_moves_m: 600.0, proposed_latitude: 45.0, proposed_longitude: -122.0, muse_checked_at: '2026-11-01T00:00:00Z'}
+          - {church_id: 2, scope_status: in_scope, display_tradition: null, display_street_address: 2 Main St, display_zip: '94000', address_source_type: own_site, proposed_pin_usable: true, proposed_pin_moves_m: 2500.0, proposed_latitude: 45.1, proposed_longitude: -122.1, muse_checked_at: '2026-11-01T00:00:00Z'}
+          - {church_id: 3, scope_status: in_scope, display_tradition: null, display_street_address: 3 Main St, display_zip: '94000', address_source_type: own_site, proposed_pin_usable: true, proposed_pin_moves_m: 600.0, proposed_latitude: 45.2, proposed_longitude: -122.2, muse_checked_at: '2026-11-01T00:00:00Z'}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1}
+          - {church_id: 2}
+          - {church_id: 3}
+      - input: ref('int_location_readiness')
+        rows:
+          - {church_id: 1, pin_check: matches}
+          - {church_id: 2, pin_check: matches}
+          - {church_id: 3, pin_check: 'off'}
+    expect:
+      rows:
+        - {church_id: 1, latitude: null, longitude: null}
+        - {church_id: 2, latitude: 45.1, longitude: -122.1}
+        - {church_id: 3, latitude: 45.2, longitude: -122.2}

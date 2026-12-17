@@ -55,12 +55,18 @@ facts as (
         d.pin_correction_safe,
         r.pin_check,
         d.facebook_page_url                                                 as facebook_url,
-        -- Proposal 2: emit every usable Census pin more than 50 m away. The publish
-        -- gate auto-approves the guarded <= 5 km same-city Exact corrections and
-        -- holds larger moves for review.
+        -- Proposal 2: emit every usable Census pin more than 50 m away, except
+        -- when Muse checked the pin and the move is <= 1,000 m (a building pin
+        -- can be better than the Census street interpolation). The publish gate
+        -- auto-approves guarded <= 5 km same-city Exact corrections and holds
+        -- larger moves for review.
         case when d.proposed_pin_usable and coalesce(d.proposed_pin_moves_m, 0) > 50
+                  and not (coalesce(r.pin_check, '') = 'matches'
+                           and coalesce(d.proposed_pin_moves_m, 0) <= 1000)
              then d.proposed_latitude end                                   as latitude,
         case when d.proposed_pin_usable and coalesce(d.proposed_pin_moves_m, 0) > 50
+                  and not (coalesce(r.pin_check, '') = 'matches'
+                           and coalesce(d.proposed_pin_moves_m, 0) <= 1000)
              then d.proposed_longitude end                                  as longitude,
         d.muse_checked_at                                                   as checked_at
     from d

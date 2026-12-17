@@ -96,8 +96,8 @@ joined as (
             and pin.distance_from_current_pin_m <= 5000
             and coalesce(pin.match_type, '') = 'Exact'
             and coalesce(m.match_confidence, '') in ('high', 'medium')
-            and (c.city is null or m.city is null
-                 or lower(btrim(c.city)) = lower(btrim(m.city)))
+            and c.city is not null and m.city is not null
+            and lower(btrim(c.city)) = lower(btrim(m.city))
             and not coalesce(m.notes_conflict, false)                 as pin_correction_safe,
         m.address_is_worship_location,
         coalesce(m.fb_last_post_date >= a.as_of_date - 365, false)    as fb_page_fresh,
@@ -161,9 +161,11 @@ select
         -- still withheld, so a far-away pin is never offered for a visit.
         and (coalesce(pin_check, 'unknown') <> 'off' or coalesce(proposed_pin_usable, false))
         -- A usable Census pin more than 1,000 m away means the directory pin is
-        -- too far from the verified worship location to offer for a visit, unless
-        -- Proposal 2 accepted the correction (then the pin is at that location).
-        and (coalesce(proposed_pin_moves_m, 0) <= 1000 or pin_correction_safe)
+        -- too far from the verified worship location to offer for a visit. An
+        -- accepted correction is published through the gate; the church becomes
+        -- visit-ready only after the corrected pin is in production and the next
+        -- snapshot, when the move is no longer > 1,000 m.
+        and coalesce(proposed_pin_moves_m, 0) <= 1000
         and (website_verified or (fb_page_linkable and fb_page_fresh) or phone_displayable)
                                                                       as visit_ready
 from rules

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Ingest Muse return files: validate -> re-check sources -> rebuild seeds -> dbt build.
+# Ingest Muse return files: validate -> re-check sources -> rebuild seeds ->
+# probe name-only websites (optional) -> rebuild seeds -> dbt build.
 #
 #   analytics/scripts/muse_intake.sh results_C.csv new_candidates_C.csv [--received-at 2026-10-21T18:00:00Z]
 #
@@ -18,7 +19,7 @@ while (($#)); do
 done
 ((${#files[@]})) || { echo "usage: $0 <return file>... [--received-at UTC]"; exit 2; }
 
-echo "== 1/4 validate"
+echo "== 1/6 validate"
 for f in "${files[@]}"; do
     name=$(basename "$f" .csv)
     case "$name" in
@@ -33,13 +34,40 @@ for f in "${files[@]}"; do
         || { echo "Validator errors in $f: send them back to Muse before ingesting."; exit 1; }
 done
 
-echo "== 2/4 re-check cited sources (network, polite; takes a few minutes)"
+echo "== 2/6 re-check cited sources (network, polite; takes a few minutes)"
 analytics/.venv/bin/python analytics/scripts/recheck_sources.py "${files[@]}"
 
-echo "== 3/4 rebuild seeds"
+echo "== 3/6 rebuild seeds"
 python3 analytics/scripts/build_seeds.py
 
-echo "== 4/4 dbt build"
+echo "== 4/6 probe name-only websites (optional, time-limited; never stops intake)"
+PROBE_TIMEOUT_S="${CHURCHMAP_WEBSITE_PROBE_TIMEOUT:-600}"
+if [[ ! $PROBE_TIMEOUT_S =~ ^[1-9][0-9]*$ ]]; then
+    PROBE_TIMEOUT_S=600
+fi
+probe_rc=0
+analytics/.venv/bin/python analytics/scripts/probe_websites.py &
+probe_pid=$!
+probe_seconds=0
+while kill -0 "$probe_pid" 2>/dev/null && (( probe_seconds < PROBE_TIMEOUT_S )); do
+    sleep 5
+    probe_seconds=$((probe_seconds + 5))
+done
+if kill -0 "$probe_pid" 2>/dev/null; then
+    kill "$probe_pid" 2>/dev/null || true
+    wait "$probe_pid" 2>/dev/null || probe_rc=$?
+    echo "  website probe exceeded ${PROBE_TIMEOUT_S}s; continuing with existing verifications"
+else
+    wait "$probe_pid" || probe_rc=$?
+    if (( probe_rc != 0 )); then
+        echo "  website probe failed (rc=${probe_rc}); continuing with existing verifications"
+    fi
+fi
+
+echo "== 5/6 rebuild seeds with website probes"
+python3 analytics/scripts/build_seeds.py
+
+echo "== 6/6 dbt build"
 pg_isready -h localhost -p 5433 -q || /usr/lib/postgresql/14/bin/pg_ctl -D analytics/.pgdata \
     -o "-p 5433 -k $PWD/analytics/.pgdata -c listen_addresses=localhost" -l analytics/.pgdata/server.log start
 until pg_isready -h localhost -p 5433 -q; do :; done

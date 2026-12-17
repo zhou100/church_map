@@ -337,14 +337,62 @@ def test_house_number_completion_is_safe_only_on_the_same_street():
         assert 'replace' in gate([p])['rows'][0]['reasons'], why
 
 
+def test_house_number_completion_rejects_contradicting_directions_or_street_types():
+    for old, new, why in [
+        ('N Main St', '123 S Main St', 'direction contradiction'),
+        ('North Main Street', '123 South Main Street', 'full direction contradiction'),
+        ('N Main St', '123 N Main Ave', 'street type contradiction'),
+        ('Main St', '123 Main Ave', 'street type contradiction'),
+    ]:
+        p = update_entry()
+        p['changes'] = [('address', 'replace', old, new)]
+        assert 'replace' in gate([p])['rows'][0]['reasons'], why
+    for old, new, why in [
+        ('N Main St', '123 N Main Street', 'same normalized direction/type'),
+        ('N Main St', '123 Main St', 'direction missing on new side'),
+        ('Main St', '123 N Main St', 'direction missing on old side'),
+        ('Main', '123 Main St', 'street type missing on old side'),
+        ('N Main', '123 Main St', 'type missing on new side'),
+    ]:
+        p = update_entry()
+        p['changes'] = [('address', 'replace', old, new)]
+        assert gate([p])['rows'][0]['decision'] == 'auto', why
+
+
+def test_missing_replacement_evidence_fails_closed():
+    p = update_entry()
+    p['changes'] = [('website', 'replace', 'https://old.example/', 'https://new.example/')]
+    assert 'replace' in gate([p])['rows'][0]['reasons']
+    p = update_entry(website_verified=False, url_evidence='address_matches')
+    p['changes'] = [('website', 'replace', 'https://old.example/', 'https://new.example/')]
+    assert 'replace' in gate([p])['rows'][0]['reasons']
+    p = update_entry(website_verified=None, url_evidence='')
+    p['changes'] = [('website', 'replace', 'https://old.example/', 'https://new.example/')]
+    assert 'replace' in gate([p])['rows'][0]['reasons']
+    # P2: either city missing is not "same city".
+    for row, current_city in (
+            ({'city': ''}, ''),
+            ({'city': 'Springfield', 'directory_city': '', 'muse_city': ''}, ''),
+            ({'city': '', 'directory_city': 'Springfield', 'muse_city': ''}, 'Springfield')):
+        p = update_entry(match_confidence='high', match_type='Exact', **row)
+        p['current'] = {'latitude': 0, 'longitude': 0, 'city': current_city}
+        d = lat_for_meters(2500)
+        p['changes'] = [('latitude', 'replace', 0, d), ('longitude', 'replace', 0, 0)]
+        result = gate([p])['rows'][0]
+        assert result['decision'] == 'pending' and 'coordinate_move_gt_50m' in result['reasons'], (row, current_city)
+
+
 def test_phone_and_website_replacements_need_own_site_verification_and_url_hygiene():
     p = update_entry(phone_source_type='own_site')
     p['changes'] = [('phone', 'replace', '650-555-0100', '650-555-0199')]
     assert gate([p])['rows'][0]['decision'] == 'auto'
-    for source in ('denomination', 'other', 'fb_page', ''):
+    for source in ('denomination', 'other', 'fb_page', '', None):
         p = update_entry(phone_source_type=source)
         p['changes'] = [('phone', 'replace', '650-555-0100', '650-555-0199')]
         assert 'replace' in gate([p])['rows'][0]['reasons'], source
+    p = update_entry()
+    p['changes'] = [('phone', 'replace', '650-555-0100', '650-555-0199')]
+    assert 'replace' in gate([p])['rows'][0]['reasons']
 
     p = update_entry(website_verified=True, url_evidence='address_matches')
     p['changes'] = [('website', 'replace', 'https://church.example/contact', 'https://church.example/visit')]

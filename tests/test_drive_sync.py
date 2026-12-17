@@ -468,6 +468,52 @@ def test_a_successful_rebuild_records_the_output_it_read(tmp_path, monkeypatch):
     assert ds.rebuild() == "" and ds.built_marker().read_text().strip() == f"{ds.sha256(out)}|unbound"
 
 
+def test_rebuild_runs_website_probe_between_seed_builds_and_survives_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(ds, "ROOT", tmp_path)
+    exports = tmp_path / "analytics/exports"
+    exports.mkdir(parents=True)
+    script = tmp_path / "analytics/scripts/probe_websites.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("")
+    commands = []
+    ok = type("P", (), dict(returncode=0))()
+    bad = type("P", (), dict(returncode=1))()
+
+    def run(cmd, **kw):
+        cmd = [str(c) for c in cmd]
+        commands.append((cmd, kw))
+        if any(c.endswith("probe_websites.py") for c in cmd):
+            return bad
+        return ok
+
+    monkeypatch.setattr(ds.subprocess, "run", run)
+    assert ds.rebuild() == ""
+    def label(cmd):
+        if any(str(c).endswith("probe_websites.py") for c in cmd):
+            return "probe"
+        if any(str(c).endswith("build_seeds.py") for c in cmd):
+            return "seeds"
+        if any(str(c).endswith("dbt") for c in cmd):
+            return "dbt"
+        if any(str(c).endswith("dedup_review.py") for c in cmd):
+            return "dedup"
+        return "other"
+    names = [label(cmd) for cmd, _ in commands]
+    assert names == ["seeds", "probe", "seeds", "dbt", "dedup"]
+    probe_call = next(kw for cmd, kw in commands if label(cmd) == "probe")
+    assert probe_call.get("timeout", 0) > 0
+
+    commands.clear()
+    def timeout(cmd, **kw):
+        commands.append(([str(c) for c in cmd], kw))
+        if any(str(c).endswith("probe_websites.py") for c in cmd):
+            raise ds.subprocess.TimeoutExpired(cmd, kw.get("timeout", 1))
+        return ok
+    monkeypatch.setattr(ds.subprocess, "run", timeout)
+    assert ds.rebuild() == ""
+    assert [label(cmd) for cmd, _ in commands] == ["seeds", "probe", "seeds", "dbt", "dedup"]
+
+
 def test_a_receipt_fixed_after_a_build_without_binding_rebuilds_with_the_same_output(tmp_path, monkeypatch):
     # Review of 0b692bf: the output was replaced but the interrupted write left the old
     # receipt. The next build finds no binding (no pins) and marks the output built. A
@@ -784,8 +830,8 @@ def test_an_interrupted_publication_then_a_delivery_still_ends_with_the_pins(que
     args = type("A", (), dict(again=[], no_recheck=True, no_build=False, no_geocode=False))
     assert ds.cmd_pull(args) == 0
     assert ds.load_status()["WP-0001"]["state"] == "ingested"
-    assert seed_builds == [0, 1]  # the package's build had no binding; the receipt repair rebuilt with the pin
-    assert ds.cmd_pull(args) == 0 and seed_builds == [0, 1]  # nothing changed since: no rebuild
+    assert seed_builds == [0, 0, 1, 1]  # two seed builds per rebuild (probe applies website verifications)
+    assert ds.cmd_pull(args) == 0 and seed_builds == [0, 0, 1, 1]  # nothing changed since: no rebuild
 
 
 # --- v3.9 D12: discovery packages report their sources, not the old directory sweep ----

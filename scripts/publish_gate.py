@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from scripts import scope_clear
 from scripts.publish_verified import COLUMNS, _blank
-from muse_handoff.validate_returns import notes_have_conflict
+from muse_handoff.validate_returns import STREET_SUFFIX, notes_have_conflict
 from muse_handoff.dataless_io import allow_dataless_materialization
 
 allow_dataless_materialization()
@@ -86,28 +86,51 @@ def _notes_conflict(row: dict) -> bool:
     return notes_have_conflict(str(row.get('notes') or ''))
 
 
-def _street_core(value) -> tuple[str, ...]:
-    """Street-name words ignoring house number, direction words and suffix."""
+_DIRECTION_WORDS = {
+    'north': 'n', 'n': 'n', 'south': 's', 's': 's', 'east': 'e', 'e': 'e', 'west': 'w', 'w': 'w',
+    'northeast': 'ne', 'ne': 'ne', 'northwest': 'nw', 'nw': 'nw',
+    'southeast': 'se', 'se': 'se', 'southwest': 'sw', 'sw': 'sw',
+}
+
+
+def _street_parts(value, drop_house: bool = False):
+    """(directions, street types, name words) for one street string.
+
+    Direction words and street types are kept separately so a house-number
+    completion can require that present words on both sides do not contradict
+    each other, while a word missing on one side is allowed.
+    """
     tokens = re.findall(r"[a-z0-9]+", str(value or '').casefold())
-    if tokens and re.fullmatch(r"\d+[a-z]?", tokens[0]):
+    if drop_house and tokens and re.fullmatch(r"\d+[a-z]?", tokens[0]):
         tokens = tokens[1:]
-    drop = {'n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'north', 'south', 'east', 'west',
-            'street', 'st', 'avenue', 'ave', 'av', 'boulevard', 'blvd', 'drive', 'dr', 'road', 'rd',
-            'lane', 'ln', 'court', 'ct', 'way', 'place', 'pl', 'circle', 'cir', 'highway', 'hwy',
-            'parkway', 'pkwy', 'terrace', 'ter', 'plaza', 'plz', 'square', 'sq', 'alley', 'aly',
-            'expressway', 'expy', 'center', 'ctr', 'real'}
-    core = tuple(t for t in tokens if t not in drop)
-    return core or tuple(tokens)
+    directions, types, core = [], [], []
+    for token in tokens:
+        if token in _DIRECTION_WORDS:
+            directions.append(_DIRECTION_WORDS[token])
+        elif token in STREET_SUFFIX:
+            types.append(STREET_SUFFIX[token])
+        else:
+            core.append(token)
+    return tuple(directions), tuple(types), tuple(core)
 
 
 def _house_number_completion(old, new) -> bool:
-    """P1: address replace is only a house number added to the same street."""
+    """P1: address replace is only a house number added to the same street.
+
+    Present directions and street types on both sides must agree; a missing
+    direction or type on one side is allowed ("Main" -> "123 Main St").
+    """
     if not re.match(r"^\s*\d+[a-z]?\s+\S", str(new or ''), re.I):
         return False
     if re.match(r"^\s*\d", str(old or '')):
         return False
-    old_core, new_core = _street_core(old), _street_core(new)
-    return bool(old_core) and old_core == new_core
+    old_dirs, old_types, old_core = _street_parts(old)
+    new_dirs, new_types, new_core = _street_parts(new, drop_house=True)
+    if old_dirs and new_dirs and old_dirs != new_dirs:
+        return False
+    if old_types and new_types and old_types != new_types:
+        return False
+    return bool(old_core or old_types or old_dirs) and old_core == new_core
 
 
 def _url_parts(url):
@@ -142,14 +165,12 @@ def _website_replace_safe(old, new) -> bool:
 def _website_verified(row: dict) -> bool:
     if 'website_verified' in row and row.get('website_verified') is not None:
         return _truthy(row.get('website_verified'))
-    if 'url_evidence' not in row:
-        return True  # minimal fixture; the mart always carries URL evidence
     evidence = normalized(row.get('url_evidence'))
     return evidence not in {'', 'name_only'}
 
 
 def _same_city(p: dict) -> bool:
-    """P2: directory city and Muse city must agree when both are known."""
+    """P2: directory city and Muse city must both be known and agree."""
     row, current = p['row'], p.get('current') or {}
     directory_city = row.get('directory_city')
     muse_city = row.get('muse_city')
@@ -158,7 +179,7 @@ def _same_city(p: dict) -> bool:
     if _blank(muse_city):
         muse_city = row.get('city')
     if _blank(directory_city) or _blank(muse_city):
-        return True  # no evidence of a different city
+        return False  # missing evidence fails closed
     return normalized(directory_city) == normalized(muse_city)
 
 
@@ -200,8 +221,6 @@ def _safe_replace_field(p: dict, field: str, old, new, changes, pin_safe: bool) 
         moves = _number(row.get('proposed_pin_moves_m'))
         return (_truthy(row.get('proposed_pin_usable')) and moves is not None and moves <= 500)
     if field == 'phone':
-        if 'phone_source_type' not in row:
-            return True  # minimal fixture; the mart always carries the source type
         return normalized(row.get('phone_source_type')) == 'own_site'
     if field == 'website':
         return _website_verified(row) and _website_replace_safe(old, new)
