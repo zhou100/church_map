@@ -30,6 +30,7 @@ allow_dataless_materialization()
 
 OPEN_STATES = ("queued", "started", "needs_fix")
 ALL_STATES = OPEN_STATES + ("delivered", "pending_build", "build_failed", "ingested")
+READINESS_AUTO_LIMIT = 200
 
 
 def _rows(path: Path) -> list[dict]:
@@ -80,6 +81,17 @@ def _section(row: dict, run_reasons: set[str]) -> str:
             # Visible-label fills are routine and have no d1_write reason; a label
             # that hides the church is never routine.
             return "E"
+        readiness_vals = {"call_first", "visit_ready"}
+        changes = row.get("changes") or []
+        if changes and not own and all(
+            c[0] == "readiness_status" and (
+                (c[1] == "fill" and (c[2] is None or str(c[2]).strip() == "") and c[3] in readiness_vals)
+                or (c[1] == "replace" and c[2] in readiness_vals and c[3] in readiness_vals and c[2] != c[3])
+                or (c[1] == "clear" and c[2] in readiness_vals and (c[3] is None or str(c[3]).strip() == ""))
+            )
+            for c in changes
+        ):
+            return "R"
     return "full_review"
 
 
@@ -87,7 +99,7 @@ def _counts(run_dir: Path) -> dict[str, int]:
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     rows = json.loads((run_dir / "rows.json").read_text(encoding="utf-8"))
     run_reasons = set(run.get("run_reasons") or [])
-    counts = {key: 0 for key in ("A", "B", "C", "D", "E", "full_review")}
+    counts = {key: 0 for key in ("A", "B", "C", "D", "E", "R", "full_review")}
     for row in rows.get("rows") or []:
         counts[_section(row, run_reasons)] += 1
     counts["rows"] = len(rows.get("rows") or [])
@@ -97,28 +109,35 @@ def _counts(run_dir: Path) -> dict[str, int]:
 
 def sections(run_dir: Path) -> int:
     counts = _counts(run_dir)
-    for key in ("A", "B", "E", "C", "D", "full_review", "rows", "run_blocked"):
+    for key in ("A", "B", "E", "C", "D", "R", "full_review", "rows", "run_blocked"):
         print(f"{key}={counts[key]}")
     return 0
 
 
 def verify_approval(run_dir: Path) -> int:
-    """Exit 0 only if the recorded approval is exactly the expected A/B/E set."""
+    """Exit 0 only if the recorded approval matches the expected routine set.
+
+    Includes section R alongside A, B, E when 0 < R <= 200; larger status-only
+    runs (such as the initial bulk fill) wait for explicit approval.
+    """
     expected = _counts(run_dir)
     approval = json.loads((run_dir / "approval.json").read_text(encoding="utf-8"))
     got = approval.get("counts") or {}
+    want_r = 0 < expected["R"] <= READINESS_AUTO_LIMIT
+    expected_sections = ("A", "B", "E", "R") if want_r else ("A", "B", "E")
     problems = []
-    for key in ("A", "B", "E"):
+    for key in expected_sections:
         if int(got.get(key, -1)) != expected[key]:
             problems.append(f"{key}: approved {got.get(key, 'missing')}, dry run {expected[key]}")
     approved_total = len(approval.get("subjects") or [])
-    if approved_total != expected["A"] + expected["B"] + expected["E"]:
-        problems.append(f"subjects: approved {approved_total}, dry run {expected['A'] + expected['B'] + expected['E']}")
-    if set((approval.get("sections") or [])) != {"A", "B", "E"}:
+    expected_total = sum(expected[key] for key in expected_sections)
+    if approved_total != expected_total:
+        problems.append(f"subjects: approved {approved_total}, dry run {expected_total}")
+    if set((approval.get("sections") or [])) != set(expected_sections):
         problems.append(f"sections: {approval.get('sections')!r}")
     if approval.get("full_review_subjects"):
         problems.append("full-review subjects were approved by the unattended cycle")
-    print(f"approved={approved_total} expected={expected['A'] + expected['B'] + expected['E']}")
+    print(f"approved={approved_total} expected={expected_total}")
     for problem in problems:
         print(f"mismatch: {problem}", file=sys.stderr)
     return 1 if problems else 0

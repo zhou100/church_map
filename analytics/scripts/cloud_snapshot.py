@@ -51,6 +51,7 @@ PUBLIC_GATE_CODES = frozenset({
     'initial_count_mismatch',
     'invalid_accepted_metadata',
     'invalid_accepted_timestamp',
+    'invalid_call_first_enabled',
     'invalid_previous_metadata',
     'invalid_revision',
     'invalid_run_identity',

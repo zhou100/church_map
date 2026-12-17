@@ -1,7 +1,8 @@
 import { memo } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from './Icon'
-import { languageSignals, programHighlights } from '../churchProfile'
+import { isCallFirst, languageSignals, programHighlights } from '../churchProfile'
+import CallFirstLabel from './CallFirstLabel'
 import DenominationLabel from './DenominationLabel'
 import VerifiedBadge from './VerifiedBadge'
 import RatingSummary from './RatingSummary'
@@ -34,7 +35,7 @@ function Distance({ church }) {
   return <span className="card-distance"><Icon name="pin" size={13} /> {label}</span>
 }
 
-function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown }) {
+function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, interactive = false }) {
   const extracted = church.extracted_tags || {}
   const extractedValues = Object.values(extracted)
   const hasWebsiteInsights = Boolean(
@@ -59,6 +60,43 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown }
       <h3>{church.name}</h3>
       <p className="card-denom"><DenominationLabel church={church} fallback="Church" /></p>
       <VerifiedBadge church={church} />
+      {isCallFirst(church) && (
+        <div className="call-first-card-row">
+          <CallFirstLabel church={church} />
+          {(church.phone || church.website) && (
+            <div className="call-first-contacts">
+              {church.phone && (interactive ? (
+                <a
+                  href={`tel:${church.phone}`}
+                  className="call-first-contact"
+                  onClick={e => e.stopPropagation()}
+                >
+                  <Icon name="phone" size={12} /> {church.phone}
+                </a>
+              ) : (
+                <span className="call-first-contact">
+                  <Icon name="phone" size={12} /> {church.phone}
+                </span>
+              ))}
+              {church.website && (interactive ? (
+                <a
+                  href={church.website}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="call-first-contact"
+                  onClick={e => e.stopPropagation()}
+                >
+                  <Icon name="globe" size={12} /> Website
+                </a>
+              ) : (
+                <span className="call-first-contact">
+                  <Icon name="globe" size={12} /> Website
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {showLocation && (church.city || church.state) && (
         <p className="card-location">
           {[church.city, church.state].filter(Boolean).join(', ')}
@@ -125,7 +163,7 @@ function ChurchCard({ church, showDistance = false, showLocation = false, fitRea
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(church.id) }
         }}
       >
-        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} />
+        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} interactive />
       </div>
     )
   }

@@ -250,7 +250,7 @@ def pipeline(source, work, store, reader, folder, run_id, initial_id, initial_ha
         run_child(root, private, step, ['analytics/scripts/build_seeds.py'], safe_env)
         step = 'dbt'
         dbt_env = {**safe_env, **{k: v for k, v in env.items() if k.startswith('R2_') or k in
-                     ('ANALYTICS_DATABASE_URL', 'PROD_READONLY_DATABASE_URL')}}
+                     ('ANALYTICS_DATABASE_URL', 'PROD_READONLY_DATABASE_URL', 'CALL_FIRST_ENABLED')}}
         args = ['-m', 'analytics.scripts.cloud_dbt', '--run', '--revision', revision,
                 '--private-dir', str(private / 'dbt')]
         if env.get('MUSE_BASELINE_IDENTITY'):
@@ -268,7 +268,8 @@ def pipeline(source, work, store, reader, folder, run_id, initial_id, initial_ha
         else:
             publish = 'failed'
             publish_env = {k: env[k] for k in ('PATH', 'LANG', 'LC_ALL', 'TMPDIR',
-                           'PUBLISH_DATABASE_URL', 'ANALYTICS_DATABASE_URL', 'BACKEND_URL') if k in env}
+                           'PUBLISH_DATABASE_URL', 'ANALYTICS_DATABASE_URL', 'BACKEND_URL',
+                           'CALL_FIRST_ENABLED') if k in env}
             run_child(root, private, step, ['-m', 'scripts.publish_gate',
                       '--private-dir', str(private / 'publish'),
                       '--receipt', str(private / 'dbt/accepted.json'),

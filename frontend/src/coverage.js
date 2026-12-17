@@ -43,9 +43,14 @@ export function readCoverage(record) {
   return { ...record, national }
 }
 
+export function callFirstCount(coverage) {
+  return count(coverage?.national?.call_first)
+}
+
 // "N US churches verified — you can plan a visit from them", and its change.
 export function heroNumber(coverage) {
   const visitReady = count(coverage?.national?.visit_ready)
+  const callFirst = callFirstCount(coverage)
   const previous = coverage?.previous_week
   let change = { status: 'unavailable' }
   if (previous?.status === 'none') {
@@ -64,7 +69,7 @@ export function heroNumber(coverage) {
       since: formatDate(previous.as_of_date),
     }
   }
-  return { visitReady, change }
+  return { visitReady, callFirst, change }
 }
 
 export function changeText(change) {
@@ -120,6 +125,20 @@ export function funnelSteps(coverage) {
     const value = count(national?.[step.key])
     return { ...step, count: value, pctOfAll: pct(value, all) }
   })
+}
+
+// Separate count shown under Visit ready when call-first is enabled (> 0).
+export function callFirstFunnelRow(coverage) {
+  const value = callFirstCount(coverage)
+  if (!value) return null
+  const all = count(coverage?.national?.records)
+  return {
+    key: 'call_first',
+    label: 'Call or check the website before visiting',
+    count: value,
+    pctOfAll: pct(value, all),
+    detail: 'Separate from visit ready.',
+  }
 }
 
 export function metroRows(coverage) {

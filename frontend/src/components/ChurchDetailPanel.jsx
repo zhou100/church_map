@@ -10,13 +10,14 @@ import Icon from './Icon'
 import { churchMarkerIcon } from './mapMarker'
 import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
+import CallFirstLabel from './CallFirstLabel'
 import DenominationLabel from './DenominationLabel'
 import VerifiedBadge from './VerifiedBadge'
 import VisitDetails from './VisitDetails'
 import DenominationDefaults from './DenominationDefaults'
 import OsmFacts from './OsmFacts'
 import OsmDataNotice from './OsmDataNotice'
-import { denominationLabel } from '../churchProfile'
+import { denominationLabel, isCallFirst } from '../churchProfile'
 
 function ReviewCard({ review }) {
   const full = Math.round(review.rating || 0)
@@ -173,7 +174,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
                 {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
               </div>
 
-              {(church.website || church.phone || church.latitude) && (
+              {(church.website || church.phone || church.latitude || isCallFirst(church)) && (
                 <div className="detail-info-bar">
                   {church.website && (
                     <a href={church.website} target="_blank" rel="noopener noreferrer" className="info-link">
@@ -185,6 +186,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
                       <Icon name="phone" /> {church.phone}
                     </a>
                   )}
+                  <CallFirstLabel church={church} />
                   {church.latitude && church.longitude && (
                     <a
                       href={`https://www.google.com/maps/search/?api=1&query=${church.latitude},${church.longitude}`}

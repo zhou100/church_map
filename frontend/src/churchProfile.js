@@ -133,11 +133,17 @@ function hasSomethingToShow(church) {
       .some(field => hasValue(extracted[field]))
 }
 
+export const CALL_FIRST_LABEL = 'Call or check the website before visiting'
+
+export function isCallFirst(church) {
+  return church?.readiness_status === 'call_first'
+}
+
 // Whether the landing page may recommend this church. Picks and the landing
 // zero-match check both use it, so a match is never counted that the picks
-// then drop.
+// then drop. Call-first churches stay out of visit-ready recommendations.
 export function isStartingPoint(church) {
-  return isChurch(church) && hasSomethingToShow(church)
+  return isChurch(church) && !isCallFirst(church) && hasSomethingToShow(church)
 }
 
 // Picks for the landing page. `churches` must come from
@@ -549,6 +555,7 @@ const VERIFIED_DATE = new Intl.DateTimeFormat('en-US', {
 })
 
 export function verifiedBadge(church) {
+  if (isCallFirst(church)) return null
   if (typeof church?.verified_at !== 'string') return null
   const checked = new Date(church.verified_at)
   if (Number.isNaN(checked.getTime())) return null

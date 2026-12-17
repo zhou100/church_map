@@ -128,6 +128,7 @@ def test_workflow_restore_seeds_generates_untracked_public_seeds(tmp_path, monke
     checkout = tmp_path / "checkout"
     for rel in (
         "analytics/scripts/build_seeds.py",
+        "analytics/scripts/call_first_screen.py",
         "analytics/scripts/fact_fingerprint.py",
         "muse_handoff/validate_returns.py",
         "muse_handoff/dataless_io.py",

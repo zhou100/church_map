@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.conninfo import conninfo_to_dict
 from analytics.scripts import cloud_snapshot as snapshot
+from analytics.scripts.call_first_screen import call_first_enabled_from_env
 from analytics.scripts.load_snapshot import COLUMNS
 from analytics.scripts.snapshot_state import AcceptanceStore, previous_record
 from backend.public_numbers import InvalidPublicNumbers, coverage_from_env
@@ -108,11 +109,19 @@ def install(url, captured):
                     (snapshot.VIEW, captured.taken_at))
 
 
-def run_build(url, directory, as_of_date, visit_ready_coverage=None):
+def run_build(url, directory, as_of_date, visit_ready_coverage=None, enable_call_first=None):
     try:
         coverage = visit_ready_coverage or coverage_from_env()
     except InvalidPublicNumbers:
         raise snapshot.GateError('invalid_visit_ready_coverage')
+    try:
+        call_first = (
+            bool(enable_call_first)
+            if enable_call_first is not None
+            else call_first_enabled_from_env()
+        )
+    except ValueError:
+        raise snapshot.GateError('invalid_call_first_enabled')
     env = job_env(url)
     fd = os.open(directory / 'build.log', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as log:
@@ -123,7 +132,8 @@ def run_build(url, directory, as_of_date, visit_ready_coverage=None):
              '--log-path', str(directory.resolve() / 'logs'),
              '--target-path', str(directory.resolve() / 'target'),
              '--vars', json.dumps({'as_of_date': as_of_date,
-                                   'visit_ready_coverage': coverage})],
+                                   'visit_ready_coverage': coverage,
+                                   'enable_call_first': call_first})],
             env=env, stdout=log, stderr=subprocess.STDOUT, timeout=900,
         )
     if proc.returncode:

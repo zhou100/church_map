@@ -18,6 +18,12 @@ vars:
   # inside California. cloud_dbt.py passes the same value from the
   # VISIT_READY_COVERAGE environment variable.
   visit_ready_coverage: "national"
+  # Proposal 3 ("call first") publishing and public count toggle: OFF by default.
+  # Flipped on only when CALL_FIRST_ENABLED=true after owner review passes.
+  enable_call_first: false
+  # Maximum age (days) of a matching live-page verification receipt before a
+  # call-first church or candidate must be re-checked.
+  call_first_receipt_max_age_days: 30
 
 models:
   churchmap_analytics:
@@ -78,6 +84,10 @@ seeds:
         checked_at_reliable: boolean
         service_times_unsupported: boolean
         address_unsupported: boolean
+        call_first_note_blocked: boolean
+        call_first_pre2023_stale: boolean
+        call_first_live_verified: boolean
+        call_first_live_checked_at: timestamptz
         notes_conflict: boolean
         website_live_verified: boolean
         last_pass: text
@@ -127,6 +137,10 @@ seeds:
         personal_phone_withheld: boolean
         service_times_unsupported: boolean
         address_unsupported: boolean
+        call_first_note_blocked: boolean
+        call_first_pre2023_stale: boolean
+        call_first_live_verified: boolean
+        call_first_live_checked_at: timestamptz
         website_live_verified: boolean
         last_pass: text
         source_file: text

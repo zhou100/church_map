@@ -21,6 +21,15 @@ import re
 from zoneinfo import ZoneInfo
 
 from scripts import scope_clear
+from scripts.call_first_publish import (
+    READINESS_DOWNGRADE_LIMIT,
+    READINESS_DOWNGRADE_REASON,
+    READINESS_FIELD,
+    has_readiness_write,
+    is_readiness_downgrade_or_clear,
+    is_readiness_only_row,
+    is_readiness_transition,
+)
 from scripts.publish_verified import COLUMNS, _blank
 from muse_handoff.validate_returns import STREET_SUFFIX, notes_have_conflict
 from muse_handoff.dataless_io import allow_dataless_materialization
@@ -33,6 +42,7 @@ REASONS = frozenset({
     'auto_limit', 'd1_write',
     'stale_as_of_date', 'revert_since_publish', 'dbt_not_passed',
     'read_only', 'health_unavailable', 'scope_clear_held', 'pending_fill_limit',
+    READINESS_DOWNGRADE_REASON,
 })
 D1_FIELDS = frozenset({'scope_status', 'display_tradition'})
 FACT_ROW_LIMIT = 200
@@ -296,6 +306,10 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
                     reasons.add('coordinate_move_gt_50m')
         pin_safe = _pin_move_safe(p, movement) if changed_coords else False
         for field, action, old, new in changes:
+            if field == READINESS_FIELD:
+                if not is_readiness_transition((field, action, old, new), kind=p['kind'], row=row):
+                    reasons.add('invalid_change')
+                continue
             if field not in COLUMNS or action not in {'fill', 'replace'} or _blank(new):
                 reasons.add('invalid_change')
             if action == 'replace' or not _blank(old):
@@ -317,12 +331,20 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
                               'match_confidence', 'personal_phone_withheld',
                               'name', 'address', 'city', 'state', 'zip_code')},
                           'reasons': sorted(reasons)})
-    # The fact limit counts a row unless a pending fill is all it writes.
+    # The fact limit counts a row unless a pending fill or readiness-status write is all it writes.
     if sum(not r['reasons'] and not all(is_pending_fill(r['kind'], c) for c in r['changes'])
+           and not is_readiness_only_row(r)
            for r in decisions) > FACT_ROW_LIMIT:
         global_reasons.add('auto_limit')
     if sum(any(is_pending_fill(r['kind'], c) for c in r['changes']) for r in decisions) > PENDING_FILL_LIMIT:
         global_reasons.add('pending_fill_limit')
+    # Stop all status writes in this run when it would clear or downgrade more
+    # than 200 rows; unrelated routine rows without a status write still proceed.
+    if sum(any(is_readiness_downgrade_or_clear(c) for c in r['changes'])
+           for r in decisions) > READINESS_DOWNGRADE_LIMIT:
+        for r in decisions:
+            if has_readiness_write(r):
+                r['reasons'] = sorted(set(r['reasons']) | {READINESS_DOWNGRADE_REASON})
     for r in decisions:
         r['reasons'] = sorted(set(r['reasons']) | global_reasons)
         r['decision'] = 'pending' if r['reasons'] else 'auto'
@@ -394,6 +416,8 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
     with psycopg.connect(os.environ['ANALYTICS_DATABASE_URL'], prepare_threshold=None) as ana:
         ana.execute('SET TRANSACTION READ ONLY')
         churches, new = publisher.load_marts(ana)
+        clear_reasons = (publisher.load_readiness_clear_reasons(ana)
+                         if publisher.call_first_enabled_from_env() else None)
         # Evidence-only association: do not change marts' business predicates.
         with ana.cursor(row_factory=dict_row) as cur:
             candidates = {r['candidate_id']: r for r in cur.execute(
@@ -423,7 +447,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
         prod.execute("SET LOCAL search_path = pg_catalog, public")
         prod.execute("SET LOCAL statement_timeout = '60s'")
         publisher.check_schema(prod)
-        plan = publisher.build_plan(prod, churches, new)
+        plan = publisher.build_plan(prod, churches, new, clear_reasons=clear_reasons)
         with prod.cursor(row_factory=dict_row) as cur:
             logs = cur.execute('SELECT id, action FROM public.publish_log ORDER BY id').fetchall()
         scope_result = scope_clear.apply_scope_clear([], {}, {})

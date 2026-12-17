@@ -475,6 +475,11 @@ unit_tests:
           - {candidate_id: C-1, is_new_congregation: true,  map_ready: true}
           - {candidate_id: C-2, is_new_congregation: true,  map_ready: false}
           - {candidate_id: C-3, is_new_congregation: false, map_ready: false}
+      - input: ref('int_call_first_candidates')
+        rows:
+          - {candidate_id: C-1, call_first_map_ready: false}
+          - {candidate_id: C-2, call_first_map_ready: false}
+          - {candidate_id: C-3, call_first_map_ready: false}
     expect:
       rows:
         - {church_id: 10, publication_status: current}
@@ -502,6 +507,10 @@ unit_tests:
         rows:
           - {church_id: 1, pin_check: matches}
           - {church_id: 2, pin_check: matches}
+      - input: ref('int_call_first_readiness')
+        rows:
+          - {church_id: 1, readiness_status: null}
+          - {church_id: 2, readiness_status: null}
     expect:
       rows:
         - {church_id: 1, scope_status: pending, address: null, zip_code: null, address_source_url: null, address_source_type: null, phone: null, phone_source_url: null, phone_source_type: null, service_times: null, service_languages: null, service_source_url: null, service_source_type: null, kids_program: null, kids_source_url: null, kids_source_type: null, website: null, facebook_url: null, latitude: null, longitude: null}
@@ -801,6 +810,147 @@ unit_tests:
         - {church_id: 105, is_in_scope: true, visit_ready: false}
         - {church_id: 106, is_in_scope: false, visit_ready: false}
 
+  - name: call_first_directory_conditions_when_enabled
+    description: >
+      Proposal 3 directory churches qualify for call_first only when all required
+      conditions hold, never when visit_ready (dated proof arrived), never when
+      closed/out-of-scope, never with non-own_site sources, office address,
+      missing service times, unusable/far pin (> 1 km), conflict/closure note,
+      pre-2023 site, or missing/expired live-page receipt.
+    model: int_call_first_readiness
+    overrides:
+      vars:
+        enable_call_first: true
+        as_of_date: "2026-12-17"
+    given:
+      - input: ref('int_location_readiness')
+        rows:
+          # 1: passes all conditions (website verified)
+          - {church_id: 1, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 120.0}
+          # 2: dated proof arrived -> visit_ready, leaves call_first automatically
+          - {church_id: 2, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: true, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          # 3: closed -> leaves call_first automatically
+          - {church_id: 3, in_visit_ready_coverage: true, is_in_scope: false, visit_ready: false, verified_active: false, muse_status: closed, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          # 4: missing verified service times
+          - {church_id: 4, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: false, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          # 5: denomination source (not own_site)
+          - {church_id: 5, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: denomination, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          # 6: pin > 1 km
+          - {church_id: 6, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: true, proposed_pin_moves_m: 1200.0}
+          # 7: conflict/closure note blocked
+          - {church_id: 7, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          # 8: pre-2023 stale site blocked
+          - {church_id: 8, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          # 9: passes with verified own_site phone (no verified website)
+          - {church_id: 9, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: false, phone_displayable: true, phone_source_type: own_site, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0}
+          # 10: pin_check='off' superseded by usable Census pin within 1 km -> passes (PR #227)
+          - {church_id: 10, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: 'off', proposed_pin_usable: true, proposed_pin_moves_m: 450.0}
+          # 11: pin_check='off' with usable Census pin > 1 km -> excluded
+          - {church_id: 11, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: 'off', proposed_pin_usable: true, proposed_pin_moves_m: 1050.0}
+          # 12: pin_check='off' without usable Census pin -> excluded
+          - {church_id: 12, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: 'off', proposed_pin_usable: false, proposed_pin_moves_m: null}
+          # 13: missing live-page receipt -> excluded
+          - {church_id: 13, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          # 14: expired live-page receipt (> 30 days old) -> excluded
+          - {church_id: 14, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 2, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 3, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 4, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 5, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 6, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 7, call_first_note_blocked: true, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 8, call_first_note_blocked: false, call_first_pre2023_stale: true, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 9, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 10, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 11, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 12, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {church_id: 13, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: false, call_first_live_checked_at: null}
+          - {church_id: 14, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-11-01T12:00:00Z"}
+    expect:
+      rows:
+        - {church_id: 1, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {church_id: 2, visit_ready: true, call_first_eligible: false, call_first: false, readiness_status: visit_ready, readiness_clear_reason: null}
+        - {church_id: 3, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: closed}
+        - {church_id: 4, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 5, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 6, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 7, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 8, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 9, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {church_id: 10, visit_ready: false, call_first_eligible: true, call_first: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {church_id: 11, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 12, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 13, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+        - {church_id: 14, visit_ready: false, call_first_eligible: false, call_first: false, readiness_status: null, readiness_clear_reason: null}
+
+  - name: call_first_is_off_by_default
+    description: >
+      When enable_call_first is false (the default), call_first stays false and
+      readiness_status stays null even for eligible churches.
+    model: int_call_first_readiness
+    overrides:
+      vars:
+        enable_call_first: false
+        as_of_date: "2026-12-17"
+    given:
+      - input: ref('int_location_readiness')
+        rows:
+          - {church_id: 1, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 120.0}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+    expect:
+      rows:
+        - {church_id: 1, visit_ready: false, call_first_eligible: true, call_first: false, readiness_status: null}
+
+  - name: call_first_candidates_rules_and_toggle
+    description: >
+      New congregations can enter call_first when enable_call_first is true and
+      all conditions including usable pin and current live-page receipt hold,
+      never when map_ready, duplicate, out of scope, or missing/expired receipt.
+    model: int_call_first_candidates
+    overrides:
+      vars:
+        enable_call_first: true
+        as_of_date: "2026-12-17"
+    given:
+      - input: ref('int_candidate_readiness')
+        rows:
+          - {candidate_id: C-CF, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
+          - {candidate_id: C-NOPIN, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: false}
+          - {candidate_id: C-VR, is_new_congregation: true, denomination_stated: Baptist, profile_ready: true, map_ready: true, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
+          - {candidate_id: C-DUP, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
+          - {candidate_id: C-OOS, is_new_congregation: true, denomination_stated: Unitarian Universalist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
+          - {candidate_id: C-NOREC, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
+          - {candidate_id: C-OLDREC, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
+      - input: ref('stg_muse_candidates')
+        rows:
+          - {candidate_id: C-CF, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {candidate_id: C-NOPIN, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {candidate_id: C-VR, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {candidate_id: C-DUP, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {candidate_id: C-OOS, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {candidate_id: C-NOREC, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: false, call_first_live_checked_at: null}
+          - {candidate_id: C-OLDREC, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-10-01T12:00:00Z"}
+      - input: ref('denomination_scope')
+        rows:
+          - {denomination_key: unitarian universalist, scope_status: out_of_scope}
+      - input: ref('mart_new_congregation_directory_matches')
+        rows:
+          - {candidate_id: C-DUP}
+    expect:
+      rows:
+        - {candidate_id: C-CF, map_ready: false, call_first_map_eligible: true, call_first_map_ready: true, readiness_status: call_first, readiness_clear_reason: null}
+        - {candidate_id: C-NOPIN, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
+        - {candidate_id: C-VR, map_ready: true, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: visit_ready, readiness_clear_reason: null}
+        - {candidate_id: C-DUP, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: duplicate}
+        - {candidate_id: C-OOS, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: out_of_scope}
+        - {candidate_id: C-NOREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
+        - {candidate_id: C-OLDREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
+
   - name: pin_correction_safe_does_not_make_far_pin_visit_ready
     description: >
       Proposal 2 records a safe Census pin correction (<= 5 km, same city, Exact,
@@ -1035,6 +1185,8 @@ unit_tests:
           - {church_id: 1, pin_check: matches}
           - {church_id: 2, pin_check: matches}
           - {church_id: 3, pin_check: 'off'}
+      - input: ref('int_call_first_readiness')
+        rows: []
     expect:
       rows:
         - {church_id: 1, latitude: null, longitude: null}

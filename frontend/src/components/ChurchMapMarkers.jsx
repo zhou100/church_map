@@ -3,8 +3,10 @@ import { Marker, Popup, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import { churchMarkerIcon } from './mapMarker'
 import { clusterMapPoints, samePoint, stackPage } from './mapClusters'
+import CallFirstLabel from './CallFirstLabel'
 import DenominationLabel from './DenominationLabel'
-import { denominationLabel } from '../churchProfile'
+import Icon from './Icon'
+import { denominationLabel, isCallFirst } from '../churchProfile'
 
 // Listings that share one map point (or still overlap at full zoom), a few
 // at a time: a stack can hold dozens of directory rows.
@@ -20,6 +22,25 @@ function StackPopup({ group, exact, onSelect }) {
           {onSelect ? <button type="button" onClick={() => onSelect(c.id)}>{c.name}</button>
             : <a href={`/church/${c.id}`}>{c.name}</a>}
           <span>{[c.address, c.city, c.state].filter(Boolean).join(', ')}</span>
+          {isCallFirst(c) && (
+            <div className="popup-call-first">
+              <CallFirstLabel church={c} />
+              {(c.phone || c.website) && (
+                <div className="call-first-contacts">
+                  {c.phone && (
+                    <a href={`tel:${c.phone}`} className="call-first-contact">
+                      <Icon name="phone" size={12} /> {c.phone}
+                    </a>
+                  )}
+                  {c.website && (
+                    <a href={c.website} target="_blank" rel="noopener noreferrer" className="call-first-contact">
+                      <Icon name="globe" size={12} /> Website
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </li>)}
       </ul>
       {pages > 1 && <div className="cluster-pager">
@@ -88,6 +109,25 @@ export default function ChurchMapMarkers({ churches, hoveredId, selectedId, onHo
           <strong>{first.name}</strong>
           <span>{[first.city, first.state].filter(Boolean).join(', ')}</span>
           {denominationLabel(first) && <span className="popup-denom"><DenominationLabel church={first} /></span>}
+          {isCallFirst(first) && (
+            <div className="popup-call-first">
+              <CallFirstLabel church={first} />
+              {(first.phone || first.website) && (
+                <div className="call-first-contacts">
+                  {first.phone && (
+                    <a href={`tel:${first.phone}`} className="call-first-contact">
+                      <Icon name="phone" size={12} /> {first.phone}
+                    </a>
+                  )}
+                  {first.website && (
+                    <a href={first.website} target="_blank" rel="noopener noreferrer" className="call-first-contact">
+                      <Icon name="globe" size={12} /> Website
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <a className="popup-link" href={`/church/${first.id}`}>View church</a>
         </div>}
       </Popup>}

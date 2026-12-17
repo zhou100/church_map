@@ -1,0 +1,78 @@
+-- Grain: one directory church (church_id).
+-- Proposal 3 ("call first"): churches whose own website gives a re-verified
+-- worship address and service times, with verified contact and a usable pin
+-- within 1 km, in scope, not closed, passing the conflict/closure and pre-2023
+-- stale screen, but with no dated proof of activity in the last 12 months.
+--
+-- Strictly disjoint from visit_ready: when dated proof arrives, visit_ready
+-- becomes true and call_first becomes false automatically; when closed or
+-- hidden by scope, call_first becomes false automatically.
+--
+-- Kept in its own model (leaving int_location_readiness untouched). The
+-- enable_call_first dbt var is OFF by default.
+with r as (
+    select * from {{ ref('int_location_readiness') }}
+),
+m as (
+    select
+        church_id,
+        call_first_note_blocked,
+        call_first_pre2023_stale,
+        call_first_live_verified,
+        call_first_live_checked_at
+    from {{ ref('stg_muse_results') }}
+),
+eligible as (
+    select
+        r.church_id,
+        r.visit_ready,
+        r.in_visit_ready_coverage
+            and r.is_in_scope
+            and not r.visit_ready
+            and not r.verified_active
+            and coalesce(r.muse_status, '') = 'unresolved'
+            and r.address_source_type = 'own_site'
+            and r.address_displayable
+            and coalesce(r.address_is_worship_location, '') = 'yes'
+            and r.service_source_type = 'own_site'
+            and r.service_displayable
+            and (
+                r.website_verified
+                or (r.phone_displayable and r.phone_source_type = 'own_site')
+            )
+            and r.coords_ok
+            -- Follow int_location_readiness: a usable Census pin supersedes
+            -- pin_check='off', and any pin move > 1,000 m stays excluded.
+            and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
+            and coalesce(r.proposed_pin_moves_m, 0) <= 1000
+            and not coalesce(m.call_first_note_blocked, false)
+            and not coalesce(m.call_first_pre2023_stale, false)
+            and coalesce(m.call_first_live_verified, false)
+            and m.call_first_live_checked_at is not null
+            and (m.call_first_live_checked_at at time zone 'utc')::date
+                between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
+                    and '{{ var("as_of_date") }}'::date + 1
+                                                                      as call_first_eligible,
+        case
+            when coalesce(r.muse_status, '') = 'closed' then 'closed'::text
+            when r.scope_status in ('out_of_scope', 'not_a_congregation', 'duplicate') then r.scope_status::text
+        end                                                           as readiness_clear_reason
+    from r
+    left join m using (church_id)
+)
+select
+    church_id,
+    visit_ready,
+    call_first_eligible,
+    readiness_clear_reason,
+{% if var('enable_call_first', false) %}
+    call_first_eligible                                               as call_first,
+    case
+        when visit_ready then 'visit_ready'::text
+        when call_first_eligible then 'call_first'::text
+    end                                                               as readiness_status
+{% else %}
+    false                                                             as call_first,
+    null::text                                                        as readiness_status
+{% endif %}
+from eligible

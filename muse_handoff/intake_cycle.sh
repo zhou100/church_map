@@ -455,20 +455,56 @@ else
     fi
 fi
 
+# --- 2b. call-first live page check (bounded, never blocks intake) ----------
+# Runs when CALL_FIRST_ENABLED is on (or CHURCHMAP_CALL_FIRST_CHECK=1 to warm
+# receipts before switching on). Reuses recheck_sources.Fetcher (robots.txt and
+# per-host delays). Completed receipts are saved atomically without page text;
+# a timeout or failure is logged and never stops intake.
+if [[ ${CALL_FIRST_ENABLED:-false} == true || ${CALL_FIRST_ENABLED:-false} == 1 \
+        || ${CHURCHMAP_CALL_FIRST_CHECK:-0} == 1 ]]; then
+    step call_first_live "checking live pages for call-first candidates"
+    cf_timeout="${CHURCHMAP_CALL_FIRST_TIMEOUT:-600}"
+    if [[ ! $cf_timeout =~ ^[1-9][0-9]*$ ]]; then
+        cf_timeout=600
+    fi
+    cf_inner_timeout=$((cf_timeout > 60 ? cf_timeout - 60 : cf_timeout))
+    cf_rc=0
+    cf_out="$(churchmap_run_timeout "$cf_timeout" "$PY" \
+        "$REPO/analytics/scripts/check_call_first_live.py" \
+        --timeout-seconds "$cf_inner_timeout" 2>>"$LOG")" || cf_rc=$?
+    if ((cf_rc == 0)); then
+        log "call_first_live: $cf_out"
+        cf_updated="$(printf '%s' "$cf_out" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("updated", 0))' 2>/dev/null || printf '0')"
+        if [[ $cf_updated =~ ^[1-9][0-9]*$ ]]; then
+            if ! run_build_seeds 0 >>"$LOG" 2>&1; then
+                log "call_first_live: WARNING: seed rebuild after live check failed; continuing with prior seeds"
+            fi
+        fi
+    elif ((cf_rc == 124)); then
+        log "call_first_live: timed out after ${cf_timeout}s; continuing intake"
+    else
+        log "call_first_live: failed (rc=$cf_rc); continuing intake"
+    fi
+fi
+
 # --- 3. dbt ----------------------------------------------------------------
 today="$(TZ=America/Los_Angeles date +%F)"
 step dbt "dbt build (as_of_date=$today)"
 # profiles.yml reads ANALYTICS_PGHOST for client connections. Pass the socket
 # only to dbt; the server's listen_addresses is untouched.
 dbt_build() {
+    local cf_var=false
+    if [[ ${CALL_FIRST_ENABLED:-false} == true || ${CALL_FIRST_ENABLED:-false} == 1 ]]; then
+        cf_var=true
+    fi
     if [[ -n $PG_SOCKET ]]; then
         ANALYTICS_PGHOST="$PG_SOCKET" DBT_PROFILES_DIR="$REPO/analytics/dbt" \
             "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
-            --exclude tag:slow --vars "{as_of_date: '$today'}"
+            --exclude tag:slow --vars "{as_of_date: '$today', enable_call_first: $cf_var}"
     else
         DBT_PROFILES_DIR="$REPO/analytics/dbt" \
             "$DBT" build --project-dir "$REPO/analytics/dbt" --full-refresh --quiet \
-            --exclude tag:slow --vars "{as_of_date: '$today'}"
+            --exclude tag:slow --vars "{as_of_date: '$today', enable_call_first: $cf_var}"
     fi
 }
 if ! dbt_build >>"$LOG" 2>&1; then
@@ -571,15 +607,25 @@ else
         a=$(get_count "$expected" A)
         b=$(get_count "$expected" B)
         e=$(get_count "$expected" E)
+        r=$(get_count "$expected" R)
+        r=${r:-0}
+        r_limit=200
+        approve_sections="A,B,E"
         routine=$((a + b + e))
+        if ((r > 0 && r <= r_limit)); then
+            approve_sections="A,B,E,R"
+            routine=$((routine + r))
+        elif ((r > r_limit)); then
+            log "publish: R=$r exceeds routine limit ($r_limit); status-only rows wait for explicit --sections R approval"
+        fi
         if ((routine == 0)); then
-            log "publish: dry run has no A/B/E rows; full-review rows stay for review"
+            log "publish: dry run has no $approve_sections rows; full-review rows stay for review"
             publish_note="nothing-routine"
         else
             can_apply=1
             if [[ -f $run_dir/approval.json ]]; then
-                log "publish: reusing the existing A/B/E approval for this run"
-            elif ! "$PY" -m scripts.publish_approved approve --run-dir "$run_dir" --sections A,B,E >>"$LOG" 2>&1; then
+                log "publish: reusing the existing $approve_sections approval for this run"
+            elif ! "$PY" -m scripts.publish_approved approve --run-dir "$run_dir" --sections "$approve_sections" >>"$LOG" 2>&1; then
                 log "publish: approval failed (blocked run or no rows); nothing was written"
                 publish_note="approval-failed"
                 can_apply=0
@@ -602,7 +648,7 @@ else
                     inserted=$(printf '%s' "$result" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("inserted", 0))' 2>/dev/null || printf '0')
                     updated=$(printf '%s' "$result" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("updated", 0))' 2>/dev/null || printf '0')
                     written=$((inserted + updated))
-                    log "publish: approved A/B/E=$approved, wrote $written (inserted=$inserted updated=$updated); full-review rows untouched"
+                    log "publish: approved $approve_sections=$approved, wrote $written (inserted=$inserted updated=$updated); full-review rows untouched"
                     publish_note="published"
                 else
                     log "publish: apply failed; see $LOG"

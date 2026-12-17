@@ -318,7 +318,8 @@ def test_dbt_options_and_private_logs(monkeypatch,tmp_path,returncode,status):
         assert cmd[1:4]==['-m','dbt.cli.main','build']
         assert cmd[cmd.index('--target')+1]=='job'
         assert json.loads(cmd[cmd.index('--vars')+1])=={'as_of_date':'2026-11-04',
-                                                        'visit_ready_coverage':'national'}
+                                                        'visit_ready_coverage':'national',
+                                                        'enable_call_first':False}
         assert kwargs['timeout']==900
         assert 'R2_SECRET_ACCESS_KEY' not in kwargs['env']
         kwargs['stdout'].write('PRIVATE DBT DETAILS')
@@ -347,7 +348,24 @@ def test_coverage_switch_is_named_and_reaches_dbt(monkeypatch,tmp_path):
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(d.subprocess,'run',run)
     d.run_build('postgresql://job@localhost/churchmap_run_abcdef12',tmp_path,'2026-11-04')
-    assert seen=={'as_of_date':'2026-11-04','visit_ready_coverage':'california_only'}
+    assert seen=={'as_of_date':'2026-11-04','visit_ready_coverage':'california_only','enable_call_first':False}
+
+
+def test_call_first_switch_is_off_by_default_and_reaches_dbt(monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    monkeypatch.setenv('CALL_FIRST_ENABLED','maybe')
+    with pytest.raises(s.GateError,match='invalid_call_first_enabled'):
+        d.run_build('postgresql://job@localhost/churchmap_run_abcdef12',tmp_path,'2026-11-04')
+    monkeypatch.setenv('CALL_FIRST_ENABLED','true')
+    seen={}
+    def run(cmd,**kwargs):
+        seen.update(json.loads(cmd[cmd.index('--vars')+1]))
+        target=Path(cmd[cmd.index('--target-path')+1]);target.mkdir()
+        (target/'run_results.json').write_text(json.dumps({'results':[{'status':'success'}]}))
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(d.subprocess,'run',run)
+    d.run_build('postgresql://job@localhost/churchmap_run_abcdef12',tmp_path,'2026-11-04')
+    assert seen=={'as_of_date':'2026-11-04','visit_ready_coverage':'national','enable_call_first':True}
 
 
 @pytest.mark.parametrize('failure', [False,True])
