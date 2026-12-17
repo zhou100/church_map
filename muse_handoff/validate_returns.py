@@ -53,6 +53,23 @@ CITABLE_FROM = 34  # brief v3.5 applies from WP0034
 META_TIMESTAMP_RE = re.compile(r"\b20\d\d-\d\d-\d\dT\d\d:\d\d")
 VIDEO_HOSTS = ("youtube.com", "youtu.be", "vimeo.com")
 
+# Notes markers that hold a Census pin correction (Proposal 2): a conflict or
+# closure recorded by Muse means the address/pin is not safe to auto-correct.
+NOTES_CONFLICT_RE = re.compile(
+    r"\b(conflict|different church|closed|closure|merged|merger|dissolved|disbanded|"
+    r"duplicate|wrong entity|not proven)\b", re.I)
+NEGATED_CONFLICT_RE = re.compile(
+    r"\b(?:no|not|without)\s+(?:known\s+|evidence\s+of\s+)?(?:a\s+)?"
+    r"(?:conflict|closure|closed|merged|merger|duplicate|disbanded|dissolved)"
+    r"(?:\s+(?:or|and|/)\s+(?:a\s+)?(?:conflict|closure|closed|merged|merger|duplicate|"
+    r"disbanded|dissolved))*\b", re.I)
+
+
+def notes_have_conflict(notes: str | None) -> bool:
+    """True when notes record a conflict or closure (ignoring explicit negations)."""
+    text = NEGATED_CONFLICT_RE.sub(" ", notes or "")
+    return bool(NOTES_CONFLICT_RE.search(text))
+
 
 def is_video_url(url: str) -> bool:
     host = urlparse(url or "").netloc.lower().split(":")[0]

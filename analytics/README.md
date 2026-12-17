@@ -268,6 +268,30 @@ its denomination **whose excerpt our re-check found on the cited page**, or (D-3
 its fresh Facebook Page; valid coordinates; pin not off; and a verified website,
 fresh Page or displayable phone.
 
+### Owner-approved publishing rules (2026-12-17)
+
+- **Safe corrections (`scripts/publish_gate.py`):** a replacement on an existing row
+  no longer holds the row when match confidence is high/medium and every replaced
+  field is (a) a city paired with a newly filled address whose pin matches or a
+  usable Census pin is within 500 m, (b) an address completing a house number on
+  the same street name, (c) a phone whose source is `own_site`, or (d) a verified
+  website URL that does not downgrade a root URL to a sub-page (never `/staff`,
+  `/events` or `/calendar`). One unsafe replacement still holds the whole row, and
+  the publish log keeps every old/new value.
+- **Census pin corrections (`int_location_readiness`, `mart_publish_churches`):**
+  a usable Census pin more than 50 m away is emitted; the gate auto-approves moves
+  <= 5 km in the same city with an `Exact` Census match, high/medium confidence and
+  no conflict/closure in the notes. Larger moves stay held. Visit-readiness applies
+  the <= 1 km pin rule to the corrected pin (an accepted correction cures a stale
+  `pin_check = 'off'` or a > 1 km old pin). Every pin change remains in `publish_log`.
+- **Name-only websites (`analytics/scripts/probe_websites.py`):** a `name_only` or
+  blank `url_evidence` official URL becomes verified only after a polite HTTP-200
+  live fetch shows the church's street address, or its name and city, with no
+  conflicting street address. Run `probe_websites.py`, then `build_seeds.py`, before
+  dbt. The receipt (`analytics/exports/website_probes.csv`) stores URL, expected
+  identity/address and verdict; `build_seeds.py` sets `website_live_verified` only
+  while those match.
+
 ## Source re-verification
 
 `analytics/scripts/recheck_sources.py` replaces further human audit. For every non-Facebook fact, it fetches the cited URL and checks that the excerpt is on the page.

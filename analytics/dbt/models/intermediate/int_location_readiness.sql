@@ -33,7 +33,8 @@ asof as (
     select '{{ var("as_of_date") }}'::date as as_of_date
 ),
 pins as (
-    select subject_id::bigint as church_id, pin_usable, latitude, longitude, distance_from_current_pin_m
+    select subject_id::bigint as church_id, pin_usable, latitude, longitude, distance_from_current_pin_m,
+           match_type
     from {{ ref('int_geocodes') }}
     where subject_type = 'church'
 ),
@@ -83,6 +84,21 @@ joined as (
                                   'coalesce(m.current_name, c.osm_name)', 'm.official_url') }}, false)
                                                                          as verified_active,
         m.pin_check,
+        c.city                                                         as directory_city,
+        m.city                                                         as muse_city,
+        m.match_confidence,
+        coalesce(pin.match_type, '')                                   as geocode_match_type,
+        -- Proposal 2: a usable Census pin may replace the directory pin when the move
+        -- is <= 5 km in the same city, the Census match is Exact, confidence is high or
+        -- medium, and the notes record no conflict or closure. Larger moves stay held.
+        coalesce(pin.pin_usable, false)
+            and pin.distance_from_current_pin_m is not null
+            and pin.distance_from_current_pin_m <= 5000
+            and coalesce(pin.match_type, '') = 'Exact'
+            and coalesce(m.match_confidence, '') in ('high', 'medium')
+            and (c.city is null or m.city is null
+                 or lower(btrim(c.city)) = lower(btrim(m.city)))
+            and not coalesce(m.notes_conflict, false)                 as pin_correction_safe,
         m.address_is_worship_location,
         coalesce(m.fb_last_post_date >= a.as_of_date - 365, false)    as fb_page_fresh,
         m.street_address is not null                                  as muse_has_address,
@@ -100,21 +116,23 @@ joined as (
         coalesce(k.service_source_verified, false)                    as service_source_verified,
         coalesce(k.kids_source_verified, false)                       as kids_source_verified,
         m.official_url is not null
-            and coalesce(m.url_evidence, 'name_only') <> 'name_only'  as website_verified,
+            and (coalesce(m.url_evidence, 'name_only') <> 'name_only'
+                 or coalesce(m.website_live_verified, false))         as website_verified,
+        coalesce(m.website_live_verified, false)                      as website_live_verified,
         m.facebook_page_url is not null and m.fb_page_evidence is not null as fb_page_linkable,
         -- A Census pin for the verified address: proposed only. How it replaces the
         -- directory pin is decided at publishing (geocode_and_publish_plan.md B2).
-        coalesce(p.pin_usable, false)                                 as proposed_pin_usable,
-        case when p.pin_usable then p.latitude end                    as proposed_latitude,
-        case when p.pin_usable then p.longitude end                   as proposed_longitude,
-        case when p.pin_usable then p.distance_from_current_pin_m end as proposed_pin_moves_m
+        coalesce(pin.pin_usable, false)                               as proposed_pin_usable,
+        case when pin.pin_usable then pin.latitude end                as proposed_latitude,
+        case when pin.pin_usable then pin.longitude end               as proposed_longitude,
+        case when pin.pin_usable then pin.distance_from_current_pin_m end as proposed_pin_moves_m
     from c
     join s using (church_id)
     left join {{ ref('int_coordinate_clusters') }} cl on cl.church_id = c.church_id
     left join m on m.church_id = c.church_id
     left join holds h on h.church_id = c.church_id
     left join checks k on k.church_id = c.church_id
-    left join pins p on p.church_id = c.church_id
+    left join pins pin on pin.church_id = c.church_id
     cross join asof a
 ),
 rules as (
@@ -143,8 +161,9 @@ select
         -- still withheld, so a far-away pin is never offered for a visit.
         and (coalesce(pin_check, 'unknown') <> 'off' or coalesce(proposed_pin_usable, false))
         -- A usable Census pin more than 1,000 m away means the directory pin is
-        -- too far from the verified worship location to offer for a visit.
-        and coalesce(proposed_pin_moves_m, 0) <= 1000
+        -- too far from the verified worship location to offer for a visit, unless
+        -- Proposal 2 accepted the correction (then the pin is at that location).
+        and (coalesce(proposed_pin_moves_m, 0) <= 1000 or pin_correction_safe)
         and (website_verified or (fb_page_linkable and fb_page_fresh) or phone_displayable)
                                                                       as visit_ready
 from rules

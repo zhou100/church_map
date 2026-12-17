@@ -284,3 +284,152 @@ def test_owner_phone_exception_does_not_veto(withheld):
     p = entry(personal_phone_withheld=withheld)
     p['changes'].append(('phone', 'fill', None, '6505550100'))
     assert gate([p])['summary']['publish_gate'] == 'auto_eligible'
+
+
+def update_entry(i=1, **row):
+    p = entry(i)
+    p.update(kind='update', church_id=i, subject=str(i))
+    p['row'] = {**p['row'], **row}
+    p['current'] = {'latitude': 0, 'longitude': 0, 'city': row.get('city', 'City'),
+                    'address': row.get('old_address', '1 Old St')}
+    return p
+
+
+def lat_for_meters(meters):
+    return math.degrees(meters / 6371000)
+
+
+def test_city_replace_with_address_fill_is_safe_only_with_pin_proof_and_confidence():
+    for proof in ({'pin_check': 'matches'},
+                  {'pin_check': 'unknown', 'proposed_pin_usable': True, 'proposed_pin_moves_m': 500}):
+        p = update_entry(city='New City', **proof)
+        p['changes'] = [('address', 'fill', None, '100 Main St'),
+                        ('city', 'replace', 'Old City', 'New City')]
+        row = gate([p])['rows'][0]
+        assert row['decision'] == 'auto' and 'replace' not in row['reasons']
+    bad = [
+        ({'pin_check': 'unknown', 'proposed_pin_usable': True, 'proposed_pin_moves_m': 501}, 'pin >500m'),
+        ({'pin_check': 'unknown'}, 'no pin proof'),
+        ({'pin_check': 'matches', 'match_confidence': 'low'}, 'low confidence'),
+    ]
+    for extra, why in bad:
+        p = update_entry(city='New City', **extra)
+        p['changes'] = [('address', 'fill', None, '100 Main St'),
+                        ('city', 'replace', 'Old City', 'New City')]
+        assert 'replace' in gate([p])['rows'][0]['reasons'], why
+    p = update_entry(pin_check='matches', city='New City')
+    p['changes'] = [('city', 'replace', 'Old City', 'New City')]
+    assert 'replace' in gate([p])['rows'][0]['reasons']
+
+
+def test_house_number_completion_is_safe_only_on_the_same_street():
+    p = update_entry()
+    p['changes'] = [('address', 'replace', 'Main St', '123 Main Street')]
+    assert gate([p])['rows'][0]['decision'] == 'auto'
+    for old, new, why in [
+        ('Main St', '123 Oak St', 'different street'),
+        ('123 Main St', '456 Main St', 'old already had a number'),
+        ('Main St', 'Main Street', 'no house number added'),
+        ('Main St', '123 Main St', 'low confidence'),
+    ]:
+        p = update_entry(match_confidence='low' if why == 'low confidence' else 'high')
+        p['changes'] = [('address', 'replace', old, new)]
+        assert 'replace' in gate([p])['rows'][0]['reasons'], why
+
+
+def test_phone_and_website_replacements_need_own_site_verification_and_url_hygiene():
+    p = update_entry(phone_source_type='own_site')
+    p['changes'] = [('phone', 'replace', '650-555-0100', '650-555-0199')]
+    assert gate([p])['rows'][0]['decision'] == 'auto'
+    for source in ('denomination', 'other', 'fb_page', ''):
+        p = update_entry(phone_source_type=source)
+        p['changes'] = [('phone', 'replace', '650-555-0100', '650-555-0199')]
+        assert 'replace' in gate([p])['rows'][0]['reasons'], source
+
+    p = update_entry(website_verified=True, url_evidence='address_matches')
+    p['changes'] = [('website', 'replace', 'https://church.example/contact', 'https://church.example/visit')]
+    assert gate([p])['rows'][0]['decision'] == 'auto'
+    # A live-verified name-only URL is now an own-site verification too.
+    p = update_entry(website_verified=True, url_evidence='name_only')
+    p['changes'] = [('website', 'replace', 'https://old.example/', 'https://new.example/')]
+    assert gate([p])['rows'][0]['decision'] == 'auto'
+    for old, new, why in [
+        ('https://church.example/', 'https://church.example/staff', 'root to staff'),
+        ('https://church.example/', 'https://church.example/events/2026', 'root to events'),
+        ('https://church.example/', 'https://church.example/calendar', 'root to calendar'),
+        ('https://church.example/', 'https://church.example/about', 'root to any subpage'),
+    ]:
+        p = update_entry(website_verified=True, url_evidence='address_matches')
+        p['changes'] = [('website', 'replace', old, new)]
+        assert 'replace' in gate([p])['rows'][0]['reasons'], why
+    p = update_entry(website_verified=False, url_evidence='name_only')
+    p['changes'] = [('website', 'replace', 'https://old.example/', 'https://new.example/')]
+    assert 'replace' in gate([p])['rows'][0]['reasons']
+
+
+def test_one_unsafe_replacement_still_holds_the_whole_row():
+    p = update_entry(phone_source_type='own_site', website_verified=True, url_evidence='address_matches')
+    p['changes'] = [('phone', 'replace', '650-555-0100', '650-555-0199'),
+                    ('website', 'replace', 'https://church.example/', 'https://church.example/staff')]
+    row = gate([p])['rows'][0]
+    assert row['decision'] == 'pending' and 'replace' in row['reasons']
+    # An insert still holds a replacement; P1 is for correcting existing rows.
+    p = entry(2, phone_source_type='own_site')
+    p['changes'] = [('phone', 'replace', '650-555-0100', '650-555-0199')]
+    assert 'replace' in gate([p])['rows'][0]['reasons']
+
+
+def test_pin_move_up_to_5km_same_city_exact_high_or_medium_is_auto():
+    for meters, conf in ((2500, 'high'), (5000, 'medium'), (51, 'high')):
+        p = update_entry(city='Springfield', directory_city='Springfield', muse_city='Springfield',
+                         match_confidence=conf, match_type='Exact')
+        d = lat_for_meters(meters)
+        p['changes'] = [('latitude', 'replace', 0, d), ('longitude', 'replace', 0, 0)]
+        row = gate([p])['rows'][0]
+        assert row['decision'] == 'auto', (meters, row['reasons'])
+        assert 'coordinate_move_gt_50m' not in row['reasons'] and 'replace' not in row['reasons']
+
+
+@pytest.mark.parametrize('extra,why', [
+    ({'match_confidence': 'low', 'match_type': 'Exact'}, 'low confidence'),
+    ({'match_confidence': 'high', 'match_type': 'Non_Exact'}, 'not Exact'),
+    ({'match_confidence': 'high', 'match_type': ''}, 'missing Exact'),
+    ({'match_confidence': 'high', 'match_type': 'Exact', 'directory_city': 'Springfield',
+      'muse_city': 'Shelbyville'}, 'different city'),
+    ({'match_confidence': 'high', 'match_type': 'Exact', 'notes_conflict': 'true'}, 'conflict flag'),
+    ({'match_confidence': 'high', 'match_type': 'Exact', 'notes': 'Address conflict recorded'}, 'conflict note'),
+    ({'match_confidence': 'high', 'match_type': 'Exact', 'notes': 'Congregation closed in 2026'}, 'closure note'),
+])
+def test_pin_move_guards_still_hold(extra, why):
+    p = update_entry(city='Springfield', **extra)
+    d = lat_for_meters(2500)
+    p['changes'] = [('latitude', 'replace', 0, d), ('longitude', 'replace', 0, 0)]
+    row = gate([p])['rows'][0]
+    assert row['decision'] == 'pending', why
+    assert 'coordinate_move_gt_50m' in row['reasons'] and 'replace' in row['reasons']
+
+
+def test_pin_move_over_5km_is_held_and_negated_conflict_note_allows():
+    p = update_entry(city='Springfield', match_confidence='high', match_type='Exact')
+    d = lat_for_meters(5001)
+    p['changes'] = [('latitude', 'replace', 0, d), ('longitude', 'replace', 0, 0)]
+    row = gate([p])['rows'][0]
+    assert row['decision'] == 'pending'
+    assert 'coordinate_move_gt_50m' in row['reasons'] and 'replace' in row['reasons']
+
+    p = update_entry(city='Springfield', match_confidence='high', match_type='Exact',
+                     notes='No known conflict; the congregation is not closed.')
+    d = lat_for_meters(2500)
+    p['changes'] = [('latitude', 'replace', 0, d), ('longitude', 'replace', 0, 0)]
+    assert gate([p])['rows'][0]['decision'] == 'auto'
+
+
+def test_safe_pin_move_with_unsafe_other_replace_removes_only_coordinate_reason():
+    p = update_entry(city='Springfield', match_confidence='high', match_type='Exact',
+                     phone_source_type='other')
+    d = lat_for_meters(2500)
+    p['changes'] = [('latitude', 'replace', 0, d), ('longitude', 'replace', 0, 0),
+                    ('phone', 'replace', '650-555-0100', '650-555-0199')]
+    row = gate([p])['rows'][0]
+    assert row['decision'] == 'pending'
+    assert 'replace' in row['reasons'] and 'coordinate_move_gt_50m' not in row['reasons']
