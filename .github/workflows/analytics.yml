@@ -61,7 +61,7 @@ jobs:
           --health-interval 10s --health-timeout 5s --health-retries 5
           # The final call-first join runs a parallel hash that needs an 8 MiB
           # shared segment; the Docker default 64 MiB /dev/shm is exhausted.
-          --shm-size=256mb
+          --shm-size=256m
     env:
       R2_PRIVATE_CONFIRMED: ${{ vars.R2_PRIVATE_CONFIRMED }}
       # Coverage switch (#145; owner decision 2026-12-16: national by default).
