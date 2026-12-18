@@ -56,11 +56,11 @@ jobs:
           POSTGRES_DB: postgres
         ports:
           - 127.0.0.1:5432:5432
+        # The final call-first join runs a parallel hash that needs an 8 MiB
+        # shared segment; the Docker default 64 MiB /dev/shm is exhausted.
         options: >-
           --health-cmd "pg_isready -U analytics_job -d postgres"
           --health-interval 10s --health-timeout 5s --health-retries 5
-          # The final call-first join runs a parallel hash that needs an 8 MiB
-          # shared segment; the Docker default 64 MiB /dev/shm is exhausted.
           --shm-size=256m
     env:
       R2_PRIVATE_CONFIRMED: ${{ vars.R2_PRIVATE_CONFIRMED }}
