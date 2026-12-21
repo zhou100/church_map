@@ -17,9 +17,15 @@ Never edit, move, or delete files outside `returns/`. Never delete anything in `
 
 ## Picking up work
 
+**Two lanes (from 2026-12-21).** Facebook opens are capped per day; web work is not. Run both lanes side by side:
+- **Facebook lane:** packages whose title says "Facebook second pass" (WP-1099, WP-1100, WP-1105 to WP-1200, and any later ones). Do them in your daily capped Facebook session, lowest number first, as you planned.
+- **Web lane:** every other package (WP-1201 and up, and any new ones). These need no Facebook: never open Facebook for them. Work on them every day alongside the Facebook session, lowest number first, up to four at a time. Do not wait for the Facebook lane to finish.
+
+Deliver each package on its own, as before. `needs_fix` still comes first in either lane.
+
 1. Open `status.csv`. Do the packages in this order:
    - first, any package whose `state` is `needs_fix`;
-   - then the lowest-numbered package whose `state` is `queued`.
+   - then the lowest-numbered package whose `state` is `queued` in each lane (see above).
 2. Create `returns/WP-xxxx/STARTED.md` containing the UTC time you started. This tells us, and any other worker of yours, that the package is taken. Skip a package that already has `STARTED.md` unless it is yours.
 3. Read `outbox/WP-xxxx/TASK.md`. It names the inputs, the output files, the `task` value, and the `candidate_ref` prefix.
 4. When a package is delivered, take the next one. **Don't wait for us.** Stop when no package is `queued` or `needs_fix`.
