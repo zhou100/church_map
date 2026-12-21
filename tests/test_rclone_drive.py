@@ -400,3 +400,228 @@ def test_desktop_g_flow_checks_the_same_lock_file_and_never_deletes_it():
     for field in ("state=held", "state=released", "host=", "epoch="):
         assert field in text
     assert ".churchmap-intake.lock" in RCLONE_DRIVE.read_text(encoding="utf-8")
+
+
+def test_remote_lock_status_uses_heartbeat_and_matches_local_lock(tmp_path):
+    """Issue #245 repro: old epoch + fresh heartbeat must be held on both local and remote."""
+    bin_dir = _stub_bin(tmp_path)
+    now = int(time.time())
+    lock_body = (
+        "version=1\n"
+        "state=held\n"
+        "host=desktop-box\n"
+        "started_at=1970-01-01T00:00:01Z\n"
+        "epoch=1\n"
+        f"heartbeat={now}\n"
+        "pid=1\n"
+        "token=desktop-box-1-1-tok\n"
+    )
+    remote = _seed_remote(tmp_path, lock=lock_body)
+    env = _env(tmp_path, bin_dir, tmp_path / "pgbin", CHURCHMAP_INTAKE_HOST="mac-mini")
+
+    # Local helper agrees it is held.
+    local_file = remote / ".churchmap-intake.lock"
+    local_check = subprocess.run(
+        [
+            "bash", "-c",
+            f'. "{_ROOT / "muse_handoff" / "intake_lock.sh"}" && '
+            f'_intake_lock_fresh_held "{local_file}" "{now}"',
+        ],
+        capture_output=True, text=True,
+    )
+    assert local_check.returncode == 0
+
+    # Remote lock-status must also report held (exit 1), not stale (exit 0).
+    remote_check = subprocess.run(
+        ["bash", str(RCLONE_DRIVE), "lock-status"],
+        env=env, capture_output=True, text=True,
+    )
+    assert remote_check.returncode == 1
+    assert remote_check.stdout.strip() == "held"
+
+    # Legacy format (no heartbeat line) still falls back to epoch.
+    local_file.write_text(_lock(host="desktop-box", age=60), encoding="utf-8")
+    legacy_held = subprocess.run(
+        ["bash", str(RCLONE_DRIVE), "lock-status"],
+        env=env, capture_output=True, text=True,
+    )
+    assert legacy_held.returncode == 1 and legacy_held.stdout.strip() == "held"
+
+    local_file.write_text(_lock(host="desktop-box", age=4 * 3600), encoding="utf-8")
+    legacy_stale = subprocess.run(
+        ["bash", str(RCLONE_DRIVE), "lock-status"],
+        env=env, capture_output=True, text=True,
+    )
+    assert legacy_stale.returncode == 0 and legacy_stale.stdout.strip() == "stale"
+
+
+def test_remote_lock_renews_across_ttl_and_blocks_second_mirror(tmp_path):
+    """Issue #245: normal progress across TTL renews the remote lock and blocks another mirror."""
+    bin_dir = _stub_bin(tmp_path)
+    repo, pgbin = _stage_repo(tmp_path)
+    remote = _seed_remote(tmp_path)
+
+    # Two independent mirrors (host-a and host-b) sharing one remote.
+    mirror_a = tmp_path / "mirror-a"
+    (mirror_a / "outbox" / "WP-A001").mkdir(parents=True)
+    (mirror_a / "outbox" / "WP-A001" / "TASK.md").write_text("# A001\n", encoding="utf-8")
+
+    mirror_b = tmp_path / "mirror-b"
+    (mirror_b / "outbox" / "WP-B001").mkdir(parents=True)
+    (mirror_b / "outbox" / "WP-B001" / "TASK.md").write_text("# B001\n", encoding="utf-8")
+
+    # Slow dbt stub ONLY for host-a so step 2 -> step 3 spans > TTL=2s while logging progress.
+    dbt_started = tmp_path / "dbt-started"
+    dbt_release = tmp_path / "dbt-release"
+    _write_exec(
+        repo / "analytics" / ".venv" / "bin" / "dbt",
+        "#!/usr/bin/env bash\n"
+        'if [[ ${CHURCHMAP_INTAKE_HOST:-} == host-a ]]; then\n'
+        f'  touch "{dbt_started}"\n'
+        f'  while [[ ! -f "{dbt_release}" ]]; do sleep 0.05; done\n'
+        "fi\n"
+        "exit 0\n",
+    )
+
+    env_a = _env(
+        tmp_path, bin_dir, pgbin,
+        CHURCHMAP_DRIVE_MIRROR=str(mirror_a),
+        CHURCHMAP_PRIVATE_DIR=str(tmp_path / "private-a"),
+        CHURCHMAP_INTAKE_HOST="host-a",
+        CHURCHMAP_INTAKE_LOCK_TTL="4",
+        CHURCHMAP_REMOTE_LOCK_RENEW_INTERVAL="1",
+        CHURCHMAP_INTAKE_CMD="sleep 2.5",
+        FAKE_RCLONE_LOG=str(tmp_path / "rclone-a.log"),
+    )
+    env_b = _env(
+        tmp_path, bin_dir, pgbin,
+        CHURCHMAP_DRIVE_MIRROR=str(mirror_b),
+        CHURCHMAP_PRIVATE_DIR=str(tmp_path / "private-b"),
+        CHURCHMAP_INTAKE_HOST="host-b",
+        CHURCHMAP_INTAKE_LOCK_TTL="4",
+        CHURCHMAP_REMOTE_LOCK_RENEW_INTERVAL="1",
+        FAKE_RCLONE_LOG=str(tmp_path / "rclone-b.log"),
+    )
+
+    proc_a = subprocess.Popen(
+        ["bash", str(repo / "muse_handoff" / "intake_cycle.sh")],
+        cwd=str(repo), env=env_a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        deadline = time.time() + 15
+        while not dbt_started.exists():
+            assert time.time() < deadline, "host-a never reached dbt step"
+            assert proc_a.poll() is None, f"host-a exited early: {proc_a.stderr.read()}"
+            time.sleep(0.05)
+
+        # Wait until epoch + TTL has elapsed; host-a already renewed its heartbeat
+        # right before dbt started (~2.5s in), so epoch is now >= TTL old while
+        # heartbeat is still fresh (< TTL=4s).
+        lock_fields = dict(
+            line.split("=", 1)
+            for line in (remote / ".churchmap-intake.lock").read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        epoch = int(lock_fields["epoch"])
+        heartbeat = int(lock_fields["heartbeat"])
+        assert heartbeat > epoch, f"expected remote heartbeat renewal before dbt: {lock_fields}"
+        while int(time.time()) < epoch + 4:
+            time.sleep(0.05)
+
+        proc_b = _run_cycle(tmp_path, repo, env_b)
+        assert proc_b.returncode == 0, proc_b.stdout + proc_b.stderr
+        summary_b = (tmp_path / "private-b" / "intake_log.csv").read_text(encoding="utf-8")
+        assert "remote-lock-held" in summary_b
+        assert not (remote / "outbox" / "WP-B001" / "TASK.md").exists()
+    finally:
+        dbt_release.write_text("go\n", encoding="utf-8")
+        out_a, err_a = proc_a.communicate(timeout=30)
+
+    assert proc_a.returncode == 0, out_a + err_a
+    assert (remote / "outbox" / "WP-A001" / "TASK.md").is_file()
+    calls_a = [
+        json.loads(line)
+        for line in (tmp_path / "rclone-a.log").read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    held_writes = [
+        c["stdin"] for c in calls_a
+        if c["argv"][0] == "rcat" and "state=held" in c.get("stdin", "")
+    ]
+    assert len(held_writes) >= 2, f"expected initial acquire + heartbeat renewal, got {len(held_writes)}"
+    assert all("heartbeat=" in body and "token=" in body for body in held_writes)
+
+
+def test_stalled_holder_is_taken_over_and_cannot_advance_shared_state(tmp_path):
+    """Issue #245: after host-a stalls past TTL, host-b takes over and resumed host-a cannot push."""
+    bin_dir = _stub_bin(tmp_path)
+    repo, pgbin = _stage_repo(tmp_path)
+    remote = _seed_remote(tmp_path)
+
+    mirror_a = tmp_path / "mirror-a"
+    (mirror_a / "outbox" / "WP-A999").mkdir(parents=True)
+    (mirror_a / "outbox" / "WP-A999" / "TASK.md").write_text("# stale from A\n", encoding="utf-8")
+
+    mirror_b = tmp_path / "mirror-b"
+    (mirror_b / "outbox" / "WP-B002").mkdir(parents=True)
+    (mirror_b / "outbox" / "WP-B002" / "TASK.md").write_text("# fresh from B\n", encoding="utf-8")
+
+    stall_started = tmp_path / "stall-started"
+    stall_release = tmp_path / "stall-release"
+    env_a = _env(
+        tmp_path, bin_dir, pgbin,
+        CHURCHMAP_DRIVE_MIRROR=str(mirror_a),
+        CHURCHMAP_PRIVATE_DIR=str(tmp_path / "private-a"),
+        CHURCHMAP_INTAKE_HOST="host-a",
+        CHURCHMAP_INTAKE_LOCK_TTL="2",
+        CHURCHMAP_REMOTE_LOCK_RENEW_INTERVAL="1",
+        CHURCHMAP_INTAKE_CMD=(
+            f'touch "{stall_started}"; '
+            f'while [[ ! -f "{stall_release}" ]]; do sleep 0.05; done; '
+            f'printf "wp_id,title,state\\nWP-A999,StaleA,queued\\n" > "{mirror_a / "status.csv"}"'
+        ),
+        FAKE_RCLONE_LOG=str(tmp_path / "rclone-a.log"),
+    )
+    env_b = _env(
+        tmp_path, bin_dir, pgbin,
+        CHURCHMAP_DRIVE_MIRROR=str(mirror_b),
+        CHURCHMAP_PRIVATE_DIR=str(tmp_path / "private-b"),
+        CHURCHMAP_INTAKE_HOST="host-b",
+        CHURCHMAP_INTAKE_LOCK_TTL="2",
+        CHURCHMAP_REMOTE_LOCK_RENEW_INTERVAL="1",
+        CHURCHMAP_INTAKE_CMD=(
+            f'printf "wp_id,title,state\\nWP-B002,FreshB,queued\\n" > "{mirror_b / "status.csv"}"'
+        ),
+        FAKE_RCLONE_LOG=str(tmp_path / "rclone-b.log"),
+    )
+
+    proc_a = subprocess.Popen(
+        ["bash", str(repo / "muse_handoff" / "intake_cycle.sh")],
+        cwd=str(repo), env=env_a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        deadline = time.time() + 15
+        while not stall_started.exists():
+            assert time.time() < deadline, "host-a never reached stall point"
+            assert proc_a.poll() is None, f"host-a exited early: {proc_a.stderr.read()}"
+            time.sleep(0.05)
+
+        # Wait past TTL while host-a makes no progress.
+        time.sleep(2.4)
+
+        # host-b takes over the stale remote lock and publishes its state.
+        proc_b = _run_cycle(tmp_path, repo, env_b)
+        assert proc_b.returncode == 0, proc_b.stdout + proc_b.stderr
+        assert (remote / "outbox" / "WP-B002" / "TASK.md").is_file()
+        status_after_b = (remote / "status.csv").read_text(encoding="utf-8")
+        assert "WP-B002" in status_after_b
+    finally:
+        stall_release.write_text("resume\n", encoding="utf-8")
+        out_a, err_a = proc_a.communicate(timeout=30)
+
+    # Resumed host-a must abort before pushing or altering the shared remote state.
+    assert proc_a.returncode != 0, out_a + err_a
+    assert not (remote / "outbox" / "WP-A999" / "TASK.md").exists()
+    assert (remote / "status.csv").read_text(encoding="utf-8") == status_after_b
+    summary_a = (tmp_path / "private-a" / "intake_log.csv").read_text(encoding="utf-8")
+    assert "remote-lock-lost" in summary_a
