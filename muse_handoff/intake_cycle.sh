@@ -129,6 +129,94 @@ step() {
     log "step $1: ${2:-starting}"
 }
 
+# --- owner alert for a run of pull failures --------------------------------
+# Three consecutive pull-failed rows in $SUMMARY open (or update) one issue in
+# the public repo; the first later ok cycle closes it. The issue body carries
+# only counts and the summary line, never private log contents.
+PULL_FAILURE_ALERT_STREAK=3
+PULL_FAILURE_ALERT_TITLE="${CHURCHMAP_PULL_ALERT_TITLE:-churchmap-intake: scheduled pull failing}"
+PULL_FAILURE_ALERT_REPO="${CHURCHMAP_PULL_ALERT_REPO:-zhou100/church_map}"
+PULL_FAILURE_ALERT_STATE="$PRIVATE/pull_failure.issue"
+
+pull_failure_streak() {
+    awk -F, 'NR > 1 { if ($2 == "pull-failed") n++; else n = 0 } END { print n + 0 }' \
+        "$SUMMARY" 2>/dev/null || printf '0\n'
+}
+
+alert_run() {
+    if declare -F churchmap_run_timeout >/dev/null 2>&1; then
+        churchmap_run_timeout 20 "$@"
+    else
+        "$@"
+    fi
+}
+
+update_pull_failure_alert() {
+    local status=$1 streak issue_num gh_bin body last_row new_url
+    streak="$(pull_failure_streak)"
+    gh_bin="${CHURCHMAP_GH:-$(command -v gh 2>/dev/null || true)}"
+    if (( streak >= PULL_FAILURE_ALERT_STREAK )); then
+        if [[ -z $gh_bin || ! -x $gh_bin ]]; then
+            log "alert: pull failed $streak cycles in a row; gh is unavailable, issue not created or updated"
+            return 0
+        fi
+        last_row="$(tail -n 1 "$SUMMARY" 2>/dev/null || true)"
+        body="$(printf '%s\n' \
+            "The Mac launchd intake (com.churchmap.intake) has recorded **$streak consecutive pull-failed cycles**." \
+            "" \
+            "- Latest summary row: \`$last_row\`" \
+            "- Check the Mac's \`churchmap-private/intake.log\` for the failing step and error lines." \
+            "" \
+            "Opened once and updated by \`muse_handoff/intake_cycle.sh\` while the streak lasts; closed automatically when a cycle records status \`ok\`.")"
+        issue_num=""
+        if [[ -f $PULL_FAILURE_ALERT_STATE ]]; then
+            issue_num="$(cat "$PULL_FAILURE_ALERT_STATE" 2>/dev/null || true)"
+        fi
+        if [[ ! $issue_num =~ ^[0-9]+$ ]]; then
+            issue_num="$(alert_run env GH_PROMPT_DISABLED=1 NO_COLOR=1 "$gh_bin" issue list \
+                --repo "$PULL_FAILURE_ALERT_REPO" --state open \
+                --search "in:title \"$PULL_FAILURE_ALERT_TITLE\"" \
+                --json number --jq '.[0].number // empty' 2>>"$LOG" || true)"
+        fi
+        if [[ $issue_num =~ ^[0-9]+$ ]]; then
+            if alert_run env GH_PROMPT_DISABLED=1 NO_COLOR=1 "$gh_bin" issue edit "$issue_num" \
+                    --repo "$PULL_FAILURE_ALERT_REPO" --title "$PULL_FAILURE_ALERT_TITLE" \
+                    --body "$body" >>"$LOG" 2>&1; then
+                printf '%s\n' "$issue_num" >"$PULL_FAILURE_ALERT_STATE"
+                chmod 600 "$PULL_FAILURE_ALERT_STATE" 2>/dev/null || true
+                log "alert: pull failed $streak cycles in a row; updated $PULL_FAILURE_ALERT_REPO#$issue_num"
+            else
+                log "alert: pull failed $streak cycles in a row; could not update $PULL_FAILURE_ALERT_REPO#$issue_num"
+            fi
+        elif new_url="$(alert_run env GH_PROMPT_DISABLED=1 NO_COLOR=1 "$gh_bin" issue create \
+                --repo "$PULL_FAILURE_ALERT_REPO" --title "$PULL_FAILURE_ALERT_TITLE" \
+                --body "$body" 2>>"$LOG")"; then
+            issue_num="${new_url##*/}"
+            if [[ $issue_num =~ ^[0-9]+$ ]]; then
+                printf '%s\n' "$issue_num" >"$PULL_FAILURE_ALERT_STATE"
+                chmod 600 "$PULL_FAILURE_ALERT_STATE" 2>/dev/null || true
+                log "alert: pull failed $streak cycles in a row; opened $new_url"
+            else
+                log "alert: pull failed $streak cycles in a row; issue create returned an unexpected URL"
+            fi
+        else
+            log "alert: pull failed $streak cycles in a row; could not create an issue in $PULL_FAILURE_ALERT_REPO"
+        fi
+    elif [[ $status == ok && -f $PULL_FAILURE_ALERT_STATE ]]; then
+        issue_num="$(cat "$PULL_FAILURE_ALERT_STATE" 2>/dev/null || true)"
+        if [[ $issue_num =~ ^[0-9]+$ && -n $gh_bin && -x $gh_bin ]]; then
+            if alert_run env GH_PROMPT_DISABLED=1 NO_COLOR=1 "$gh_bin" issue close "$issue_num" \
+                    --repo "$PULL_FAILURE_ALERT_REPO" \
+                    --comment "Recovered: the scheduled intake recorded status ok, so the pull-failure alert is closed." >>"$LOG" 2>&1; then
+                rm -f "$PULL_FAILURE_ALERT_STATE"
+                log "alert: scheduled intake recovered; closed $PULL_FAILURE_ALERT_REPO#$issue_num"
+            else
+                log "alert: scheduled intake recovered; could not close $PULL_FAILURE_ALERT_REPO#$issue_num"
+            fi
+        fi
+    fi
+}
+
 # Keep in sync with scripts/muse_state_store.MAX_TOTAL (5 GiB); the weekly
 # cloud inputs warn once an upload reaches 70% of that limit.
 r2_upload_limit=5368709120
@@ -160,6 +248,7 @@ write_summary() {
     printf '%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$status" "$pulled" "$ingested" \
         "$open" "$approved" "$written" "${note//,/;}" >>"$SUMMARY"
+    update_pull_failure_alert "$status" || true
 }
 
 # One shared Drive lock for every writer (the desktop hourly pull, this cycle and

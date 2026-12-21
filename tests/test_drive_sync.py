@@ -468,6 +468,50 @@ def test_a_successful_rebuild_records_the_output_it_read(tmp_path, monkeypatch):
     assert ds.rebuild() == "" and ds.built_marker().read_text().strip() == f"{ds.sha256(out)}|unbound"
 
 
+def test_geocode_restores_missing_dbt_views_and_retries_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(ds, "ROOT", tmp_path)
+    out = tmp_path / "analytics/exports/geocode_output.csv"
+    out.parent.mkdir(parents=True)
+    out.write_text("geo_id\n")
+    ok = type("P", (), dict(returncode=0, stdout="", stderr=""))()
+    missing = type("P", (), dict(
+        returncode=1,
+        stdout="",
+        stderr='psycopg.errors.UndefinedTable: relation "analytics.int_location_readiness" does not exist\n',
+    ))()
+    runs = []
+    rebuilds = []
+
+    def run(cmd, **kw):
+        runs.append([str(c) for c in cmd])
+        return missing if len(runs) == 1 else ok
+
+    def fake_rebuild():
+        rebuilds.append(1)
+        ds.built_marker().write_text(ds.geocode_build_key() + "\n", encoding="utf-8")
+        return ""
+
+    monkeypatch.setattr(ds.subprocess, "run", run)
+    monkeypatch.setattr(ds, "rebuild", fake_rebuild)
+
+    assert ds.geocode() == ""
+    assert len(runs) == 2, "the failed geocode must be retried after the rebuild"
+    assert len(rebuilds) == 1
+
+
+def test_geocode_does_not_rebuild_on_an_unrelated_geocode_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(ds, "ROOT", tmp_path)
+    out = tmp_path / "analytics/exports/geocode_output.csv"
+    out.parent.mkdir(parents=True)
+    out.write_text("geo_id\n")
+    bad = type("P", (), dict(returncode=1, stdout="", stderr="Census request failed\n"))()
+    calls = []
+    monkeypatch.setattr(ds.subprocess, "run", lambda cmd, **kw: calls.append(1) or bad)
+    monkeypatch.setattr(ds, "rebuild", lambda: pytest.fail("rebuild must not run for an unrelated error"))
+    assert ds.geocode() == "geocode_incremental.py failed"
+    assert len(calls) == 1
+
+
 def test_rebuild_runs_website_probe_between_seed_builds_and_survives_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(ds, "ROOT", tmp_path)
     exports = tmp_path / "analytics/exports"

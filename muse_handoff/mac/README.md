@@ -104,6 +104,10 @@ data volume is readable. To revert, see `OWNER_TODO.md`.
    `mirror-unwritable`, `remote-lock-held`, `rclone-lock-failed`,
    `rclone-pull-failed` or `rclone-push-failed`. Each is an owner task (or a
    held lock), not a crash.
+   Three consecutive `pull-failed` rows in
+   `~/churchmap-private/intake_log.csv` open one issue in the repository
+   (`churchmap-intake: scheduled pull failing`); later failures update that
+   issue and the first `ok` cycle closes it.
 2. A held remote lock means another host is inside its cycle. Wait for it to
    release, or after three hours the next run reclaims it. Inspect with
    `rclone cat gdrive:churchmap-handoff/.churchmap-intake.lock`.
