@@ -44,6 +44,11 @@ python3 analytics/scripts/build_seeds.py   # picks up returns/recheck/results_cu
 DBT_PROFILES_DIR=analytics/dbt analytics/.venv/bin/dbt build --project-dir analytics/dbt --full-refresh  # seeds are small; refresh picks up new columns
 ```
 
+The project macro `analytics/dbt/macros/reset_csv_table.sql` keeps
+`--full-refresh` from dropping a seed table `CASCADE` (and the dependent view
+layer with it) when the seed columns and configured types are unchanged; only a
+real seed schema change takes the drop/recreate path.
+
 ## Ingesting a Muse return
 
 ```bash

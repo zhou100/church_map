@@ -1315,10 +1315,32 @@ def geocode() -> str:
     a receipt fixed after a build that found no binding (no pins) rebuilds even though
     the output is unchanged.
     Returns "" on success (or nothing to do), else what failed."""
-    p = subprocess.run([str(ROOT / "analytics/.venv/bin/python"),
-                        str(ROOT / "analytics/scripts/geocode_incremental.py"), "--fetch"])
+    def run_geocode():
+        p = subprocess.run(
+            [str(ROOT / "analytics/.venv/bin/python"),
+             str(ROOT / "analytics/scripts/geocode_incremental.py"), "--fetch"],
+            capture_output=True, text=True,
+        )
+        if getattr(p, "stdout", None):
+            print(p.stdout, end="")
+        if getattr(p, "stderr", None):
+            print(p.stderr, end="", file=sys.stderr)
+        return p
+
+    p = run_geocode()
     if p.returncode != 0:
-        return "geocode_incremental.py failed"
+        output = f"{getattr(p, 'stdout', '') or ''}{getattr(p, 'stderr', '') or ''}"
+        if "UndefinedTable" not in output and "does not exist" not in output:
+            return "geocode_incremental.py failed"
+        # A dbt --full-refresh that aborts after dropping seed tables can leave
+        # the views geocode input reads missing; earlier cycles then fail here
+        # before rebuild() ever runs. Restore the dbt layer and retry once.
+        failed = rebuild()
+        if failed:
+            return failed
+        p = run_geocode()
+        if p.returncode != 0:
+            return "geocode_incremental.py failed"
     marker = built_marker()
     current = geocode_build_key()
     if marker.exists() and marker.read_text(encoding="utf-8").strip() == current:
