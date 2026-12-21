@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { renderLanding } from './renderLanding.js'
 import { renderStatus } from './renderStatus.js'
-import { loadCoverageOrNull, loadStatsOrNull } from './prerenderStats.js'
 
 const SITE_NAME = 'ChurchMap'
 const SITE_URL = process.env.VITE_SITE_URL || 'https://churchmap.yujun.net'
@@ -170,39 +169,31 @@ try {
     '/src/components/PrerenderedChurch.jsx',
   )
   const { buildChurchSeo } = await server.ssrLoadModule('/src/seo/church.js')
-  const { buildCoverageSeo, readCoverage } = await server.ssrLoadModule('/src/coverage.js')
-  const [exampleChurch, stats, coverageRecord] = await Promise.all([
-    fetchJson(`/api/churches/${EXAMPLE_CHURCH_ID}`),
-    loadStatsOrNull(fetchJson),
-    loadCoverageOrNull(fetchJson),
-  ])
-  // Only a record the page can read is baked in; anything else loads live.
-  const coverage = readCoverage(coverageRecord) ? coverageRecord : null
+  const { buildCoverageSeo } = await server.ssrLoadModule('/src/coverage.js')
+  const exampleChurch = await fetchJson(`/api/churches/${EXAMPLE_CHURCH_ID}`)
   const profiles = await loadPrerenderProfiles(exampleChurch)
   const distUrl = new URL('../dist/', import.meta.url)
   const indexUrl = new URL('index.html', distUrl)
   const baseHtml = await readFile(indexUrl, 'utf8')
 
-  const landingMarkup = renderLanding(Landing, exampleChurch, stats)
+  // Counts change in production between builds, so the static HTML carries
+  // the no-number fallback and both pages fetch the live API in the browser.
+  const landingMarkup = renderLanding(Landing, exampleChurch)
   await writeFile(
     indexUrl,
     withPrerenderData(withRoot(baseHtml, landingMarkup), {
       landingExample: exampleChurch,
-      landingStats: stats,
     }),
   )
 
-  const statusMarkup = renderStatus(Status, stats, coverage)
-  const statusSeo = buildCoverageSeo(stats, readCoverage(coverage))
+  const statusMarkup = renderStatus(Status)
+  const statusSeo = buildCoverageSeo(null, null)
   await writeRoute(
     distUrl,
     '/status',
-    withPrerenderData(
-      withRoot(
-        withSeo(baseHtml, { ...statusSeo, canonicalPath: '/status' }),
-        statusMarkup,
-      ),
-      { statusStats: stats, statusCoverage: coverage },
+    withRoot(
+      withSeo(baseHtml, { ...statusSeo, canonicalPath: '/status' }),
+      statusMarkup,
     ),
   )
 

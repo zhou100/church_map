@@ -44,6 +44,7 @@ test('extractCoverage reads visible counts when valid', () => {
 
 test('formatCount and formatUtcTimestamp are locale/timezone deterministic', () => {
   assert.equal(formatCount(133026), '133,026')
+  assert.equal(formatCount(8492), '8,492')
   assert.equal(formatUtcTimestamp('2026-12-09T23:05:00+00:00'), 'Dec 9, 2026, 11:05 PM UTC')
   assert.equal(formatUtcTimestamp('not-a-date'), null)
   assert.equal(formatUtcTimestamp(null), null)

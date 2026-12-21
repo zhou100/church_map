@@ -5,7 +5,7 @@ import AccountButton from '../components/AccountButton'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
-import { detectLocation, getStats, listChurches } from '../api/client'
+import { detectLocation, getCoverage, getStats, listChurches } from '../api/client'
 import {
   cityLanguageChips,
   fitReason,
@@ -23,6 +23,7 @@ import { EMPTY_PREFERENCES, hasPreferences, loadPreferences, savePreferences } f
 import { prefetchFirstPage } from '../searchScope'
 import { previewKey, previewStatus as previewStatusOf, previewStep } from '../landingPreview'
 import { extractCoverage } from '../directoryCounts'
+import { heroNumber, readCoverage } from '../coverage'
 import CoverageBand from '../components/CoverageBand'
 import DenominationLabel from '../components/DenominationLabel'
 import OsmDataNotice from '../components/OsmDataNotice'
@@ -190,13 +191,15 @@ function ExampleProfileShowcase({ church }) {
   )
 }
 
-export default function Landing({ exampleChurch, initialStats = null }) {
+export default function Landing({ exampleChurch, initialStats = null, initialCoverage = null }) {
   const navigate = useNavigate()
   const [location, setLocation] = useState('')
   const [locationError, setLocationError] = useState('')
   const [locating, setLocating] = useState(false)
   const [coverage, setCoverage] = useState(() => extractCoverage(initialStats))
-  const [coverageFailed, setCoverageFailed] = useState(false)
+  const [visitReady, setVisitReady] = useState(
+    () => heroNumber(readCoverage(initialCoverage)).visitReady,
+  )
   // The map renders client-side only (see LandingMap); the prerendered page
   // and the first hydration pass both show the placeholder.
   const [LandingMap, setLandingMap] = useState(null)
@@ -294,14 +297,15 @@ export default function Landing({ exampleChurch, initialStats = null }) {
     getStats()
       .then(data => {
         const next = extractCoverage(data)
-        if (next) {
-          setCoverage(next)
-          setCoverageFailed(false)
-        } else {
-          setCoverageFailed(true)
-        }
+        setCoverage(next)
       })
-      .catch(() => setCoverageFailed(true))
+      .catch(() => setCoverage(null))
+
+    getCoverage()
+      .then(data => {
+        setVisitReady(heroNumber(readCoverage(data)).visitReady)
+      })
+      .catch(() => setVisitReady(null))
 
     setPrefs(loadPreferences())
 
@@ -515,7 +519,7 @@ export default function Landing({ exampleChurch, initialStats = null }) {
           </div>
         </section>
 
-        <CoverageBand coverage={coverage} failed={coverageFailed} />
+        <CoverageBand coverage={coverage} visitReady={visitReady} />
 
         <section className="dimensions-invitation" id="about" aria-labelledby="dimensions-title">
           <div>

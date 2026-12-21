@@ -182,3 +182,12 @@ test('status page without an analytics record says it is loading, never shows ze
     assert.ok(markup.includes('How we keep it accurate'))
   })
 })
+
+test('status prerender without live data carries no count from an earlier run', async () => {
+  await withStatusModule(Status => {
+    const markup = renderStatus(Status)
+    assert.ok(markup.includes('Loading the latest analytics run'))
+    assert.ok(markup.includes('Loading current coverage'))
+    assert.doesNotMatch(markup, /coverage-hero-number|status-grid|5,953|133,026|8,492|8,481/)
+  })
+})

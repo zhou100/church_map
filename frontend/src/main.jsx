@@ -49,22 +49,11 @@ const app = (
         <Routes>
           <Route
             path="/"
-            element={(
-              <Landing
-                exampleChurch={prerenderData.landingExample}
-                initialStats={prerenderData.landingStats}
-              />
-            )}
+            element={<Landing exampleChurch={prerenderData.landingExample} />}
           />
           <Route path="/search" element={lazyRoute(Search)} />
           <Route path="/church/:id" element={lazyRoute(ChurchDetail)} />
-          <Route
-            path="/status"
-            element={lazyRoute(Status, {
-              initialStats: prerenderData.statusStats ?? prerenderData.landingStats ?? null,
-              initialCoverage: prerenderData.statusCoverage ?? null,
-            })}
-          />
+          <Route path="/status" element={lazyRoute(Status)} />
           <Route path="/privacy" element={lazyRoute(Privacy)} />
         </Routes>
       </BrowserRouter>
