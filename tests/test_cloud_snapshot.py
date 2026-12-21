@@ -19,7 +19,7 @@ import uuid
 
 
 def snap(n=10):
-    return s.Snapshot(tuple((i, 'fixture', *([None] * 11), False) for i in range(n)),
+    return s.Snapshot(tuple((i, 'fixture', *([None] * 11), False, None) for i in range(n)),
                       'source-fixture', datetime.now(timezone.utc), 'a' * 64, n * 100)
 
 
