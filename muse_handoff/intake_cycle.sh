@@ -107,11 +107,60 @@ RCLONE_REMOTE="${CHURCHMAP_RCLONE_REMOTE:-}"
 MIRROR="${CHURCHMAP_DRIVE_MIRROR:-/Volumes/data/code/churchmap-drive/churchmap-handoff}"
 RCLONE_DRIVE="$REPO/muse_handoff/mac/rclone_drive.sh"
 REMOTE_LOCK_OWNED=0
+REMOTE_LOCK_LOST=0
+REMOTE_LOCK_LAST_RENEW=0
+REMOTE_LOCK_RENEW_INTERVAL="${CHURCHMAP_REMOTE_LOCK_RENEW_INTERVAL:-}"
+if [[ ! $REMOTE_LOCK_RENEW_INTERVAL =~ ^[1-9][0-9]*$ ]]; then
+    REMOTE_LOCK_RENEW_INTERVAL=$(( INTAKE_LOCK_TTL / 3 ))
+    ((REMOTE_LOCK_RENEW_INTERVAL < 1)) && REMOTE_LOCK_RENEW_INTERVAL=1
+fi
 if [[ -n $RCLONE_REMOTE ]]; then
     export CHURCHMAP_DRIVE="$MIRROR"
     export CHURCHMAP_DRIVE_MIRROR="$MIRROR"
     export CHURCHMAP_RCLONE_REMOTE="$RCLONE_REMOTE"
 fi
+
+_remote_lock_maybe_renew() {
+    ((REMOTE_LOCK_OWNED == 1)) || return 0
+    [[ -n $RCLONE_REMOTE && -x $RCLONE_DRIVE ]] || return 0
+    local now rc=0
+    now="$(date -u +%s)"
+    ((now - REMOTE_LOCK_LAST_RENEW >= REMOTE_LOCK_RENEW_INTERVAL)) || return 0
+    "$RCLONE_DRIVE" lock-heartbeat >>"$LOG" 2>&1 || rc=$?
+    if ((rc == 0)); then
+        REMOTE_LOCK_LAST_RENEW="$now"
+    elif ((rc == 1)); then
+        REMOTE_LOCK_OWNED=0
+        REMOTE_LOCK_LOST=1
+        printf '%s lock: remote lock lost during heartbeat renewal\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$LOG" 2>/dev/null || true
+    fi
+    return 0
+}
+
+require_remote_lock() {
+    [[ -n $RCLONE_REMOTE ]] || return 0
+    local stage=$1 now rc=0
+    if ((REMOTE_LOCK_LOST == 1 || REMOTE_LOCK_OWNED == 0)); then
+        rc=1
+    else
+        now="$(date -u +%s)"
+        if ((now - REMOTE_LOCK_LAST_RENEW >= REMOTE_LOCK_RENEW_INTERVAL)); then
+            "$RCLONE_DRIVE" lock-heartbeat >>"$LOG" 2>&1 || rc=$?
+            ((rc == 0)) && REMOTE_LOCK_LAST_RENEW="$now"
+        else
+            "$RCLONE_DRIVE" lock-verify >>"$LOG" 2>&1 || rc=$?
+        fi
+    fi
+    if ((rc != 0)); then
+        REMOTE_LOCK_OWNED=0
+        REMOTE_LOCK_LOST=1
+        log "lock: remote lock lost before $stage; aborting without advancing shared state"
+        write_summary "lock-lost" "${pulled:-0}" "${ingested:-0}" "${open_work:-0}" \
+            "${approved:-0}" "${written:-0}" "remote-lock-lost"
+        exit 1
+    fi
+}
 
 log() {
     local line
@@ -121,6 +170,7 @@ log() {
     if [[ ${INTAKE_LOCK_OWNED:-0} == 1 ]] && declare -F intake_lock_heartbeat >/dev/null; then
         intake_lock_heartbeat || true
     fi
+    _remote_lock_maybe_renew
 }
 
 # One durable line per pipeline step, written when the step starts. If a step
@@ -289,6 +339,7 @@ if [[ -n $RCLONE_REMOTE ]]; then
         write_summary "skipped" 0 0 0 0 0 "mirror-unwritable"
         exit 0
     fi
+    export CHURCHMAP_REMOTE_LOCK_TOKEN="$INTAKE_LOCK_TOKEN"
     "$RCLONE_DRIVE" lock-acquire >>"$LOG" 2>&1
     lock_rc=$?
     if ((lock_rc == 1)); then
@@ -301,6 +352,8 @@ if [[ -n $RCLONE_REMOTE ]]; then
         exit 1
     fi
     REMOTE_LOCK_OWNED=1
+    REMOTE_LOCK_LOST=0
+    REMOTE_LOCK_LAST_RENEW="$(date -u +%s)"
     step pull "rclone $RCLONE_REMOTE -> $MIRROR"
     log "pull: rclone $RCLONE_REMOTE -> $MIRROR"
     if ! "$RCLONE_DRIVE" pull >>"$LOG" 2>&1; then
@@ -624,6 +677,7 @@ fi
 # so a slow upload cannot hold the intake lock. Any failure or timeout is logged
 # and never interrupts local publishing or leaves an incomplete pointer in R2.
 step r2_inputs "uploading private research inputs to R2"
+require_remote_lock "r2_inputs"
 if [[ -n ${R2_ACCOUNT_ID:-} && -n ${R2_ACCESS_KEY_ID:-} \
         && -n ${R2_SECRET_ACCESS_KEY:-} && -n ${R2_BUCKET:-} \
         && ${R2_PRIVATE_CONFIRMED:-} == true ]]; then
@@ -671,6 +725,7 @@ publish_note=""
 run_dir=""
 
 step publish "read-only publication gate"
+require_remote_lock "publish"
 if [[ -z ${PUBLISH_DATABASE_URL:-} ]]; then
     log "publish: skipped (PUBLISH_DATABASE_URL is not set)"
     publish_note="publish-secret-missing"
@@ -755,6 +810,7 @@ fi
 
 # --- 6. top up Muse's queue ----------------------------------------------
 step topup "checking the open Muse queue"
+require_remote_lock "topup"
 if [[ -x $REPO/muse_handoff/topup_queue.sh ]]; then
     threshold="${CHURCHMAP_TOPUP_BELOW:-12}"
     if (( ${open_work:-0} < threshold )); then
@@ -769,6 +825,7 @@ fi
 
 # --- 7. push new work and status back to the Drive remote ------------------
 if [[ -n $RCLONE_REMOTE ]]; then
+    require_remote_lock "push"
     log "push: rclone $MIRROR -> $RCLONE_REMOTE"
     if ! "$RCLONE_DRIVE" push >>"$LOG" 2>&1; then
         log "push: rclone push failed; see $LOG"

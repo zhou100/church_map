@@ -7,9 +7,11 @@
 #
 #   muse_handoff/mac/rclone_drive.sh pull          remote -> mirror
 #   muse_handoff/mac/rclone_drive.sh push          mirror -> remote
-#   muse_handoff/mac/rclone_drive.sh lock-status   free|released|stale|self|held
-#   muse_handoff/mac/rclone_drive.sh lock-acquire  write this host's lock
-#   muse_handoff/mac/rclone_drive.sh lock-release  mark the lock released
+#   muse_handoff/mac/rclone_drive.sh lock-status     free|released|stale|self|held
+#   muse_handoff/mac/rclone_drive.sh lock-acquire    write this host's lock
+#   muse_handoff/mac/rclone_drive.sh lock-heartbeat  refresh heartbeat if still owned
+#   muse_handoff/mac/rclone_drive.sh lock-verify     exit 0 only if this host/token still holds it
+#   muse_handoff/mac/rclone_drive.sh lock-release    mark the lock released
 #
 # pull copies returns/ and status.csv. push copies the mirror's outbox/,
 # status.csv, README_FOR_MUSE.md, reference/ and feedback/ - everything
@@ -55,6 +57,7 @@ PRIVATE_MIRROR="${CHURCHMAP_RCLONE_PRIVATE_MIRROR:-$(dirname "$MIRROR")/churchma
 RCLONE="${CHURCHMAP_RCLONE_BIN:-rclone}"
 LOCK_TTL="${CHURCHMAP_INTAKE_LOCK_TTL:-10800}"
 HOST="${CHURCHMAP_INTAKE_HOST:-$(hostname 2>/dev/null || printf 'unknown')}"
+LOCK_TOKEN="${CHURCHMAP_REMOTE_LOCK_TOKEN:-}"
 LOCK_NAME=".churchmap-intake.lock"
 COPY_FLAGS=(--update --checksum)
 LOCK_CONTENT=""
@@ -119,6 +122,10 @@ do_pull() {
 
 do_push() {
     [[ -d $MIRROR ]] || die "mirror $MIRROR does not exist; run pull first"
+    if [[ -n $LOCK_TOKEN ]] && ! lock_verify; then
+        log "push: remote lock is no longer held by $HOST; refusing to push"
+        return 1
+    fi
     local rc=0
     # Package files and reference material first; status.csv last. Muse reads
     # status.csv to decide what to open, so a package is never listed as queued
@@ -172,7 +179,7 @@ lock_field() {
 }
 
 lock_status() {
-    local listed state epoch host now age
+    local listed state epoch heartbeat fresh host stored_token now age
     lock_list
     listed=$?
     case "$listed" in
@@ -195,19 +202,28 @@ lock_status() {
         *) printf 'free'; return 0 ;;
     esac
     host="$(lock_field host)"
+    stored_token="$(lock_field token)"
     if [[ -n $host && $host == "$HOST" ]]; then
-        # The local lock already keeps one process per host; a fresh marker
-        # from this host is a crashed earlier run, so it can be reclaimed.
-        printf 'self'
-        return 0
+        if [[ -z $LOCK_TOKEN || -z $stored_token || $stored_token == "$LOCK_TOKEN" ]]; then
+            # The local lock already keeps one process per host; a fresh marker
+            # from this host with matching (or legacy absent) token is ours or a
+            # crashed earlier run on the same host.
+            printf 'self'
+            return 0
+        fi
     fi
     epoch="$(lock_field epoch)"
-    if [[ ! $epoch =~ ^[0-9]+$ ]]; then
+    heartbeat="$(lock_field heartbeat)"
+    if [[ $heartbeat =~ ^[0-9]+$ ]]; then
+        fresh="$heartbeat"
+    elif [[ $epoch =~ ^[0-9]+$ ]]; then
+        fresh="$epoch"
+    else
         printf 'stale'
         return 0
     fi
     now="$(date -u +%s)"
-    age=$((now - epoch))
+    age=$((now - fresh))
     ((age < 0)) && age=0
     if ((age >= LOCK_TTL)); then
         printf 'stale'
@@ -218,13 +234,22 @@ lock_status() {
 }
 
 lock_body() {
-    # lock_body STATE STARTED_AT EPOCH PID
-    printf 'version=1\nstate=%s\nhost=%s\nstarted_at=%s\nepoch=%s\npid=%s\n' \
-        "$1" "$HOST" "$2" "$3" "$4"
+    # lock_body STATE STARTED_AT EPOCH HEARTBEAT PID TOKEN
+    printf 'version=1\nstate=%s\nhost=%s\nstarted_at=%s\nepoch=%s\nheartbeat=%s\npid=%s\ntoken=%s\n' \
+        "$1" "$HOST" "$2" "$3" "$4" "$5" "$6"
+}
+
+_lock_owned_by_us() {
+    local state host stored_token
+    state="$(lock_field state)"
+    host="$(lock_field host)"
+    stored_token="$(lock_field token)"
+    [[ $state == held && $host == "$HOST" ]] || return 1
+    [[ -z $LOCK_TOKEN || $stored_token == "$LOCK_TOKEN" ]]
 }
 
 lock_acquire() {
-    local status started_at epoch pid verify
+    local status started_at epoch pid token stored_state stored_host stored_token
     if ! status="$(lock_status)"; then
         log "lock: remote lock is $status; not acquiring"
         [[ $status == unknown ]] && return 2
@@ -233,41 +258,102 @@ lock_acquire() {
     started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     epoch="$(date -u +%s)"
     pid=$$
-    lock_body held "$started_at" "$epoch" "$pid" \
+    token="${LOCK_TOKEN:-${HOST}-${pid}-${epoch}-${RANDOM:-0}${RANDOM:-0}}"
+    lock_body held "$started_at" "$epoch" "$epoch" "$pid" "$token" \
         | "$RCLONE" rcat "$REMOTE/$LOCK_NAME" || {
         log "lock: could not write $REMOTE/$LOCK_NAME"
         return 2
     }
-    if ! verify="$(lock_status)"; then
-        log "lock: wrote the lock but it is $verify; not acquired"
+    if ! lock_read; then
+        log "lock: wrote the lock but could not read it back; not acquired"
         return 2
     fi
-    case "$verify" in
-        self) ;;
-        *)
-            log "lock: wrote the lock but it reads back as $verify; not acquired"
-            return 2
-            ;;
-    esac
+    stored_state="$(lock_field state)"
+    stored_host="$(lock_field host)"
+    stored_token="$(lock_field token)"
+    if [[ $stored_state != held || $stored_host != "$HOST" || $stored_token != "$token" ]]; then
+        log "lock: wrote the lock but read back state=$stored_state host=$stored_host; not acquired"
+        return 2
+    fi
     log "lock: acquired for $HOST until $((epoch + LOCK_TTL))"
     return 0
 }
 
+lock_verify() {
+    local listed
+    lock_list
+    listed=$?
+    case "$listed" in
+        0) ;;
+        1) log "lock: remote lock is absent"; return 1 ;;
+        *) log "lock: could not list remote lock"; return 2 ;;
+    esac
+    if ! lock_read; then
+        log "lock: could not read remote lock"
+        return 2
+    fi
+    if ! _lock_owned_by_us; then
+        log "lock: remote lock is no longer owned by $HOST (state=$(lock_field state) host=$(lock_field host))"
+        return 1
+    fi
+    return 0
+}
+
+lock_heartbeat() {
+    local listed started_at epoch pid stored_token now
+    lock_list
+    listed=$?
+    case "$listed" in
+        0) ;;
+        1) log "lock: remote lock disappeared before heartbeat"; return 1 ;;
+        *) log "lock: could not list remote lock for heartbeat"; return 2 ;;
+    esac
+    if ! lock_read; then
+        log "lock: could not read remote lock for heartbeat"
+        return 2
+    fi
+    if ! _lock_owned_by_us; then
+        log "lock: remote lock is no longer held by $HOST; skipping heartbeat"
+        return 1
+    fi
+    started_at="$(lock_field started_at)"
+    [[ -n $started_at ]] || started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    epoch="$(lock_field epoch)"
+    now="$(date -u +%s)"
+    [[ $epoch =~ ^[0-9]+$ ]] || epoch="$now"
+    pid="$(lock_field pid)"
+    [[ -n $pid ]] || pid=$$
+    stored_token="$(lock_field token)"
+    lock_body held "$started_at" "$epoch" "$now" "$pid" "$stored_token" \
+        | "$RCLONE" rcat "$REMOTE/$LOCK_NAME" || {
+        log "lock: could not renew remote lock heartbeat"
+        return 2
+    }
+    if ! lock_read || ! _lock_owned_by_us; then
+        log "lock: remote lock ownership changed during heartbeat"
+        return 1
+    fi
+    log "lock: renewed heartbeat for $HOST until $((now + LOCK_TTL))"
+    return 0
+}
+
 lock_release() {
-    local state host started_at epoch
+    local started_at epoch stored_token now
     if ! lock_read; then
         log "lock: no remote lock to release"
         return 0
     fi
-    state="$(lock_field state)"
-    host="$(lock_field host)"
-    if [[ $state != held || $host != "$HOST" ]]; then
+    if ! _lock_owned_by_us; then
         log "lock: remote lock is not held by $HOST; leaving it alone"
         return 0
     fi
     started_at="$(lock_field started_at)"
+    [[ -n $started_at ]] || started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     epoch="$(lock_field epoch)"
-    lock_body released "$started_at" "$epoch" "$$" \
+    now="$(date -u +%s)"
+    [[ $epoch =~ ^[0-9]+$ ]] || epoch="$now"
+    stored_token="$(lock_field token)"
+    lock_body released "$started_at" "$epoch" "$now" "$$" "$stored_token" \
         | "$RCLONE" rcat "$REMOTE/$LOCK_NAME" || {
         log "lock: could not mark the remote lock released"
         return 1
@@ -278,7 +364,7 @@ lock_release() {
 
 usage() {
     cat <<'EOF'
-usage: rclone_drive.sh pull|push|lock-status|lock-acquire|lock-release
+usage: rclone_drive.sh pull|push|lock-status|lock-acquire|lock-heartbeat|lock-verify|lock-release
 
 Environment (normally in ~/.config/churchmap/intake.env):
   CHURCHMAP_RCLONE_REMOTE          gdrive:churchmap-handoff (required)
@@ -308,6 +394,14 @@ case "${1:-}" in
     lock-acquire)
         need_rclone
         lock_acquire
+        ;;
+    lock-heartbeat)
+        need_rclone
+        lock_heartbeat
+        ;;
+    lock-verify)
+        need_rclone
+        lock_verify
         ;;
     lock-release)
         need_rclone
