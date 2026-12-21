@@ -35,6 +35,7 @@ COLUMNS = [
     ("external_id", "text"),
     ("denomination", "text"),
     ("has_google_address", "boolean"),
+    ("readiness_status", "text"),
 ]
 
 
@@ -46,8 +47,9 @@ def main() -> None:
     src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     rows = src.execute(
         """SELECT church_id, name, address, city, state, zip_code, latitude, longitude,
-                  website, phone, source, external_id, denomination,
-                  TRIM(COALESCE(google_address, '')) != ''
+               website, phone, source, external_id, denomination,
+               TRIM(COALESCE(google_address, '')) != '',
+               NULL
            FROM Churches"""
     ).fetchall()
     taken_at = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
@@ -66,6 +68,9 @@ def main() -> None:
             + ", ".join(f"{c} {t}" for c, t in COLUMNS)
             + ")"
         )
+        # Additive column for sidecars created before readiness_status was
+        # captured; existing views and grants stay untouched.
+        cur.execute("ALTER TABLE raw.churches ADD COLUMN IF NOT EXISTS readiness_status text")
         cur.execute(
             "CREATE TABLE IF NOT EXISTS raw.snapshot_meta ("
             "snapshot_source text, snapshot_taken_at timestamptz, loaded_at timestamptz)"
