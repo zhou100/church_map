@@ -1231,3 +1231,73 @@ def test_pull_rejects_file_mutated_mid_copy(queue, monkeypatch):
     assert not (ret / "run_log_WP0001.md").exists()
     assert not ds.received_path().exists()
     assert recheck_calls == []
+
+
+def test_failed_batch_recheck_resumes_when_switching_to_per_package_mode(queue, monkeypatch):
+    """Issue #187 comment 7920603713: failed batch re-check must resume under --no-batch-recheck."""
+    drive, ret, wp = queue
+    rechecks, builds = _recheck_and_build_driver(monkeypatch, [1, 0])
+    _deliver(wp)
+
+    batch_args = _pull_batch_args()
+    assert ds.cmd_pull(batch_args) == 1
+    assert len(rechecks) == 1 and builds == []
+    assert ds.load_status()["WP-0001"]["state"] == "pending_build"
+
+    per_pkg_args = type("A", (), dict(again=[], no_recheck=False, no_batch_recheck=True,
+                                      no_build=False, no_geocode=True))
+    rc = ds.cmd_pull(per_pkg_args)
+    assert (rc, len(rechecks), len(builds)) == (0, 2, 1)
+    assert ds.load_status()["WP-0001"]["state"] == "ingested"
+
+
+def test_failed_per_package_recheck_resumes_when_switching_to_batch_mode(queue, monkeypatch):
+    """Issue #187 comment 7920603713: failed per-package re-check must resume under batch mode."""
+    drive, ret, wp = queue
+    rechecks, builds = _recheck_and_build_driver(monkeypatch, [1, 0])
+    _deliver(wp)
+
+    per_pkg_args = type("A", (), dict(again=[], no_recheck=False, no_batch_recheck=True,
+                                      no_build=False, no_geocode=True))
+    assert ds.cmd_pull(per_pkg_args) == 1
+    assert len(rechecks) == 1 and builds == []
+    assert ds.load_status()["WP-0001"]["state"] != "ingested"
+
+    batch_args = _pull_batch_args()
+    rc = ds.cmd_pull(batch_args)
+    assert (rc, len(rechecks), len(builds)) == (0, 2, 1)
+    assert ds.load_status()["WP-0001"]["state"] == "ingested"
+
+
+def test_missing_received_return_file_is_never_marked_ingested_even_with_allow_missing(queue, monkeypatch):
+    """Issue #187 comment 7920603713: deleting a received return file must not skip re-check or mark ingested."""
+    drive, ret, wp = queue
+    rechecks, builds = _recheck_and_build_driver(monkeypatch, [1, 0])
+    build_flags = []
+    monkeypatch.setattr(ds, "rebuild", lambda allow_missing_inputs=False: build_flags.append(allow_missing_inputs) or "")
+    _deliver(wp)
+
+    batch_args = _pull_batch_args()
+    assert ds.cmd_pull(batch_args) == 1
+    assert len(rechecks) == 1 and build_flags == []
+
+    # Delete the local ingested return file after received.csv recorded it.
+    (ret / "new_candidates_WP0001.csv").unlink()
+
+    # Strict mode: must refuse to build and must not mark ingested.
+    assert ds.cmd_pull(batch_args) == 1
+    assert build_flags == []
+    row = ds.load_status()["WP-0001"]
+    assert row["state"] == "pending_build"
+    assert "new_candidates_WP0001.csv" in row["build_error"]
+
+    # Explicit --allow-missing-inputs: build may proceed, yet the missing-file
+    # package must stay pending_build (not ingested).
+    allow_args = type("A", (), dict(again=[], no_recheck=False, no_batch_recheck=False,
+                                    no_build=False, no_geocode=True, allow_missing_inputs=True))
+    assert ds.cmd_pull(allow_args) == 0
+    assert build_flags == [True]
+    row = ds.load_status()["WP-0001"]
+    assert row["state"] == "pending_build"
+    assert row["ingested_at"] == ""
+    assert "new_candidates_WP0001.csv" in row["build_error"]
