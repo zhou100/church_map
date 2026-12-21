@@ -24,6 +24,8 @@ with c as materialized (
         phone_displayable,
         phone_source_type,
         pin_usable,
+        latitude,
+        longitude,
         duplicate_of_church_id
     from {{ ref('int_candidate_readiness') }}
 ),
@@ -37,6 +39,10 @@ m as materialized (
       and (call_first_live_checked_at at time zone 'utc')::date
           between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
               and '{{ var("as_of_date") }}'::date + 1
+),
+pub as materialized (
+    select candidate_id, latitude, longitude, coords_ok
+    from {{ ref('stg_published_candidates') }}
 ),
 denom as (
     select denomination_key, scope_status
@@ -69,6 +75,22 @@ eligible as (
                 or (c.phone_displayable and c.phone_source_type = 'own_site')
             )
             and m.candidate_id is not null
+            -- For a new congregation already published from Muse, compare
+            -- the candidate pin with the published row pin using the same
+            -- 1,000 m rule as int_published_call_first_readiness.
+            and (
+                pub.candidate_id is null
+                or (
+                    pub.coords_ok
+                    and coalesce(
+                        6371000.0 * 2.0 * asin(least(1.0, sqrt(
+                            power(sin(radians(c.latitude - pub.latitude) / 2.0), 2) +
+                            cos(radians(pub.latitude)) * cos(radians(c.latitude)) *
+                            power(sin(radians(c.longitude - pub.longitude) / 2.0), 2)
+                        ))),
+                        0) <= 1000
+                )
+            )
                                                                       as call_first_profile_eligible,
         case
             when coalesce(c.muse_status, '') = 'closed' then 'closed'::text
@@ -81,6 +103,7 @@ eligible as (
     left join denom ds
         on ds.denomination_key = lower(c.denomination_stated)
     left join dups using (candidate_id)
+    left join pub using (candidate_id)
 )
 select
     candidate_id,
