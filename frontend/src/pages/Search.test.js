@@ -158,3 +158,52 @@ test('zero preference matches on non-empty results offer inline Reset filters', 
 
   await act(async () => { reactRoot.unmount() })
 })
+
+test('city-bound radius empty state does not claim unmapped churches never appear', async () => {
+  const reactRoot = await mountSearch('/search?city=Sparse&state=WY&near=1&center=city&miles=5', async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({
+      'x-search-scope': 'radius',
+      'x-search-radius-miles': '5.0',
+      'x-search-widened': '0',
+    }),
+    json: async () => [],
+  }))
+
+  const empty = document.querySelector('.empty-state')
+  assert.ok(empty, 'empty state rendered for empty 5-mile city radius search')
+  const text = empty.textContent
+  assert.doesNotMatch(text, /Churches without coordinates cannot appear in a distance search\./)
+  assert.match(text, /No churches found within 5 miles of the approximate center of Sparse\./)
+  assert.match(text, /included for Sparse/i)
+
+  await act(async () => { reactRoot.unmount() })
+})
+
+test('city-bound radius search renders mixed mapped and unmapped rows with accurate list-end copy', async () => {
+  const reactRoot = await mountSearch('/search?city=Sparse&state=WY&near=1&center=city&miles=5', async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({
+      'x-search-scope': 'radius',
+      'x-search-radius-miles': '5.0',
+      'x-search-widened': '0',
+      'x-search-unmapped-count': '1',
+    }),
+    json: async () => [
+      { id: 10, name: 'Mapped Chapel', city: 'Sparse', state: 'WY', latitude: 41.14, longitude: -104.82, distance_miles: 1.2, total_count: 2 },
+      { id: 11, name: 'Unmapped Fellowship', city: 'Sparse', state: 'WY', latitude: null, longitude: null, distance_miles: null, total_count: 2 },
+    ],
+  }))
+
+  assert.equal(document.querySelector('.empty-state'), null)
+  const text = document.body.textContent
+  assert.match(text, /Mapped Chapel/)
+  assert.match(text, /Unmapped Fellowship/)
+  const listEnd = document.querySelector('.list-end')
+  assert.ok(listEnd, 'list-end note rendered after loading all rows')
+  assert.match(listEnd.textContent, /within 5 mi, plus 1 in Sparse without a location\./)
+
+  await act(async () => { reactRoot.unmount() })
+})

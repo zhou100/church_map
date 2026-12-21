@@ -148,6 +148,25 @@ export function originLabel(query) {
   return fromYou ? 'your approximate location' : `the approximate center of ${query.scope.city}`
 }
 
+// Empty-state copy for a distance search. A city-bound radius search already
+// includes listings in that city without coordinates (repository.list_scoped);
+// only a radius search without a city cannot match unmapped listings.
+export function radiusEmptyStateCopy(query, radiusMiles) {
+  const origin = originLabel(query)
+  const city = query?.scope?.city?.trim()
+  const state = query?.scope?.state?.trim()
+  if (city && state) {
+    return {
+      headline: `No churches found within ${radiusMiles} miles of ${origin}.`,
+      detail: `Try a larger distance. Listings without coordinates are included for ${city}, but not for nearby cities.`,
+    }
+  }
+  return {
+    headline: `No mapped churches within ${radiusMiles} miles of ${origin}.`,
+    detail: 'Try a larger distance. Without a city, listings without coordinates cannot appear in a distance search.',
+  }
+}
+
 export const EMPTY_RESULTS = Object.freeze({
   key: null, rows: null, total: null, nextOffset: 0, hasMore: false, status: 'idle', error: null,
 })
