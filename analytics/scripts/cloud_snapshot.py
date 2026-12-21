@@ -23,7 +23,7 @@ from psycopg.conninfo import conninfo_to_dict
 
 FIELDS = ('church_id', 'name', 'address', 'city', 'state', 'zip_code',
           'latitude', 'longitude', 'website', 'phone', 'source', 'external_id',
-          'denomination', 'has_google_address')
+          'denomination', 'has_google_address', 'readiness_status')
 VIEW = 'churchmap_snapshot.churches'
 SCOPE = 'all_congregations_v1'
 VERSION = 'snapshot_gate_v1'
@@ -183,11 +183,15 @@ def capture(url):
                             'AND attnum>0 AND NOT attisdropped ORDER BY attnum', (VIEW,)).fetchall()
         if tuple(n[0] for n in names) != FIELDS:
             raise GateError('source_shape_changed')
+        google_address_index = FIELDS.index('has_google_address')
+        readiness_index = FIELDS.index('readiness_status')
         with con.cursor(name='sanitized_snapshot') as cur:
             cur.execute('SELECT ' + ','.join(FIELDS) + ' FROM ' + VIEW + ' ORDER BY church_id')
             while batch := cur.fetchmany(1000):
                 for row in batch:
-                    if type(row[0]) is not int or row[0] in seen or type(row[-1]) is not bool:
+                    if (type(row[0]) is not int or row[0] in seen
+                            or type(row[google_address_index]) is not bool
+                            or row[readiness_index] not in (None, 'visit_ready', 'call_first')):
                         raise GateError('invalid_snapshot_row')
                     data = encoded(row) + b'\n'
                     size += len(data)

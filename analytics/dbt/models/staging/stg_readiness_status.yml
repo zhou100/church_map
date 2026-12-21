@@ -1,0 +1,13 @@
+version: 2
+
+models:
+  - name: stg_readiness_status
+    description: >
+      Published readiness_status captured from the production snapshot, used
+      for public call-first counts so they match the labels actually shown.
+    columns:
+      - name: church_id
+        data_tests:
+          - unique
+          - not_null
+      - name: readiness_status

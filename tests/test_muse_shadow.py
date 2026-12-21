@@ -259,8 +259,8 @@ def test_real_disposable_dbt_pipeline(tmp_path, setup, monkeypatch):
         # Row 2 is a congregation published earlier whose candidate is gone: the
         # build must pass and the private archive must name it (review of #80).
         captured = cloud_snapshot.Snapshot(
-            ((1, 'Synthetic directory congregation', *([None] * 11), False),
-             (2, PRIVATE, *([None] * 8), 'muse', 'C-GONE', None, False)),
+            ((1, 'Synthetic directory congregation', *([None] * 11), False, None),
+             (2, PRIVATE, *([None] * 8), 'muse', 'C-GONE', None, False, None)),
             'synthetic-source', datetime.now(timezone.utc), 'a' * 64, 100)
         monkeypatch.setattr(cloud_snapshot, 'capture', lambda _: captured)
         def dbt(root, private, step, args, env):

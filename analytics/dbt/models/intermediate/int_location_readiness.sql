@@ -145,7 +145,7 @@ rules as (
     from joined
 )
 select
-    *,
+    r.*,
     '{{ var("visit_ready_coverage") }}'::text                         as visit_ready_coverage,
     in_visit_ready_coverage
         and is_in_scope
@@ -167,5 +167,7 @@ select
         -- snapshot, when the move is no longer > 1,000 m.
         and coalesce(proposed_pin_moves_m, 0) <= 1000
         and (website_verified or (fb_page_linkable and fb_page_fresh) or phone_displayable)
+        and rh.church_id is null
                                                                       as visit_ready
-from rules
+from rules r
+left join {{ ref('stg_reviewed_holds') }} rh using (church_id)

@@ -23,6 +23,9 @@ r as (
 cf as (
     select church_id, readiness_status from {{ ref('int_call_first_readiness') }}
 ),
+holds as (
+    select church_id from {{ ref('stg_reviewed_holds') }}
+),
 facts as (
     select
         d.church_id,
@@ -105,7 +108,8 @@ select
     url_evidence, website_verified, directory_city, muse_city, match_confidence, notes_conflict,
     geocode_match_type, proposed_pin_usable, proposed_pin_moves_m, pin_correction_safe, pin_check
 from facts
-where scope_status is not null
+where not exists (select 1 from holds where holds.church_id = facts.church_id)
+  and (scope_status is not null
    or (in_scope and coalesce(address, phone, service_times, kids_program, website, facebook_url) is not null)
    or (in_scope and latitude is not null)
-   or (in_scope and readiness_status is not null)
+   or (in_scope and readiness_status is not null))

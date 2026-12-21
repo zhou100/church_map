@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: stg_reviewed_holds
+    description: >
+      Reviewed holds keyed by church_id; held churches are removed from the
+      directory marts and therefore from readiness counts and the publication gate.
+    columns:
+      - name: church_id
+        data_tests:
+          - unique
+          - not_null

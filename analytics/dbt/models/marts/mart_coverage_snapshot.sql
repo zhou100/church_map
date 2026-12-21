@@ -29,9 +29,9 @@ r as (
         x.address_displayable,
         x.kids_displayable,
         x.visit_ready,
-        coalesce(cf.call_first, false) as call_first
+        coalesce(rs.readiness_status = 'call_first', false) as call_first
     from {{ ref('int_location_readiness') }} x
-    left join {{ ref('int_call_first_readiness') }} cf using (church_id)
+    left join {{ ref('stg_readiness_status') }} rs using (church_id)
     union all
     select
         'national'::text as geo_scope,
@@ -48,9 +48,9 @@ r as (
         p.address_displayable,
         p.kids_displayable,
         p.visit_ready,
-        coalesce(cf.call_first, false) as call_first
+        coalesce(rs.readiness_status = 'call_first', false) as call_first
     from {{ ref('int_published_candidate_readiness') }} p
-    left join {{ ref('int_published_call_first_readiness') }} cf using (church_id)
+    left join {{ ref('stg_readiness_status') }} rs using (church_id)
     union all
     select
         m.geo_scope,
@@ -67,9 +67,9 @@ r as (
         x.address_displayable,
         x.kids_displayable,
         x.visit_ready,
-        coalesce(cf.call_first, false) as call_first
+        coalesce(rs.readiness_status = 'call_first', false) as call_first
     from {{ ref('int_location_readiness') }} x
-    left join {{ ref('int_call_first_readiness') }} cf using (church_id)
+    left join {{ ref('stg_readiness_status') }} rs using (church_id)
     join manifest m using (church_id)
 ),
 meta as (

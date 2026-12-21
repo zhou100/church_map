@@ -36,4 +36,7 @@ select
 from {{ ref('mart_new_congregations') }} n
 join {{ ref('stg_muse_candidates') }} c using (candidate_id)
 left join {{ ref('int_call_first_candidates') }} cf using (candidate_id)
-where n.map_ready or coalesce(cf.call_first_map_ready, false)
+left join {{ ref('stg_published_candidates') }} pub using (candidate_id)
+left join {{ ref('stg_reviewed_holds') }} h on h.church_id = pub.church_id
+where (n.map_ready or coalesce(cf.call_first_map_ready, false))
+  and h.church_id is null
