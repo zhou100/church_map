@@ -1402,6 +1402,21 @@ def cited_return_files(wp_id: str) -> list[Path]:
     return out
 
 
+def missing_received_files(wp_id: str, done_sha: str = "") -> list[str]:
+    """Return file names recorded in received.csv for this delivery that are absent from RET."""
+    missing = []
+    for row in read_csv(received_path()):
+        if (row.get("wp_id") or "").strip() != wp_id:
+            continue
+        row_sha = (row.get("done_sha256") or "").strip()
+        if done_sha and row_sha and row_sha != done_sha:
+            continue
+        fname = (row.get("file") or "").strip()
+        if fname and not _retry_fs((RET / fname).exists):
+            missing.append(fname)
+    return sorted(set(missing))
+
+
 def delivery_fingerprint(wp_id: str, done_sha: str = "") -> str:
     """What a successful source re-check is bound to: the DONE.md hash and the
     exact bytes of every source-citing return file. Empty when nothing is cited.
@@ -1459,32 +1474,64 @@ def cmd_pull(args) -> int:
         if new and max_packages and processed >= max_packages:
             print(f"reached --max-packages {max_packages}; the rest waits for the next run")
             break
-        print(f"{wp_dir.name}: {pull_package(wp_dir, status, recheck=not batch_recheck and not args.no_recheck)}")
+        # Eligibility for source re-check is determined below from pending
+        # deliveries and their fingerprints; mode only chooses batch vs per-package.
+        print(f"{wp_dir.name}: {pull_package(wp_dir, status, recheck=False)}")
         if new:
             processed += 1
     save_status(status)
-    if batch_recheck:
-        need = unrechecked_pending(status)
-        if need:
-            files = sorted({p for wp, _ in need for p in cited_return_files(wp)})
-            print(f"re-checking {len(files)} new return file(s) in one pass")
-            python = analytics_python()
-            p = subprocess.run([python, str(ROOT / "analytics/scripts/recheck_sources.py"),
-                                *map(str, files)])
-            if p.returncode != 0:
-                # Do not rebuild unverified facts: the delivery fingerprint stays
-                # unrecorded, so the next pull retries the re-check before building.
-                print("source re-check failed; packages will be retried on the next pull")
-                return 1
-            for wp, fp in need:
-                if delivery_fingerprint(wp, status[wp].get("done_sha256", "")) == fp:
-                    status[wp]["rechecked_sha256"] = fp
-            save_status(status)
     # Every accepted package not yet built in, including ones whose build failed before:
     # their DONE.md is already handled, so this is the only place they get retried.
     pending = sorted(wp for wp, r in status.items() if r["state"] in ("pending_build", "build_failed"))
+    missing_by_wp = {
+        wp: files
+        for wp in pending
+        if (files := missing_received_files(wp, status[wp].get("done_sha256", "")))
+    }
+    if missing_by_wp:
+        for wp, files in missing_by_wp.items():
+            status[wp]["build_error"] = (
+                f"missing return file(s): {', '.join(files)}; restore before marking ingested"
+            )
+        save_status(status)
+        if not allow_missing:
+            print(f"missing received return file(s) for {', '.join(sorted(missing_by_wp))}; not building")
+            return 1
+    if not args.no_recheck:
+        need = [(wp, fp) for wp, fp in unrechecked_pending(status) if wp not in missing_by_wp]
+        if need:
+            python = analytics_python()
+            if batch_recheck:
+                files = sorted({p for wp, _ in need for p in cited_return_files(wp)})
+                print(f"re-checking {len(files)} new return file(s) in one pass")
+                p = subprocess.run([python, str(ROOT / "analytics/scripts/recheck_sources.py"),
+                                    *map(str, files)])
+                if p.returncode != 0:
+                    # Do not rebuild unverified facts: the delivery fingerprint stays
+                    # unrecorded, so the next pull retries the re-check before building.
+                    print("source re-check failed; packages will be retried on the next pull")
+                    return 1
+                for wp, fp in need:
+                    if delivery_fingerprint(wp, status[wp].get("done_sha256", "")) == fp:
+                        status[wp]["rechecked_sha256"] = fp
+                save_status(status)
+            else:
+                failed_wps = []
+                for wp, fp in need:
+                    pkg_files = cited_return_files(wp)
+                    print(f"re-checking {len(pkg_files)} return file(s) for {wp}")
+                    p = subprocess.run([python, str(ROOT / "analytics/scripts/recheck_sources.py"),
+                                        *map(str, pkg_files)])
+                    if p.returncode != 0:
+                        print(f"source re-check failed for {wp}; will be retried on the next pull")
+                        failed_wps.append(wp)
+                    elif delivery_fingerprint(wp, status[wp].get("done_sha256", "")) == fp:
+                        status[wp]["rechecked_sha256"] = fp
+                        save_status(status)
+                if failed_wps:
+                    return 1
     if pending and not args.no_recheck:
-        unverified = [wp for wp, _ in unrechecked_pending(status)]
+        unverified = [wp for wp, _ in unrechecked_pending(status) if wp not in missing_by_wp]
         if unverified:
             print(f"source re-check still needed for {', '.join(unverified)}; not building")
             return 1
@@ -1492,7 +1539,13 @@ def cmd_pull(args) -> int:
     if pending and not args.no_build:
         failed = rebuild(allow_missing_inputs=True) if allow_missing else rebuild()
         for wp in pending:
-            if failed:
+            if wp in missing_by_wp:
+                status[wp].update(
+                    state="pending_build",
+                    ingested_at="",
+                    build_error=f"missing return file(s): {', '.join(missing_by_wp[wp])}; restore before marking ingested",
+                )
+            elif failed:
                 status[wp].update(state="build_failed", build_error=f"{failed} at {now_utc()}; retried on the next pull")
             else:
                 status[wp].update(state="ingested", ingested_at=now_utc(), build_error="")
