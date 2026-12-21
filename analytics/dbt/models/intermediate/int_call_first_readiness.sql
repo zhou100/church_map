@@ -44,6 +44,9 @@ m as materialized (
           between '{{ var("as_of_date") }}'::date - {{ var('call_first_receipt_max_age_days') }}::int
               and '{{ var("as_of_date") }}'::date + 1
 ),
+h as materialized (
+    select church_id from {{ ref('stg_reviewed_holds') }}
+),
 eligible as (
     select
         r.church_id,
@@ -68,6 +71,7 @@ eligible as (
             and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
             and coalesce(r.proposed_pin_moves_m, 0) <= 1000
             and m.church_id is not null
+            and h.church_id is null
                                                                       as call_first_eligible,
         case
             when coalesce(r.muse_status, '') = 'closed' then 'closed'::text
@@ -75,6 +79,7 @@ eligible as (
         end                                                           as readiness_clear_reason
     from r
     left join m using (church_id)
+    left join h using (church_id)
 )
 select
     church_id,
