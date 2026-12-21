@@ -1113,30 +1113,63 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
     done = wp_dir / "DONE.md"
     if not _retry_fs(done.exists):
         return row["state"]
-    done_sha = sha256(done)
-    if row.get("done_sha256") == done_sha:
+    if row.get("done_sha256") and sha256(done) == row.get("done_sha256"):
         return f"{row['state']} (no new DONE.md)"
-    listed, partial = parse_done(_retry_fs(done.read_text, encoding="utf-8", errors="replace"))
-    outputs = {n: s for n, s in listed.items() if n in OUTPUT_KINDS}
-    if not outputs:
-        row.update(state="needs_fix", done_sha256=done_sha, note="DONE.md lists no output file with its sha256")
-        write_feedback(wp_id, [f"- `DONE.md` must list each output file with its sha256 (see README_FOR_MUSE.md)."])
-        return row["state"]
-    for name, want in listed.items():
-        f = wp_dir / name
-        if not _retry_fs(f.exists) or sha256(f) != want:
-            return f"waiting: {name} missing or its sha256 differs from DONE.md (Drive may still be syncing)"
-    received = mtime_utc(done)
-    row.update(state="delivered", delivered_at=received)
     stage = RET / "staging" / wp_id
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
-    problems, staged, notes = [], [], []
+    # Pin DONE.md and every listed file into local staging before hashing or
+    # validating, so a Drive sync update between check and copy cannot swap
+    # bytes under an already-checked manifest (#244).
+    staged_done = stage / "DONE.md"
+    try:
+        received = mtime_utc(done)
+        _retry_fs(shutil.copyfile, done, staged_done)
+    except FileNotFoundError:
+        shutil.rmtree(stage, ignore_errors=True)
+        return row["state"]
+    done_sha = sha256(staged_done)
+    if row.get("done_sha256") == done_sha:
+        shutil.rmtree(stage, ignore_errors=True)
+        return f"{row['state']} (no new DONE.md)"
+    listed, partial = parse_done(staged_done.read_text(encoding="utf-8", errors="replace"))
+    outputs = {n: s for n, s in listed.items() if n in OUTPUT_KINDS}
+    if not outputs:
+        shutil.rmtree(stage, ignore_errors=True)
+        row.update(state="needs_fix", done_sha256=done_sha, note="DONE.md lists no output file with its sha256")
+        write_feedback(wp_id, [f"- `DONE.md` must list each output file with its sha256 (see README_FOR_MUSE.md)."])
+        return row["state"]
     tag = wp_id.replace("-", "")
+    staged_by_name: dict[str, Path] = {}
+    for name in sorted(listed):
+        src = wp_dir / name
+        if not _retry_fs(src.exists):
+            shutil.rmtree(stage, ignore_errors=True)
+            return f"waiting: {name} missing or its sha256 differs from DONE.md (Drive may still be syncing)"
+        dst = (stage / f"{OUTPUT_KINDS[name]}_{tag}.csv") if name in OUTPUT_KINDS else (stage / f"run_log_{tag}.md")
+        try:
+            _retry_fs(shutil.copyfile, src, dst)
+        except FileNotFoundError:
+            shutil.rmtree(stage, ignore_errors=True)
+            return f"waiting: {name} missing or its sha256 differs from DONE.md (Drive may still be syncing)"
+        staged_by_name[name] = dst
+    for name, want in sorted(listed.items()):
+        if sha256(staged_by_name[name]) != want:
+            shutil.rmtree(stage, ignore_errors=True)
+            return f"waiting: {name} missing or its sha256 differs from DONE.md (Drive may still be syncing)"
+    staged_run_log = staged_by_name.get("run_log.md")
+    if staged_run_log is None and _retry_fs((wp_dir / "run_log.md").exists):
+        run_log_dst = stage / f"run_log_{tag}.md"
+        try:
+            _retry_fs(shutil.copyfile, wp_dir / "run_log.md", run_log_dst)
+            staged_run_log = run_log_dst
+        except FileNotFoundError:
+            staged_run_log = None
+    row.update(state="delivered", delivered_at=received)
+    problems, staged, notes = [], [], []
     for name in sorted(outputs):
         kind = OUTPUT_KINDS[name]
-        local = stage / f"{kind}_{tag}.csv"
-        _retry_fs(shutil.copyfile, wp_dir / name, local)
+        local = staged_by_name[name]
         ok, out = validate(kind, local, received, wp_id)
         errors = [ln for ln in out.splitlines() if ln.startswith("ERROR")]
         # A stamp later than the delivery is not a real check time. build_seeds marks it
@@ -1169,7 +1202,7 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
         if errs:
             problems.append("## `lead_outcomes.csv`\n\n```\n" + "\n".join(errs) + "\n```\n")
     if is_discovery(wp_id) and int(wp_id[3:]) >= SWEEP_FROM:
-        missing = check_sweep(wp_dir / "run_log.md")
+        missing = check_sweep(staged_run_log if staged_run_log is not None else (stage / f"run_log_{tag}.md"))
         if missing:
             problems.append(f"## `run_log.md`\n\nMissing discovery run log (brief D12): {missing}. Report, per "
                             "city, the sources searched (web search, denomination locators, IRS EO BMF leads), "
@@ -1186,8 +1219,8 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
         return row["state"]
     for local in staged:
         _retry_fs(shutil.copyfile, local, RET / local.name)
-    if _retry_fs((wp_dir / "run_log.md").exists):
-        _retry_fs(shutil.copyfile, wp_dir / "run_log.md", RET / f"run_log_{tag}.md")
+    if staged_run_log is not None and staged_run_log.exists():
+        _retry_fs(shutil.copyfile, staged_run_log, RET / f"run_log_{tag}.md")
     record_received([dict(file=p.name, wp_id=wp_id, received_at=received, done_sha256=done_sha) for p in staged])
     shutil.rmtree(stage, ignore_errors=True)
     cited = [str(RET / p.name) for p in staged if p.name.rsplit("_", 1)[0] in RECHECKED]

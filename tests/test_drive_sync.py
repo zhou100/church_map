@@ -1155,3 +1155,79 @@ def test_pull_allow_missing_inputs_flag_reaches_build_seeds(queue, tmp_path, mon
     assert ds.cmd_pull(args) == 0
     builds = [cmd for cmd in seen if any(c.endswith("build_seeds.py") for c in cmd)]
     assert builds and "--allow-missing-inputs" in builds[0]
+
+
+def test_pull_rejects_source_replaced_after_manifest_check(queue, monkeypatch):
+    """Issue #244: swapping a file between hash check and staging copy must stay waiting."""
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    body_a = "candidate_ref,task\nWP0001-001,WP0001\n"
+    body_b = "candidate_ref,task\nWP0001-001,WP0001\nWP0001-002,WP0001\n"
+    _deliver(wp, body=body_a)
+    real_copy = ds.shutil.copyfile
+    swapped = False
+    recheck_calls = []
+
+    def swap_before_stage_copy(src, dst, *args, **kwargs):
+        nonlocal swapped
+        if not swapped and Path(src) == wp / "new_candidates.csv":
+            swapped = True
+            Path(src).write_text(body_b, encoding="utf-8")
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(ds.shutil, "copyfile", swap_before_stage_copy)
+
+    def fake_recheck(*a, **k):
+        recheck_calls.append(a)
+        return type("P", (), dict(returncode=0))()
+
+    monkeypatch.setattr(ds.subprocess, "run", fake_recheck)
+
+    status = ds.load_status()
+    before_row = dict(status["WP-0001"])
+    result = ds.pull_package(wp, status, recheck=True)
+
+    assert result.startswith("waiting:")
+    assert status["WP-0001"] == before_row
+    assert not (ret / "new_candidates_WP0001.csv").exists()
+    assert not (ret / "run_log_WP0001.md").exists()
+    assert not ds.received_path().exists()
+    assert recheck_calls == []
+
+
+def test_pull_rejects_file_mutated_mid_copy(queue, monkeypatch):
+    """Issue #244: torn/replaced bytes written during copy into staging must stay waiting."""
+    drive, ret, wp = queue
+    monkeypatch.setattr(ds, "validate", lambda *a: (True, ""))
+    body_a = "candidate_ref,task\nWP0001-001,WP0001\n"
+    body_torn = "candidate_ref,task\nWP0001-001,WP0001\nWP0001-999,WP0001\n"
+    _deliver(wp, body=body_a)
+    real_copy = ds.shutil.copyfile
+    recheck_calls = []
+
+    def torn_copy(src, dst, *args, **kwargs):
+        if Path(src) == wp / "new_candidates.csv":
+            # Simulate Drive swapping the file mid-copy: destination receives
+            # valid-looking CSV bytes that differ from the pinned DONE.md hash.
+            Path(dst).write_text(body_torn, encoding="utf-8")
+            return dst
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(ds.shutil, "copyfile", torn_copy)
+
+    def fake_recheck(*a, **k):
+        recheck_calls.append(a)
+        return type("P", (), dict(returncode=0))()
+
+    monkeypatch.setattr(ds.subprocess, "run", fake_recheck)
+
+    status = ds.load_status()
+    before_row = dict(status["WP-0001"])
+    result = ds.pull_package(wp, status, recheck=True)
+
+    assert result.startswith("waiting:")
+    assert status["WP-0001"] == before_row
+    assert not (ret / "new_candidates_WP0001.csv").exists()
+    assert not (ret / "run_log_WP0001.md").exists()
+    assert not ds.received_path().exists()
+    assert recheck_calls == []
