@@ -25,6 +25,7 @@ import {
   paramsFromQuery,
   queryFromParams,
   queryKey,
+  radiusEmptyStateCopy,
   resolveSort,
   saveSnapshot,
 } from '../searchScope'
@@ -333,6 +334,7 @@ export default function Search() {
   const circleOrigin = scopeMeta?.origin ?? (scope?.kind === 'nearby' ? scope.center : null)
   const circle = radiusMiles != null && circleOrigin ? { center: circleOrigin, miles: radiusMiles } : null
   const unmappedCount = scopeMeta?.unmappedCount ?? 0
+  const radiusEmptyCopy = radiusMiles != null ? radiusEmptyStateCopy(query, radiusMiles) : null
   const scopeName = scope?.kind === 'name' ? `names matching “${scope.name}”`
     : radiusMiles != null
       ? `within ${radiusMiles} mi of ${originLabel(query)}`
@@ -567,8 +569,8 @@ export default function Search() {
                   <div className="empty-state">
                     {scope.kind === 'name'
                       ? <><p>No churches found matching “{scope.name}”.</p><p>Try a shorter or different name.</p></>
-                      : radiusMiles != null
-                        ? <><p>No mapped churches within {radiusMiles} miles of {originLabel(query)}.</p><p>Choose a larger distance. Churches without coordinates cannot appear in a distance search.</p></>
+                      : radiusEmptyCopy
+                        ? <><p>{radiusEmptyCopy.headline}</p><p>{radiusEmptyCopy.detail}</p></>
                         : <><p>No churches are listed in {scope.city}, {scope.state}.</p><p>Check the spelling, or search a nearby city.</p></>}
                     <div className="empty-state-actions">
                       {hasActiveFilters && (

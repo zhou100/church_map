@@ -5,7 +5,7 @@ import { fitScore } from './churchProfile.js'
 import { takeSearchPrefetch } from './api/client.js'
 import {
   DEFAULT_RADIUS_MILES, EMPTY_RESULTS, NEARBY_MILES, apiRequest, failPage, loadSnapshot, mergePage, originLabel, paramsFromQuery,
-  prefetchFirstPage, queryFromParams, queryKey, resolveSort, saveSnapshot,
+  prefetchFirstPage, queryFromParams, queryKey, radiusEmptyStateCopy, resolveSort, saveSnapshot,
 } from './searchScope.js'
 
 const prefs = { languages: ['Korean'], worship: [], kids: false }
@@ -183,4 +183,18 @@ test('fitScore counts the same evidence as the server For you ranking', () => {
     }
     assert.equal(fitScore(row, c.prefs ?? parityPrefs), c.score, c.name)
   }
+})
+
+test('radiusEmptyStateCopy distinguishes city-bound from uncity-bound distance searches', () => {
+  const cityQuery = queryFromParams(new URLSearchParams('city=Sparse&state=WY&near=1&center=city&miles=5'))
+  const cityCopy = radiusEmptyStateCopy(cityQuery, 5)
+  assert.equal(cityCopy.headline, 'No churches found within 5 miles of the approximate center of Sparse.')
+  assert.match(cityCopy.detail, /included for Sparse/i)
+  assert.doesNotMatch(cityCopy.detail, /cannot appear in a distance search/i)
+
+  const noCityQuery = { scope: { kind: 'nearby', city: '', state: '', centerSource: 'you', miles: 5 }, sort: null, you: { lat: 41.1, lon: -104.8 } }
+  const noCityCopy = radiusEmptyStateCopy(noCityQuery, 5)
+  assert.equal(noCityCopy.headline, 'No mapped churches within 5 miles of your approximate location.')
+  assert.match(noCityCopy.detail, /without a city/i)
+  assert.match(noCityCopy.detail, /cannot appear in a distance search/i)
 })
