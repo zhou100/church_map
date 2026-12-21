@@ -949,13 +949,15 @@ unit_tests:
     given:
       - input: ref('int_candidate_readiness')
         rows:
-          - {candidate_id: C-CF, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
-          - {candidate_id: C-NOPIN, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: false}
-          - {candidate_id: C-VR, is_new_congregation: true, denomination_stated: Baptist, profile_ready: true, map_ready: true, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
-          - {candidate_id: C-DUP, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
-          - {candidate_id: C-OOS, is_new_congregation: true, denomination_stated: Unitarian Universalist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
-          - {candidate_id: C-NOREC, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
-          - {candidate_id: C-OLDREC, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true}
+          - {candidate_id: C-CF, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: null, longitude: null}
+          - {candidate_id: C-NOPIN, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: false, latitude: null, longitude: null}
+          - {candidate_id: C-VR, is_new_congregation: true, denomination_stated: Baptist, profile_ready: true, map_ready: true, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: null, longitude: null}
+          - {candidate_id: C-DUP, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: null, longitude: null}
+          - {candidate_id: C-OOS, is_new_congregation: true, denomination_stated: Unitarian Universalist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: null, longitude: null}
+          - {candidate_id: C-NOREC, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: null, longitude: null}
+          - {candidate_id: C-OLDREC, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: null, longitude: null}
+          - {candidate_id: C-PUBFAR, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: 33.177179, longitude: -117.328018}
+          - {candidate_id: C-PUBNEAR, is_new_congregation: true, denomination_stated: Baptist, profile_ready: false, map_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, pin_usable: true, latitude: 33.177179, longitude: -117.328018}
       - input: ref('stg_muse_candidates')
         rows:
           - {candidate_id: C-CF, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
@@ -965,12 +967,18 @@ unit_tests:
           - {candidate_id: C-OOS, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
           - {candidate_id: C-NOREC, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: false, call_first_live_checked_at: null}
           - {candidate_id: C-OLDREC, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-10-01T12:00:00Z"}
+          - {candidate_id: C-PUBFAR, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
+          - {candidate_id: C-PUBNEAR, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
       - input: ref('denomination_scope')
         rows:
           - {denomination_key: unitarian universalist, scope_status: out_of_scope}
       - input: ref('mart_new_congregation_directory_matches')
         rows:
           - {candidate_id: C-DUP}
+      - input: ref('stg_published_candidates')
+        rows:
+          - {church_id: 100, candidate_id: C-PUBFAR, latitude: 33.173422, longitude: -117.258985, coords_ok: true}
+          - {church_id: 101, candidate_id: C-PUBNEAR, latitude: 33.177000, longitude: -117.327000, coords_ok: true}
     expect:
       rows:
         - {candidate_id: C-CF, map_ready: false, call_first_map_eligible: true, call_first_map_ready: true, readiness_status: call_first, readiness_clear_reason: null}
@@ -980,6 +988,8 @@ unit_tests:
         - {candidate_id: C-OOS, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: out_of_scope}
         - {candidate_id: C-NOREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
         - {candidate_id: C-OLDREC, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
+        - {candidate_id: C-PUBFAR, map_ready: false, call_first_map_eligible: false, call_first_map_ready: false, readiness_status: null, readiness_clear_reason: null}
+        - {candidate_id: C-PUBNEAR, map_ready: false, call_first_map_eligible: true, call_first_map_ready: true, readiness_status: call_first, readiness_clear_reason: null}
 
   - name: pin_correction_safe_does_not_make_far_pin_visit_ready
     description: >

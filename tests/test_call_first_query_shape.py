@@ -29,3 +29,13 @@ def test_candidate_call_first_model_prefilters_receipts_and_materializes():
     assert "call_first_live_checked_at" in sql
     assert "m.candidate_id is not null" in sql
     assert "from c\n    left join m using (candidate_id)" in sql
+
+
+def test_candidate_call_first_compares_published_row_pin():
+    sql = _sql("int_call_first_candidates.sql")
+    assert "from {{ ref('stg_published_candidates') }}" in sql
+    assert "pub as materialized (" in sql
+    assert "pub.candidate_id is null" in sql
+    assert "pub.coords_ok" in sql
+    assert "radians(c.latitude - pub.latitude)" in sql
+    assert "<= 1000" in sql
