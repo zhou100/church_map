@@ -41,7 +41,8 @@ def test_reviewed_holds_are_keyed_only_by_church_id_and_leave_directory_marts():
     assert rows and set(rows[0]) == {'church_id'}
     ids = [r['church_id'] for r in rows]
     assert ids == sorted(ids, key=int)
-    assert len(ids) == len(set(ids)) == 39
+    assert len(ids) == len(set(ids)) == 40
+    assert '134994' in ids
     assert all(value.isdigit() for value in ids)
 
     holds = (ROOT / 'analytics/dbt/models/staging/stg_reviewed_holds.sql').read_text(encoding='utf-8')
@@ -55,4 +56,7 @@ def test_reviewed_holds_are_keyed_only_by_church_id_and_leave_directory_marts():
     publish = (ROOT / 'analytics/dbt/models/marts/mart_publish_churches.sql').read_text(encoding='utf-8')
     assert "select church_id from {{ ref('stg_reviewed_holds') }}" in publish
     assert "where not exists (select 1 from holds where holds.church_id = facts.church_id)" in publish
+    publish_new = (ROOT / 'analytics/dbt/models/marts/mart_publish_new.sql').read_text(encoding='utf-8')
+    assert "left join {{ ref('stg_reviewed_holds') }} h on h.church_id = pub.church_id" in publish_new
+    assert "and h.church_id is null" in publish_new
     assert (ROOT / 'analytics/dbt/tests/assert_call_first_count_matches_published.sql').exists()
