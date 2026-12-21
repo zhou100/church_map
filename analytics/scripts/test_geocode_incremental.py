@@ -525,6 +525,127 @@ class BatchAndRetryTests(unittest.TestCase):
         self.assertIn("safety cap of 2", str(raised.exception))
         self.assertEqual(self.calls, [])
 
+    def run_main_rc(self, input_path, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(gi, "fetch", self.fake_fetch), \
+                mock.patch.object(sys, "argv", ["geocode_incremental.py", "--input", str(input_path), *args]), \
+                mock.patch("sys.stdout", out), \
+                mock.patch("sys.stderr", err):
+            rc = gi.main()
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_first_ledger_write_failure_keeps_response_and_recovers_without_refetch(self):
+        """Issue #246: checkpoint write OSError must not turn ok responses into Batch_Error or exit 0."""
+        input_path, _ = self.make_input(2)
+        ledger_before = gi.LEDGER.read_bytes()
+        real_open = Path.open
+        failed_once = False
+
+        def fail_first_ledger_write(path_self, mode="r", *args, **kwargs):
+            nonlocal failed_once
+            if not failed_once and "w" in mode and (
+                path_self == gi.LEDGER or path_self.name.startswith(f".{gi.LEDGER.name}.")
+            ):
+                failed_once = True
+                raise OSError("transient ledger write error")
+            return real_open(path_self, mode, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", fail_first_ledger_write):
+            rc, _out, err = self.run_main_rc(input_path, "--fetch")
+
+        self.assertNotEqual(rc, 0)
+        self.assertIn("ledger", err.lower())
+        self.assertEqual(gi.LEDGER.read_bytes(), ledger_before)
+        self.assertEqual(self.ledger(), [])
+        self.assertEqual([len(c) for c in self.calls], [2])
+
+        # Recovery run reuses the verified archived response without re-calling Census.
+        self.calls.clear()
+        rc2, _out2, _err2 = self.run_main_rc(input_path, "--fetch")
+        self.assertEqual(rc2, 0)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(collections.Counter(r["status"] for r in self.ledger()), {"ok": 2})
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 2})
+
+    def test_interrupted_half_write_preserves_prior_ledger_and_cleans_temp_file(self):
+        """Issue #246: an interrupted write must never truncate the existing ledger."""
+        input_path_1, _ = self.make_input(1)
+        self.run_main(input_path_1, "--fetch")
+        prior_bytes = gi.LEDGER.read_bytes()
+        self.assertEqual(len(self.ledger()), 1)
+
+        input_path_2, _ = self.make_input(2)
+        self.calls.clear()
+        real_replace = os.replace
+
+        def interrupt_ledger_replace(src, dst):
+            if Path(dst) == gi.LEDGER:
+                raise KeyboardInterrupt("simulated crash during ledger replace")
+            return real_replace(src, dst)
+
+        with mock.patch.object(gi.os, "replace", interrupt_ledger_replace):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_main_rc(input_path_2, "--fetch")
+
+        self.assertEqual(gi.LEDGER.read_bytes(), prior_bytes)
+        self.assertEqual(list(self.exports.glob("*.tmp")), [])
+        self.assertEqual([len(c) for c in self.calls], [1])
+
+        # Recovery run picks up the second row from its verified archive with 0 Census calls.
+        self.calls.clear()
+        rc, _out, _err = self.run_main_rc(input_path_2, "--fetch")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(collections.Counter(r["status"] for r in self.ledger()), {"ok": 2})
+
+    def test_multi_batch_checkpoint_failure_recovers_archived_batch_and_continues_next_batch(self):
+        """Issue #246: batch 1 persists, batch 2 checkpoint fails, rerun recovers batch 2 and fetches batch 3."""
+        input_path, _ = self.make_input(5)
+        real_replace = os.replace
+        ledger_replaces = 0
+
+        def fail_second_ledger_checkpoint(src, dst):
+            nonlocal ledger_replaces
+            if Path(dst) == gi.LEDGER:
+                ledger_replaces += 1
+                if ledger_replaces == 2:
+                    raise OSError("disk full on batch 2 checkpoint")
+            return real_replace(src, dst)
+
+        with mock.patch.object(gi, "BATCH_ROWS", 2), \
+                mock.patch.object(gi.os, "replace", fail_second_ledger_checkpoint):
+            rc, _out, err = self.run_main_rc(input_path, "--fetch")
+
+        self.assertNotEqual(rc, 0)
+        self.assertIn("disk full", err)
+        # Batch 1 persisted intact; batch 2 was NOT recorded as Batch_Error.
+        self.assertEqual(collections.Counter(r["status"] for r in self.ledger()), {"ok": 2})
+        self.assertEqual([len(c) for c in self.calls], [2, 2])
+
+        # Rerun recovers batch 2 from its archived response and fetches only batch 3 (1 row).
+        self.calls.clear()
+        with mock.patch.object(gi, "BATCH_ROWS", 2):
+            rc2, _out2, _err2 = self.run_main_rc(input_path, "--fetch")
+        self.assertEqual(rc2, 0)
+        self.assertEqual([len(c) for c in self.calls], [1])
+        self.assertEqual(collections.Counter(r["status"] for r in self.ledger()), {"ok": 5})
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 5})
+
+        # Corrupted archive hash must not be reused.
+        input_path_extra, _ = self.make_input(6)
+        raw_fake = self.history / "census_20990101T000000Z_raw.csv"
+        raw_fake.write_text("tampered\n", encoding="utf-8")
+        (self.history / "census_20990101T000000Z_meta.json").write_text(json.dumps({
+            "input_sha256": gi.sha256(input_path_extra),
+            "raw_sha256": "0" * 64,
+            "geocoded_at": "2099-01-01T00:00:00+00:00",
+        }), encoding="utf-8")
+        self.calls.clear()
+        rc3, _out3, _err3 = self.run_main_rc(input_path_extra, "--fetch")
+        self.assertEqual(rc3, 0)
+        self.assertEqual([len(c) for c in self.calls], [1])
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 6})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -336,7 +336,7 @@ def review_directions(rows: list[dict], ledger: list[dict], fetch_allowed: bool)
         decided.append({"geo_id": row["geo_id"], "street": row["street"], "status": out["status"], "notes": out["notes"]})
     if decided:
         DIRECTION_REVIEWS.write_text(json.dumps(reviews, indent=2) + "\n", encoding="utf-8")
-        write_csv(LEDGER, LEDGER_COLS, ledger)
+        write_ledger(ledger)
     return decided
 
 
@@ -345,6 +345,109 @@ def write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
         writer = csv.DictWriter(f, fieldnames=cols, lineterminator="\n", extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def write_csv_atomic(path: Path, cols: list[str], rows: list[dict]) -> None:
+    """Write CSV to a sibling temp file, verify header and row count, then atomically replace."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=cols, lineterminator="\n", extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+            f.flush()
+            os.fsync(f.fileno())
+        with tmp.open(encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames != cols:
+                raise OSError(f"ledger verification failed for {path.name}: unexpected header {reader.fieldnames!r}")
+            written_rows = sum(1 for _ in reader)
+        if written_rows != len(rows):
+            raise OSError(f"ledger verification failed for {path.name}: wrote {written_rows} rows, expected {len(rows)}")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def write_ledger(rows: list[dict], path: Path | None = None) -> None:
+    write_csv_atomic(path or LEDGER, LEDGER_COLS, rows)
+
+
+def _next_history_paths(stamp: str, suffix: str) -> tuple[Path, Path]:
+    """Return non-colliding raw/meta paths in HISTORY so same-second reruns keep archives intact."""
+    attempt = 0
+    while True:
+        extra = "" if attempt == 0 else f"_r{attempt + 1}"
+        raw_path = HISTORY / f"census_{stamp}{suffix}{extra}_raw.csv"
+        meta_path = HISTORY / f"census_{stamp}{suffix}{extra}_meta.json"
+        if not raw_path.exists() and not meta_path.exists():
+            return raw_path, meta_path
+        attempt += 1
+
+
+def _recover_archived_responses(
+    pending: list[dict], digest: str, known: dict[tuple, dict]
+) -> tuple[list[tuple[dict, dict, str, dict]], list[dict]]:
+    """Match pending rows against verified archived Census responses for the exact input digest.
+
+    Returns (recovered_items, remaining_pending) where each item is
+    (row, entry, raw_file_name, meta). Only archives whose input_sha256,
+    raw_sha256, benchmark, and echoed address all match are reused.
+    """
+    if not HISTORY.is_dir():
+        return [], list(pending)
+    remaining = list(pending)
+    recovered: list[tuple[dict, dict, str, dict]] = []
+    for meta_path in sorted(HISTORY.glob("census_*_meta.json"), reverse=True):
+        if not remaining:
+            break
+        raw_path = meta_path.with_name(meta_path.name.replace("_meta.json", "_raw.csv"))
+        if not raw_path.is_file():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        if meta.get("input_sha256") != digest:
+            continue
+        if not meta.get("geocoded_at") or not meta.get("raw_sha256"):
+            continue
+        if meta.get("benchmark") and meta.get("benchmark") != BENCHMARK:
+            continue
+        try:
+            if sha256(raw_path) != meta["raw_sha256"]:
+                continue
+            raw = {
+                r[0]: r
+                for r in csv.reader(io.StringIO(raw_path.read_text(encoding="utf-8-sig")))
+                if r
+            }
+        except (OSError, UnicodeDecodeError, csv.Error):
+            continue
+        still_pending: list[dict] = []
+        for row in remaining:
+            gid = row["geo_id"]
+            previous = known.get(key(row))
+            if (
+                gid not in raw
+                or len(raw[gid]) < 2
+                or raw[gid][1].rstrip() != echo(row)
+                or (previous and previous.get("source") == raw_path.name)
+            ):
+                still_pending.append(row)
+                continue
+            try:
+                out = classify(row, raw[gid], meta["geocoded_at"])
+            except Exception:
+                still_pending.append(row)
+                continue
+            entry = {**{k: row[k] for k in ADDRESS}, **out, "source": raw_path.name, "retry_count": "0"}
+            recovered.append((row, entry, raw_path.name, meta))
+        remaining = still_pending
+    return recovered, remaining
 
 
 def main() -> int:
@@ -375,7 +478,11 @@ def main() -> int:
                 if entry["geo_id"] in current and key(current[entry["geo_id"]]) == key(entry):
                     ask.update({k: current[entry["geo_id"]][k] for k in ("current_lat", "current_lon")})
                 ledger[i] = {**entry, **classify(ask, raw[entry["geo_id"]], meta["geocoded_at"])}
-        write_csv(LEDGER, LEDGER_COLS, ledger)
+        try:
+            write_ledger(ledger)
+        except OSError as exc:
+            print(f"geocode: failed to persist ledger {LEDGER}: {exc}", file=sys.stderr)
+            return 1
         # classify() ran without direction_proven, so this batch's direction proofs no
         # longer show in the ledger: forget their reviews and let review_directions redo them.
         forget_reviews(raw_path.name)
@@ -405,7 +512,6 @@ def main() -> int:
     if pending:
         HISTORY.mkdir(exist_ok=True)
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        chunks = [pending[i:i + BATCH_ROWS] for i in range(0, len(pending), BATCH_ROWS)]
         index_by_key = {key(r): i for i, r in enumerate(ledger)}
 
         def upsert(entry: dict) -> None:
@@ -417,14 +523,42 @@ def main() -> int:
                 ledger.append(entry)
             known[k] = entry
 
+        recovered, remaining = _recover_archived_responses(pending, digest, known)
+        if recovered:
+            by_archive: dict[str, dict] = {}
+            for row, entry, raw_name, meta in recovered:
+                upsert(entry)
+                new_ids.add(row["geo_id"])
+                group = by_archive.setdefault(raw_name, {"metadata": meta, "ids": []})
+                group["ids"].append(row["geo_id"])
+            try:
+                write_ledger(ledger)
+            except OSError as exc:
+                print(f"geocode: failed to persist ledger {LEDGER} after archive recovery: {exc}", file=sys.stderr)
+                return 1
+            for raw_name, group in by_archive.items():
+                batches.append({
+                    "number": len(batches) + 1, "status": "ok", "recovered": True,
+                    "rows": len(group["ids"]), "raw_file": raw_name,
+                    "metadata": group["metadata"], "ids": sorted(group["ids"]),
+                    "failed_rows": 0,
+                })
+
+        chunks = [remaining[i:i + BATCH_ROWS] for i in range(0, len(remaining), BATCH_ROWS)]
         for number, chunk in enumerate(chunks, 1):
             suffix = "" if len(chunks) == 1 else f"_b{number:02d}"
-            raw_path = HISTORY / f"census_{stamp}{suffix}_raw.csv"
-            meta_path = HISTORY / f"census_{stamp}{suffix}_meta.json"
+            raw_path, meta_path = _next_history_paths(stamp, suffix)
+            fetch_error = None
+            meta = None
+            raw = None
             try:
                 fetch(chunk, digest, raw_path=raw_path, metadata_path=meta_path)
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
                 raw = {r[0]: r for r in csv.reader(io.StringIO(raw_path.read_text(encoding="utf-8-sig")))}
+            except Exception as exc:
+                fetch_error = f"{type(exc).__name__}: {exc}"
+
+            if fetch_error is None:
                 batch_failed_rows = 0
                 for row in chunk:
                     try:
@@ -441,35 +575,50 @@ def main() -> int:
                         batch_failed_rows += 1
                     upsert(entry)
                     new_ids.add(row["geo_id"])
-                write_csv(LEDGER, LEDGER_COLS, ledger)  # keep each finished batch before the next can fail
-                batches.append({"number": number, "status": "ok", "rows": len(chunk),
+                try:
+                    write_ledger(ledger)  # keep each finished batch before the next can fail
+                except OSError as exc:
+                    print(f"geocode: failed to persist ledger {LEDGER} after batch {number}: {exc}", file=sys.stderr)
+                    return 1
+                batches.append({"number": len(batches) + 1, "status": "ok", "rows": len(chunk),
                                 "raw_file": raw_path.name, "metadata": meta,
                                 "ids": sorted(r["geo_id"] for r in chunk),
                                 "failed_rows": batch_failed_rows})
-            except Exception as exc:
+            else:
                 failed_batches += 1
-                error = f"{type(exc).__name__}: {exc}"
                 ids = []
                 for row in chunk:
                     previous = known.get(key(row))
                     if previous and previous.get("match_type") == ROW_ERROR_MATCH_TYPE and retryable(previous):
                         entry = previous
                     else:
-                        entry = batch_failure_entry(row, error)
+                        entry = batch_failure_entry(row, fetch_error)
                     upsert(entry)
                     failed_rows += 1
                     ids.append(row["geo_id"])
                     failed_batch_ids.add(row["geo_id"])
-                write_csv(LEDGER, LEDGER_COLS, ledger)
-                batches.append({"number": number, "status": "failed", "rows": len(chunk),
-                                "error": " ".join(error.split())[:400], "ids": sorted(ids)})
+                try:
+                    write_ledger(ledger)
+                except OSError as exc:
+                    print(f"geocode: failed to persist ledger {LEDGER} after failed batch {number}: {exc}", file=sys.stderr)
+                    return 1
+                batches.append({"number": len(batches) + 1, "status": "failed", "rows": len(chunk),
+                                "error": " ".join(fetch_error.split())[:400], "ids": sorted(ids)})
         successful = [b for b in batches if b["status"] == "ok"]
         if len(batches) == 1 and successful:
             b = successful[0]
             batch = {"raw_file": b["raw_file"], "metadata": b["metadata"], "ids": b["ids"]}
     elif not LEDGER.exists():
-        write_csv(LEDGER, LEDGER_COLS, ledger)
-    directions = review_directions(rows, ledger, args.fetch)
+        try:
+            write_ledger(ledger)
+        except OSError as exc:
+            print(f"geocode: failed to persist ledger {LEDGER}: {exc}", file=sys.stderr)
+            return 1
+    try:
+        directions = review_directions(rows, ledger, args.fetch)
+    except OSError as exc:
+        print(f"geocode: failed to persist direction reviews or ledger {LEDGER}: {exc}", file=sys.stderr)
+        return 1
     known = {key(r): r for r in ledger}
 
     output = [{k: known[key(r)][k] for k in FIELDS} for r in rows]
