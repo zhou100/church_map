@@ -1718,6 +1718,20 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   font: 500 clamp(1.1rem, 2.2vw, 1.45rem)/1.5 'Fraunces', Georgia, serif;
 }
 .coverage-band strong { color: var(--sienna); }
+.coverage-band-copy { display: grid; gap: 0.75rem; }
+.coverage-band .coverage-band-visit-ready { font-size: 1.15rem; }
+.coverage-band .coverage-band-number {
+  display: block;
+  margin-bottom: 0.35rem;
+  font: 650 clamp(2.8rem, 7vw, 4rem)/1 'Fraunces', Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  color: var(--sienna-dark);
+}
+.coverage-band .coverage-band-detail {
+  font: 500 0.95rem/1.6 'Plus Jakarta Sans', system-ui, sans-serif;
+  color: var(--text-2);
+}
 .coverage-band a { flex: 0 0 auto; }
 .dimensions-invitation {
   display: grid;

@@ -104,10 +104,13 @@ test('homepage prerender preserves adjacent text boundaries and omits hard-coded
   })
 })
 
-test('homepage renders live visible coverage counts from /api/stats', async () => {
+test('homepage renders live visit-ready and visible directory counts from the APIs', async () => {
+  const { SAMPLE_COVERAGE } = await import('../src/coverage.fixture.js')
   await withSsrServer(async server => {
     const { default: Landing } = await server.ssrLoadModule('/src/pages/Landing.jsx')
-    const markup = renderLanding(Landing, SAMPLE_CHURCH, SAMPLE_STATS)
+    const markup = renderLanding(Landing, SAMPLE_CHURCH, SAMPLE_STATS, SAMPLE_COVERAGE)
+    assert.match(markup, /<strong class="coverage-band-number">5,953<\/strong>/)
+    assert.ok(markup.includes('US churches verified. You can plan a visit from them.'))
     assert.ok(markup.includes('<strong>6,213</strong>'))
     assert.ok(markup.includes('<strong>133,026</strong>'))
     assert.doesNotMatch(markup, /4,332|133,939|134,987/)
@@ -206,14 +209,41 @@ test('homepage example leads with Sunday visit details, marks unknowns, offers v
   })
 })
 
-test('CoverageBand shows degraded fallback copy when /api/stats fails', async () => {
+test('CoverageBand shows the sentences without numbers when live counts fail', async () => {
   await withSsrServer(async server => {
     const { default: CoverageBand } = await server.ssrLoadModule('/src/components/CoverageBand.jsx')
     const markup = renderToStaticMarkup(
-      React.createElement(CoverageBand, { coverage: null, failed: true }),
+      React.createElement(CoverageBand, { coverage: null, visitReady: null }),
     )
-    assert.match(markup, /Live coverage counts are temporarily unavailable\./)
-    assert.doesNotMatch(markup, /4,332|133,939|0 church websites/)
+    assert.match(markup, /US churches verified\. You can plan a visit from them\./)
+    assert.match(markup, /We read church websites across the U\.S\. so you know more before you visit\./)
+    assert.doesNotMatch(markup, /4,332|133,939|0 church websites|NaN|coverage-band-number/)
     assert.ok(markup.includes('href="/status"'))
+  })
+})
+
+test('CoverageBand formats counts and omits malformed or unavailable numbers', async () => {
+  await withSsrServer(async server => {
+    const { default: CoverageBand } = await server.ssrLoadModule('/src/components/CoverageBand.jsx')
+    const markup = renderToStaticMarkup(React.createElement(CoverageBand, {
+      visitReady: 8492,
+      coverage: { total: 133492, withSummary: 6433 },
+    }))
+    assert.match(markup, /<strong class="coverage-band-number">8,492<\/strong>/)
+    assert.ok(markup.includes('<strong>6,433</strong> church websites'))
+    assert.ok(markup.includes('<strong>133,492</strong> churches we know about'))
+    assert.doesNotMatch(markup, /6,220|133,109/)
+
+    for (const malformed of [
+      { visitReady: '8492', coverage: { total: -1, withSummary: 6433 } },
+      { visitReady: -1, coverage: { total: 133492, withSummary: '6433' } },
+      { visitReady: 1.5, coverage: null },
+    ]) {
+      const fallback = renderToStaticMarkup(React.createElement(CoverageBand, malformed))
+      assert.doesNotMatch(fallback, /coverage-band-number/)
+      assert.match(fallback, /US churches verified\. You can plan a visit from them\./)
+      assert.match(fallback, /We read church websites across the U\.S\./)
+      assert.doesNotMatch(fallback, /NaN|0 church websites|-1/)
+    }
   })
 })
