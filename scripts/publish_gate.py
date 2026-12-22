@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import math
 import re
+import time
 from zoneinfo import ZoneInfo
 
 from scripts import scope_clear
@@ -387,17 +388,53 @@ def write_plan(path, run_id, diff_sha256, plan):
          'row': {k: plain(v) for k, v in p['row'].items()}} for p in plan]})
 
 
+HEALTH_TIMEOUT_SECONDS = 15
+HEALTH_DEADLINE_SECONDS = 120
+HEALTH_RETRY_PAUSE_SECONDS = 2
+HEALTH_RETRY_STATUSES = frozenset({502, 503, 504})
+
+
 def fetch_health(base_url):
-    """Bounded GET; never forward credentials or follow redirects."""
-    import requests
-    try:
-        response = requests.get(base_url.rstrip('/') + '/api/health', timeout=15, allow_redirects=False)
-        if response.status_code != 200:
-            return None
-        value = response.json()
-        return value if isinstance(value, dict) and type(value.get('read_only')) is bool else None
-    except (requests.RequestException, ValueError, AttributeError):
+    """GET /api/health until a valid answer or the total retry deadline.
+
+    Production sleeps when idle, so a cold start can take about 30 seconds.
+    Retry only connection errors, timeouts and 502/503/504; any other response
+    or invalid body returns None at once, and read_only=true is returned as is.
+    Never forward credentials or follow redirects.
+    """
+    if not base_url or not str(base_url).strip():
         return None
+    import requests
+    url = str(base_url).strip().rstrip('/') + '/api/health'
+    started = time.monotonic()
+    while True:
+        remaining = HEALTH_DEADLINE_SECONDS - (time.monotonic() - started)
+        if remaining <= 0:
+            return None
+        retry = False
+        try:
+            response = requests.get(
+                url,
+                timeout=min(HEALTH_TIMEOUT_SECONDS, remaining),
+                allow_redirects=False,
+            )
+            if response.status_code in HEALTH_RETRY_STATUSES:
+                retry = True
+            elif response.status_code != 200:
+                return None
+            else:
+                value = response.json()
+                return value if isinstance(value, dict) and type(value.get('read_only')) is bool else None
+        except (requests.ConnectionError, requests.Timeout):
+            retry = True
+        except (requests.RequestException, ValueError, AttributeError):
+            return None
+        if not retry:
+            return None
+        remaining = HEALTH_DEADLINE_SECONDS - (time.monotonic() - started)
+        if remaining <= 0:
+            return None
+        time.sleep(min(HEALTH_RETRY_PAUSE_SECONDS, remaining))
 
 
 def dry_run(directory, receipt_path, results_path, returns_dir=None):
@@ -413,6 +450,10 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     receipt = json.loads(receipt_path.read_text())
     results = json.loads(results_path.read_text())
+    # Fetch health before opening the read-only snapshots: a cold production API
+    # can take up to the retry deadline, and waiting after them would skew
+    # observed_at/freshness behind the network wait.
+    health = fetch_health(os.environ.get('BACKEND_URL', ''))
     with psycopg.connect(os.environ['ANALYTICS_DATABASE_URL'], prepare_threshold=None) as ana:
         ana.execute('SET TRANSACTION READ ONLY')
         churches, new = publisher.load_marts(ana)
@@ -471,7 +512,6 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
     # The exact reviewed plan, mart rows and sources included, so an owner-approved
     # subset can be applied later without rebuilding the marts (scripts/publish_approved.py).
     write_plan(directory / 'plan.json', run_id, digest_of(diff), plan)
-    health = fetch_health(os.environ.get('BACKEND_URL', ''))
     observed_at = datetime.now(timezone.utc)
     decision = evaluate(plan, results, receipt.get('as_of_date'), logs, health, now=observed_at)
     # Exact bytes bind the CSV and adjudication; the enclosing archive hashes all files.
