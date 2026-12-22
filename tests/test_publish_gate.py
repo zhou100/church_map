@@ -9,6 +9,31 @@ from muse_handoff.mac import intake_counts
 NOW = datetime(2026, 11, 6, 8, tzinfo=timezone.utc)
 
 
+class _FakeHealthClock:
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class _FakeHealthResponse:
+    def __init__(self, status_code, payload=None, *, invalid_json=False):
+        self.status_code = status_code
+        self._payload = payload
+        self._invalid_json = invalid_json
+
+    def json(self):
+        if self._invalid_json:
+            raise ValueError("invalid JSON body")
+        return self._payload
+
+
 def entry(i=1, **row):
     return {'kind': 'insert', 'subject': str(i), 'church_id': None,
             'changes': [('name', 'fill', None, 'Private Name')],
@@ -108,14 +133,192 @@ def test_coordinate_boundary(meters):
     assert ('coordinate_move_gt_50m' in result['reasons']) == (meters > 50)
 
 
+@pytest.mark.parametrize("first_failure", ["timeout", "connection"])
+def test_fetch_health_retries_slow_start_then_returns_ok(monkeypatch, first_failure):
+    import requests
+    from scripts import publish_gate as g
+
+    clock = _FakeHealthClock()
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        if len(calls) == 1:
+            clock.now += kwargs["timeout"]
+            error = requests.Timeout if first_failure == "timeout" else requests.ConnectionError
+            raise error("production API is waking up")
+        clock.now += 1
+        return _FakeHealthResponse(200, {"read_only": False})
+
+    monkeypatch.setattr(g, "time", clock, raising=False)
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    assert g.fetch_health("https://api.example/") == {"read_only": False}
+    assert len(calls) == 2
+    assert calls[0][0] == "https://api.example/api/health"
+    assert clock.sleeps == [g.HEALTH_RETRY_PAUSE_SECONDS]
+    for _, kwargs in calls:
+        assert set(kwargs) == {"timeout", "allow_redirects"}
+        assert kwargs["allow_redirects"] is False
+        assert kwargs["timeout"] <= g.HEALTH_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_fetch_health_retries_transient_status_then_returns_ok(monkeypatch, status):
+    import requests
+    from scripts import publish_gate as g
+
+    clock = _FakeHealthClock()
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        clock.now += 1
+        if len(calls) == 1:
+            return _FakeHealthResponse(status)
+        return _FakeHealthResponse(200, {"read_only": False})
+
+    monkeypatch.setattr(g, "time", clock, raising=False)
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    assert g.fetch_health("https://api.example") == {"read_only": False}
+    assert len(calls) == 2
+    assert clock.sleeps == [g.HEALTH_RETRY_PAUSE_SECONDS]
+
+
+def test_fetch_health_never_ok_gives_up_at_deadline(monkeypatch):
+    import requests
+    from scripts import publish_gate as g
+
+    clock = _FakeHealthClock()
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        clock.now += 1
+        return _FakeHealthResponse(503)
+
+    monkeypatch.setattr(g, "time", clock, raising=False)
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    assert g.fetch_health("https://api.example") is None
+    assert len(calls) > 1
+    assert clock.now == pytest.approx(g.HEALTH_DEADLINE_SECONDS)
+
+
+def test_fetch_health_returns_read_only_true_without_retry(monkeypatch):
+    import requests
+    from scripts import publish_gate as g
+
+    clock = _FakeHealthClock()
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return _FakeHealthResponse(200, {"read_only": True})
+
+    monkeypatch.setattr(g, "time", clock, raising=False)
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    assert g.fetch_health("https://api.example") == {"read_only": True}
+    assert len(calls) == 1
+    assert clock.sleeps == []
+
+
+@pytest.mark.parametrize("status,payload,invalid_json", [
+    (404, None, False),
+    (400, None, False),
+    (200, {"read_only": "false"}, False),
+    (200, {}, False),
+    (200, None, True),
+])
+def test_fetch_health_non_retryable_response_returns_none_at_once(
+        monkeypatch, status, payload, invalid_json):
+    import requests
+    from scripts import publish_gate as g
+
+    clock = _FakeHealthClock()
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return _FakeHealthResponse(status, payload, invalid_json=invalid_json)
+
+    monkeypatch.setattr(g, "time", clock, raising=False)
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    assert g.fetch_health("https://api.example") is None
+    assert len(calls) == 1
+    assert clock.sleeps == []
+
+
+@pytest.mark.parametrize("base_url", ["", "   ", None])
+def test_fetch_health_empty_base_url_returns_none_without_request(monkeypatch, base_url):
+    import requests
+    from scripts import publish_gate as g
+
+    clock = _FakeHealthClock()
+    calls = []
+
+    def fake_get(*args, **kwargs):
+        calls.append((args, kwargs))
+        return _FakeHealthResponse(200, {"read_only": False})
+
+    monkeypatch.setattr(g, "time", clock, raising=False)
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    assert g.fetch_health(base_url) is None
+    assert calls == []
+    assert clock.sleeps == []
+
+
 def test_health_failure_closed(monkeypatch):
     import requests
-    from scripts.publish_gate import fetch_health
+    from scripts import publish_gate as g
+    clock = _FakeHealthClock()
+    calls = []
+
     def fail(*args, **kwargs):
+        calls.append(kwargs)
+        clock.now += kwargs["timeout"]
         raise requests.Timeout('private URL and credentials')
+
+    monkeypatch.setattr(g, "time", clock, raising=False)
     monkeypatch.setattr(requests, 'get', fail)
-    assert fetch_health('https://private.example') is None
-    assert gate(health=fetch_health('https://private.example'))['run_reasons'] == ['health_unavailable']
+    health = g.fetch_health('https://private.example')
+    assert health is None
+    assert len(calls) > 1
+    assert clock.now == pytest.approx(g.HEALTH_DEADLINE_SECONDS)
+    assert gate(health=health)['run_reasons'] == ['health_unavailable']
+
+
+def test_dry_run_fetches_health_before_opening_database_transactions(tmp_path, monkeypatch):
+    import json
+    import psycopg
+    from scripts import publish_gate as g
+
+    receipt, results = tmp_path / "receipt.json", tmp_path / "run_results.json"
+    receipt.write_text(json.dumps({"as_of_date": "2026-11-06"}))
+    results.write_text(json.dumps({"results": [{"status": "pass"}]}))
+    events = []
+
+    def fake_health(url):
+        events.append(("health", url))
+        return {"read_only": False}
+
+    def fake_connect(*args, **kwargs):
+        events.append(("connect", args[0] if args else kwargs.get("conninfo")))
+        raise RuntimeError("stop before database work")
+
+    monkeypatch.setenv("ANALYTICS_DATABASE_URL", "postgresql://example/analytics")
+    monkeypatch.setenv("PUBLISH_DATABASE_URL", "postgresql://example/publish")
+    monkeypatch.setenv("BACKEND_URL", "https://api.example")
+    monkeypatch.setattr(g, "fetch_health", fake_health)
+    monkeypatch.setattr(psycopg, "connect", fake_connect)
+
+    with pytest.raises(RuntimeError, match="stop before database work"):
+        g.dry_run(tmp_path / "private", receipt, results)
+    assert events[0] == ("health", "https://api.example")
 
 
 def test_real_readonly_dry_run_private_evidence(tmp_path, monkeypatch, capsys):
