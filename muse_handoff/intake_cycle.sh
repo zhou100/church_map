@@ -271,12 +271,16 @@ update_pull_failure_alert() {
 # cloud inputs warn once an upload reaches 70% of that limit.
 r2_upload_limit=5368709120
 r2_warn_percent=70
+# publish-inputs prints JSON with a space after each colon; keep the patterns in
+# variables so macOS /bin/bash 3.2 treats them as regexes rather than literals.
+r2_bytes_pattern='"bytes":[[:space:]]*([0-9]+)'
+r2_files_pattern='"files":[[:space:]]*([0-9]+)'
 
 log_r2_upload_size() {
     local out=$1 bytes files pct
-    if [[ $out =~ \"bytes\":([0-9]+) ]]; then
+    if [[ $out =~ $r2_bytes_pattern ]]; then
         bytes=${BASH_REMATCH[1]}
-        if [[ $out =~ \"files\":([0-9]+) ]]; then
+        if [[ $out =~ $r2_files_pattern ]]; then
             files=${BASH_REMATCH[1]}
         else
             files=unknown
