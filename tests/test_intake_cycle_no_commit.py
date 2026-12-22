@@ -69,10 +69,14 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
         '        sleep "$R2_UPLOAD_SLEEP"\n'
         "    fi\n"
         '    if [[ ${R2_UPLOAD_FAIL:-0} == 1 ]]; then\n'
-        "        echo '{\"step\":\"private_inputs_publish_inputs\",\"status\":\"failed\"}'\n"
+        "        echo '{\"step\": \"private_inputs_publish_inputs\", \"status\": \"failed\"}'\n"
         "        exit 1\n"
         "    fi\n"
-        "    printf '{\"step\":\"private_inputs_publish_inputs\",\"status\":\"ok\",\"action\":\"uploaded\",\"files\":5,\"bytes\":%s}\\n' \"${R2_UPLOAD_BYTES:-100}\"\n"
+        "    if [[ ${R2_UPLOAD_OMIT_BYTES:-0} == 1 ]]; then\n"
+        "        printf '{\"step\": \"private_inputs_publish_inputs\", \"status\": \"ok\", \"action\": \"skipped_recent\", \"files\": 4316}\\n'\n"
+        "        exit 0\n"
+        "    fi\n"
+        "    printf '{\"step\": \"private_inputs_publish_inputs\", \"status\": \"ok\", \"action\": \"uploaded\", \"files\": 5, \"bytes\": %s}\\n' \"${R2_UPLOAD_BYTES:-100}\"\n"
         "    exit 0 ;;\n"
         "esac\n"
         "exit 0\n",
@@ -220,7 +224,7 @@ def test_cycle_uploads_r2_inputs_when_configured_and_continues_on_upload_failure
     assert any(line.startswith("PUBLISH_INPUTS ") and "--registry-dir" in line
                and "--min-age-hours 20" in line for line in order)
     log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
-    assert '"action":"uploaded"' in log
+    assert '"action": "uploaded"' in log
 
     # A transient R2 upload failure logs and does not abort the intake cycle.
     proc2 = _run_cycle(tmp_path, repo, pgbin, git_log=git_log,
@@ -237,6 +241,23 @@ def test_cycle_uploads_r2_inputs_when_configured_and_continues_on_upload_failure
     log3 = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
     assert "r2_inputs: upload timed out after 1s; continuing intake" in log3
     assert "done: pulled=0 ingested=0 open=0 approved=0 written=0" in log3
+
+
+def test_r2_upload_logs_normal_size_without_warning(tmp_path):
+    repo, pgbin, _ = _stage_repo(tmp_path, seeds=True, check_seeds=True)
+    r2_env = {
+        "R2_ACCOUNT_ID": "acct",
+        "R2_ACCESS_KEY_ID": "key",
+        "R2_SECRET_ACCESS_KEY": "sec",
+        "R2_BUCKET": "bkt",
+        "R2_PRIVATE_CONFIRMED": "true",
+        "R2_UPLOAD_BYTES": str(70 * 5368709120 // 100 - 1),
+    }
+    proc = _run_cycle(tmp_path, repo, pgbin, git_log=tmp_path / "git.log", env_extra=r2_env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "r2_inputs: upload size 3758096383 bytes (5 files, 69% of 5368709120 byte limit)" in log
+    assert "WARNING: upload size" not in log
 
 
 def test_r2_upload_logs_size_and_warns_at_70_percent(tmp_path):
@@ -262,3 +283,20 @@ def test_r2_upload_logs_size_and_warns_at_70_percent(tmp_path):
     assert "WARNING: upload size" in log
     assert "70%" in log
     assert "at or above 70% of the limit" in log
+
+
+def test_r2_upload_warns_when_result_omits_bytes(tmp_path):
+    repo, pgbin, _ = _stage_repo(tmp_path, seeds=True, check_seeds=True)
+    r2_env = {
+        "R2_ACCOUNT_ID": "acct",
+        "R2_ACCESS_KEY_ID": "key",
+        "R2_SECRET_ACCESS_KEY": "sec",
+        "R2_BUCKET": "bkt",
+        "R2_PRIVATE_CONFIRMED": "true",
+        "R2_UPLOAD_OMIT_BYTES": "1",
+    }
+    proc = _run_cycle(tmp_path, repo, pgbin, git_log=tmp_path / "git.log", env_extra=r2_env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "r2_inputs: WARNING: upload size unavailable (result did not report bytes)" in log
+    assert not re.search(r"r2_inputs: upload size [0-9]+ bytes", log)
