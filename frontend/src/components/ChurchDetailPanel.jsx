@@ -1,3 +1,5 @@
+import ProfileMasthead from './ProfileMasthead'
+import EditorialSection from './EditorialSection'
 import { useEffect, useRef, useState } from 'react'
 import { MapContainer, TileLayer, Marker } from 'react-leaflet'
 import DimensionBars from './DimensionBars'
@@ -10,14 +12,10 @@ import Icon from './Icon'
 import { churchMarkerIcon } from './mapMarker'
 import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
-import CallFirstLabel from './CallFirstLabel'
-import DenominationLabel from './DenominationLabel'
-import VerifiedBadge from './VerifiedBadge'
 import VisitDetails from './VisitDetails'
 import DenominationDefaults from './DenominationDefaults'
 import OsmFacts from './OsmFacts'
 import OsmDataNotice from './OsmDataNotice'
-import { denominationLabel, isCallFirst } from '../churchProfile'
 
 function ReviewCard({ review }) {
   const full = Math.round(review.rating || 0)
@@ -129,38 +127,17 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
       <button className="back-link" onClick={onBack}>← Back to results</button>
 
       {churchError
-        ? <p className="error-msg">{churchError}</p>
+        ? <><button className="back-link" onClick={onBack}>? Back to results</button><p className="error-msg">{churchError}</p></>
         : church && (
           <>
-            <div className="profile-masthead">
-              <div className="detail-header">
-                <h1>{church.name}</h1>
-                {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
-                <VerifiedBadge church={church} linked />
-                {(church.website || church.phone || church.latitude || isCallFirst(church)) && (
-                  <div className="detail-info-bar">
-                    {church.website && (
-                      <a href={church.website} target="_blank" rel="noopener noreferrer" className="info-link">
-                        <Icon name="globe" /> Website
-                      </a>
-                    )}
-                    {church.phone && (
-                      <a href={`tel:${church.phone}`} className="info-link">
-                        <Icon name="phone" /> {church.phone}
-                      </a>
-                    )}
-                    <CallFirstLabel church={church} />
-                    {church.latitude && church.longitude && (
-                      <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${church.latitude},${church.longitude}`}
-                        target="_blank" rel="noopener noreferrer" className="info-link"
-                      >
-                        <Icon name="pin" /> Directions
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
+            <ProfileMasthead church={church} onBack={onBack} />
+            <EditorialSection label="Details" />
+            <div className="profile-facts">
+              <div className="profile-visit-grid">
+                <section aria-labelledby="sunday-visit-title">
+                  <h2 id="sunday-visit-title" className="editorial-detail-title">Sunday visit details</h2>
+                  <VisitDetails church={church} />
+                </section>
               {church.latitude && church.longitude && (
                 <div className="panel-map">
                   <MapContainer
@@ -180,9 +157,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
                   </MapContainer>
                 </div>
               )}
-            </div>
-            <div className="profile-facts">
-              <VisitDetails church={church} />
+              </div>
               {enrichData?.editorial && (
                 <p className="church-editorial">{enrichData.editorial}</p>
               )}

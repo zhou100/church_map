@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from '../router'
 import AboutSection from '../components/AboutSection'
-import AccountButton from '../components/AccountButton'
+import EditorialHeader from '../components/EditorialHeader'
+import EditorialSection, { EditorialEdges } from '../components/EditorialSection'
 import EditorialCollage from '../components/EditorialCollage'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
@@ -378,19 +379,13 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
         description="Church discovery grounded in what churches say on their own websites, with community ratings where they exist."
       />
 
-      <nav className="landing-nav" aria-label="Main navigation">
-        <a className="landing-wordmark" href="/">ChurchMap</a>
-        <div>
-          <a href="#methodology">How it works</a>
-          <Link className="nav-search-link" to="/search">Search churches</Link>
-          <AccountButton />
-        </div>
-      </nav>
+      <EditorialHeader />
 
       <main>
         <section className="map-hero" aria-labelledby="map-hero-title">
-          <p className="editorial-kicker">Know before you walk in</p>
-          <EditorialCollage wordmark />
+          <EditorialSection label="Search" />
+          <EditorialEdges />
+          <EditorialCollage slot="landing" />
           <div className="map-hero-card">
             <h1 id="map-hero-title">Find churches<br />near you</h1>
             <p className="map-hero-copy">
@@ -505,7 +500,7 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
           <div className="landing-preview-map">
             {LandingMap ? (
               <LandingMap churches={rows} hoveredId={hoveredId} onHover={setHoveredId} />
-            ) : <p className="loading" role="status">Loading the map?</p>}
+            ) : <p className="loading" role="status">Loading the map…</p>}
           </div>
         </details>
 

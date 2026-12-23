@@ -565,7 +565,7 @@ test('profiles surface fact_sources links, directions, and kids ahead of beliefs
   const html = document.body.innerHTML
   assert.ok(html.includes('https://verified.example/visit'))
   assert.ok(html.includes('https://verified.example/times'))
-  assert.ok(html.includes('Get directions'))
+  assert.ok(html.includes('Directions'))
   assert.ok(html.includes('Chapel Kids'))
   // Kids & youth evidence renders ahead of AboutSection (history/beliefs).
   assert.ok(html.indexOf('programs-section') < html.indexOf('about-section'))

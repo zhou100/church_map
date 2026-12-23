@@ -66,8 +66,8 @@ test('homepage prerender preserves adjacent text boundaries and omits hard-coded
     assert.ok(markup.includes('href="/search"'))
     assert.match(markup, /aria-expanded="false" aria-controls="([^"]+)"/)
     assert.match(markup, /class="fit-panel" id="[^"]+" hidden=""/)
-    assert.doesNotMatch(markup, /<dialog/)
-    assert.match(markup, /src="\/editorial\/editorial-mission\.webp"/)
+    assert.doesNotMatch(markup, /<dialog[^>]*fit-/)
+    assert.match(markup, /src="\/editorial\/landing\.webp"/)
     // Bringing kids shows the three new options and omits Weekday childcare and age bands.
     assert.ok(markup.includes('During the service'))
     assert.ok(markup.includes('Kids ministry'))

@@ -1,3 +1,5 @@
+import EditorialHeader from '../components/EditorialHeader'
+import EditorialSection, { EditorialEdges } from '../components/EditorialSection'
 import { useEffect, useState } from 'react'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
@@ -333,137 +335,143 @@ export default function Status({ initialStats = null, initialCoverage = null }) 
   const fresh = freshness(coverage)
 
   return (
-    <div className="content-page">
-      <Seo
-        title={seo.title}
-        description={seo.description}
-        canonicalPath="/status"
-      />
-      <a className="content-wordmark" href="/">ChurchMap</a>
-      <p className="eyebrow">Live data</p>
-      <h1>Coverage &amp; data quality</h1>
-      <p className="content-lede">
-        ChurchMap publishes the limits of its data because a useful profile should never look more complete than it is.
-      </p>
+    <>
+      <EditorialHeader />
+      <div className="editorial-support editorial-peach">
+        <EditorialSection label="Status" />
+        <EditorialEdges />
+        <div className="content-page">
+          <Seo
+            title={seo.title}
+            description={seo.description}
+            canonicalPath="/status"
+          />
+          <p className="eyebrow">Live data</p>
+          <h1>Coverage &amp; data quality</h1>
+          <p className="content-lede">
+            ChurchMap publishes the limits of its data because a useful profile should never look more complete than it is.
+          </p>
 
-      <CoverageSections coverage={coverage} status={coverageStatus} />
+          <CoverageSections coverage={coverage} status={coverageStatus} />
 
-      <AccuracyRules />
+          <AccuracyRules />
 
-      <section className="coverage-section" aria-labelledby="directory-title">
-        <h2 id="directory-title">The directory</h2>
-        {error && !stats && <p className="error-msg">{error}</p>}
-        {!stats && !error && <p className="loading">Loading current coverage…</p>}
-        {stats && (
-          <>
-            <div className="status-grid">
-              <article>
-                <span>Churches known</span>
-                <strong>{countText(directory.total)}</strong>
-              </article>
-              <article>
-                <span>Websites recorded</span>
-                <strong>{countText(directory.withWebsite)}</strong>
-                {directory.withWebsitePct !== null && (
-                  <small>{directory.withWebsitePct}% of the directory</small>
-                )}
-              </article>
-              <article>
-                <span>Website summaries</span>
-                <strong>{countText(directory.withSummary)}</strong>
-              </article>
-            </div>
-
-            <p className="status-updated">
-              {updatedAt ? `Last calculated ${updatedAt}` : 'Live snapshot'}
-              {ttlMinutes ? ` · refreshed by the API every ${ttlMinutes} minutes` : ''}
-            </p>
-            {error && (
-              <p className="status-refresh-note">
-                Showing last recorded snapshot; live refresh failed ({error}).
-              </p>
-            )}
-
-            <details className="pipeline-section">
-              <summary className="pipeline-summary">
-                <span className="pipeline-title">Pipeline</span>
-                <span className={`pipeline-badge ${healthClass(pipelineOk)}`}>
-                  {healthIcon(pipelineOk) && <Icon name={healthIcon(pipelineOk)} size={13} />}
-                  {healthLabel(pipelineOk)}
-                </span>
-              </summary>
-
-              <div className="pipeline-body">
-                <div className="pipeline-grid">
-                  <article className={healthClass(pipelineOk)}>
-                    <span>Reading pipeline</span>
-                    <strong>
-                      {healthIcon(pipelineOk) && <><Icon name={healthIcon(pipelineOk)} />{' '}</>}
-                      {healthLabel(pipelineOk)}
-                    </strong>
+          <section className="coverage-section" aria-labelledby="directory-title">
+            <h2 id="directory-title">The directory</h2>
+            {error && !stats && <p className="error-msg">{error}</p>}
+            {!stats && !error && <p className="loading">Loading current coverage…</p>}
+            {stats && (
+              <>
+                <div className="status-grid">
+                  <article>
+                    <span>Churches known</span>
+                    <strong>{countText(directory.total)}</strong>
                   </article>
-                  {extracted !== null && (
-                    <article>
-                      <span>Extraction attempts</span>
-                      <strong>{formatCount(extracted)}</strong>
-                      {typeof stats.churches?.with_website === 'number' && (
-                        <small>
-                          {stats.churches.extracted_pct_of_website != null
-                            ? `${stats.churches.extracted_pct_of_website}% of all ${formatCount(stats.churches.with_website)} recorded websites`
-                            : `All ${formatCount(stats.churches.with_website)} recorded websites`}
-                        </small>
-                      )}
-                    </article>
-                  )}
-                  {stale !== null && (
-                    <article>
-                      <span>Stale against prompt</span>
-                      <strong>{formatCount(stale)}</strong>
-                      <small>
-                        {stats.extraction?.stale_pct != null
-                          ? `${stats.extraction.stale_pct}% of extraction attempts`
-                          : 'Older prompt or model'}
-                      </small>
-                    </article>
-                  )}
+                  <article>
+                    <span>Websites recorded</span>
+                    <strong>{countText(directory.withWebsite)}</strong>
+                    {directory.withWebsitePct !== null && (
+                      <small>{directory.withWebsitePct}% of the directory</small>
+                    )}
+                  </article>
+                  <article>
+                    <span>Website summaries</span>
+                    <strong>{countText(directory.withSummary)}</strong>
+                  </article>
                 </div>
 
-                {stages.length > 0 && (
-                  <dl className="pipeline-stages">
-                    {stages.map(stage => (
-                      <div key={stage.name} className="pipeline-stage-row">
-                        <dt>{stage.label}</dt>
-                        <dd>
-                          <span className={stageClass(stage.stale)}>
-                            {stageLabel(stage.stale)}
-                          </span>
-                          {stage.lastProgress && (
-                            <span className="stage-time"> · last progress {stage.lastProgress}</span>
-                          )}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
+                <p className="status-updated">
+                  {updatedAt ? `Last calculated ${updatedAt}` : 'Live snapshot'}
+                  {ttlMinutes ? ` · refreshed by the API every ${ttlMinutes} minutes` : ''}
+                </p>
+                {error && (
+                  <p className="status-refresh-note">
+                    Showing last recorded snapshot; live refresh failed ({error}).
+                  </p>
                 )}
-              </div>
-            </details>
-          </>
-        )}
-      </section>
 
-      <footer className="coverage-freshness">
-        {fresh ? (
-          <p>
-            Data as of {fresh.asOf ?? UNKNOWN}
-            {fresh.snapshotAt && <> · snapshot {fresh.snapshotAt}</>}
-            {fresh.run && <> · run {fresh.run}</>}. Updated weekly.
-          </p>
-        ) : (
-          <p>Visit-ready numbers update weekly.</p>
-        )}
-        <p>Directory counts and pipeline health are live from the API.</p>
-      </footer>
-      <a className="primary-link" href="/search">Search churches <Icon name="arrow" /></a>
-    </div>
+                <details className="pipeline-section">
+                  <summary className="pipeline-summary">
+                    <span className="pipeline-title">Pipeline</span>
+                    <span className={`pipeline-badge ${healthClass(pipelineOk)}`}>
+                      {healthIcon(pipelineOk) && <Icon name={healthIcon(pipelineOk)} size={13} />}
+                      {healthLabel(pipelineOk)}
+                    </span>
+                  </summary>
+
+                  <div className="pipeline-body">
+                    <div className="pipeline-grid">
+                      <article className={healthClass(pipelineOk)}>
+                        <span>Reading pipeline</span>
+                        <strong>
+                          {healthIcon(pipelineOk) && <><Icon name={healthIcon(pipelineOk)} />{' '}</>}
+                          {healthLabel(pipelineOk)}
+                        </strong>
+                      </article>
+                      {extracted !== null && (
+                        <article>
+                          <span>Extraction attempts</span>
+                          <strong>{formatCount(extracted)}</strong>
+                          {typeof stats.churches?.with_website === 'number' && (
+                            <small>
+                              {stats.churches.extracted_pct_of_website != null
+                                ? `${stats.churches.extracted_pct_of_website}% of all ${formatCount(stats.churches.with_website)} recorded websites`
+                                : `All ${formatCount(stats.churches.with_website)} recorded websites`}
+                            </small>
+                          )}
+                        </article>
+                      )}
+                      {stale !== null && (
+                        <article>
+                          <span>Stale against prompt</span>
+                          <strong>{formatCount(stale)}</strong>
+                          <small>
+                            {stats.extraction?.stale_pct != null
+                              ? `${stats.extraction.stale_pct}% of extraction attempts`
+                              : 'Older prompt or model'}
+                          </small>
+                        </article>
+                      )}
+                    </div>
+
+                    {stages.length > 0 && (
+                      <dl className="pipeline-stages">
+                        {stages.map(stage => (
+                          <div key={stage.name} className="pipeline-stage-row">
+                            <dt>{stage.label}</dt>
+                            <dd>
+                              <span className={stageClass(stage.stale)}>
+                                {stageLabel(stage.stale)}
+                              </span>
+                              {stage.lastProgress && (
+                                <span className="stage-time"> · last progress {stage.lastProgress}</span>
+                              )}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </div>
+                </details>
+              </>
+            )}
+          </section>
+
+          <footer className="coverage-freshness">
+            {fresh ? (
+              <p>
+                Data as of {fresh.asOf ?? UNKNOWN}
+                {fresh.snapshotAt && <> · snapshot {fresh.snapshotAt}</>}
+                {fresh.run && <> · run {fresh.run}</>}. Updated weekly.
+              </p>
+            ) : (
+              <p>Visit-ready numbers update weekly.</p>
+            )}
+            <p>Directory counts and pipeline health are live from the API.</p>
+          </footer>
+          <a className="primary-link" href="/search">Search churches <Icon name="arrow" /></a>
+        </div>
+      </div>
+    </>
   )
 }

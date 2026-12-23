@@ -1,10 +1,15 @@
-export default function EditorialCollage({ wordmark = false }) {
+﻿const artwork = {
+  landing: { width: 768, height: 735 },
+  results: { width: 630, height: 520 },
+  profile: { width: 550, height: 540 },
+}
+
+export default function EditorialCollage({ slot }) {
+  const { width, height } = artwork[slot]
   return (
-    <div className={`editorial-collage${wordmark ? ' editorial-collage-cover' : ''}`} aria-hidden="true">
-      {wordmark && <span className="editorial-cover-title">Church<br />Map</span>}
-      <img className="collage-mission" src="/editorial/editorial-mission.webp" alt="" width="430" height="357" />
-      <img className="collage-trinity" src="/editorial/editorial-trinity.webp" alt="" width="531" height="388" />
-      <img className="collage-steeple" src="/editorial/editorial-steeple.webp" alt="" width="133" height="502" />
+    <div className={`editorial-art editorial-art-${slot}`} aria-hidden="true">
+      {slot === 'landing' && <span className="editorial-cover-title">Church<br />Map</span>}
+      <img src={`/editorial/${slot}.webp`} width={width} height={height} alt="" />
     </div>
   )
 }
