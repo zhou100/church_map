@@ -959,6 +959,19 @@ def test_muse_docs_state_the_forbidden_sites_and_the_replacement_sources():
         assert "go through the churchfinder.com city" not in text
 
 
+def test_muse_docs_state_the_two_account_rules_and_lanes():
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "muse_handoff" / "drive" / "README_FOR_MUSE.md").read_text(encoding="utf-8")
+    assert "Two accounts (from 2026-12-23)" in text
+    assert "Taken over by new account" in text
+    assert "highest-numbered" in text and "lowest-numbered" in text
+    assert "The new-account packages include WP-1060, WP-0315, WP-0316, WP-1099, WP-1100 and WP-1232 to WP-1235" in text
+    assert "A `needs_fix` package goes back to the account that started it" in text
+    assert "concurrency cap applies to each account separately" in text
+    assert "Skip a package that already has `STARTED.md`" not in text
+    assert "Stop when no package is `queued` or `needs_fix`" not in text
+
+
 def test_search_extract_rows_are_counted(tmp_path):
     f = tmp_path / "results_WP0001.csv"
     f.write_text("church_id,notes\n"

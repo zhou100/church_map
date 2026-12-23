@@ -17,24 +17,27 @@ Never edit, move, or delete files outside `returns/`. Never delete anything in `
 
 ## Picking up work
 
-**Two lanes (from 2026-12-21).** Facebook opens are capped per day; web work is not. Run both lanes side by side:
-- **Facebook lane:** packages whose title says "Facebook second pass" (WP-1099, WP-1100, WP-1105 to WP-1200, and any later ones). Do them in your daily capped Facebook session, lowest number first, as you planned.
-- **Web lane:** every other package (WP-1201 and up, and any new ones). These need no Facebook: never open Facebook for them. Work on them every day alongside the Facebook session, lowest number first, up to four at a time. Do not wait for the Facebook lane to finish.
+**Two accounts (from 2026-12-23).** A new Muse account started on December 16, 2026; its `STARTED.md` files say `Taken over by new account`. The original account did the work before that and is back from December 23, 2026. If you cannot tell which account you are, behave as the original account.
+- **New account:** both lanes as now, lowest package number first. It is the only account that opens Facebook.
+- **Original account:** web lane only (packages whose title does not say "Facebook second pass"), **highest** package number first, so the two accounts work towards each other. It never opens Facebook. Its own `needs_fix` packages come first.
 
-Deliver each package on its own, as before. `needs_fix` still comes first in either lane.
+**Two lanes (from 2026-12-21).** Facebook opens are capped per day; web work is not. Run both lanes side by side:
+- **Facebook lane:** packages whose title says "Facebook second pass" (WP-1099, WP-1100, WP-1105 to WP-1200, and any later ones). The new account does them in its daily capped Facebook session, lowest number first. The original account never opens Facebook.
+- **Web lane:** every other package (WP-1201 and up, and any new ones). These need no Facebook: never open Facebook for them. Both accounts work on them every day alongside the Facebook session. Do not wait for the Facebook lane to finish.
 
 1. Open `status.csv`. Do the packages in this order:
-   - first, any package whose `state` is `needs_fix`;
-   - then the lowest-numbered package whose `state` is `queued` in each lane (see above).
-2. Create `returns/WP-xxxx/STARTED.md` containing the UTC time you started. This tells us, and any other worker of yours, that the package is taken. Skip a package that already has `STARTED.md` unless it is yours.
-3. Read `outbox/WP-xxxx/TASK.md`. It names the inputs, the output files, the `task` value, and the `candidate_ref` prefix.
-4. When a package is delivered, take the next one. **Don't wait for us.** Stop when no package is `queued` or `needs_fix`.
+   - first, any `needs_fix` package started by your account;
+   - then, in your lane(s), the lowest-numbered `queued` package if you are the new account, or the highest-numbered `queued` package if you are the original account.
+2. Never touch a package the other account started, in any state. The new-account packages include WP-1060, WP-0315, WP-0316, WP-1099, WP-1100 and WP-1232 to WP-1235. A `needs_fix` package goes back to the account that started it.
+3. Before taking a package, check that `returns/WP-xxxx/STARTED.md` is absent, then create it containing the UTC time you started and `original account` or `new account`. Read it again after about a minute; if it names the other account, leave the package.
+4. Read `outbox/WP-xxxx/TASK.md`. It names the inputs, the output files, the `task` value, and the `candidate_ref` prefix.
+5. When a package is delivered, take the next one. **Don't wait for us.** When no package is `queued` or `needs_fix`, re-read `status.csv` the next day, as new packages are added.
 
 ## How many packages, and how big
 
-You may work on **up to four packages at a time** (the default cap). You may run **up to six** when all of them are `verify` or `recheck` batches of the same kind; the queue is ordered by evidence likelihood within each metro and staggered across metros so parallel packages do not share a host. If two packages you hold both need the same site, take one site at a time.
+You may work on **up to four packages at a time** (the default cap). You may run **up to six** when all of them are `verify` or `recheck` batches of the same kind; the queue is ordered by evidence likelihood within each metro and staggered across metros so parallel packages do not share a host. **The concurrency cap applies to each account separately.** If two packages you hold both need the same site, take one site at a time within your account.
 
-If any package is returned as `needs_fix`, finish the `needs_fix` package before taking new work and hold at **four** concurrent packages until the next delivery is accepted cleanly.
+If one of your packages is returned as `needs_fix`, finish that `needs_fix` package before taking new work and hold at **four** concurrent packages until the next delivery is accepted cleanly.
 
 Packages are sized for that limit:
 
