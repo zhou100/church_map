@@ -314,17 +314,30 @@ export default function Search() {
   const selectedRef = useRef(null)
   selectedRef.current = selectedChurchId
   const handleSelectChurch = useCallback((id) => {
-    if (!selectedRef.current) restoreScroll.current = listScroll.current
+    if (!selectedRef.current) {
+      restoreScroll.current = listScroll.current
+      searchScroll.current = pageScroll.current?.scrollTop ?? 0
+    }
     setSelectedChurchId(id)
     setHoveredId(id)
     setMobileView('list')
   }, [])
 
   useLayoutEffect(() => {
-    if (!pageScroll.current || searchScroll.current == null) return
-    pageScroll.current.scrollTop = selectedChurchId ? 0 : searchScroll.current
-    if (selectedChurchId && listPanel.current) listPanel.current.scrollTop = 0
-    if (!selectedChurchId) searchScroll.current = null
+    const page = pageScroll.current
+    const previous = searchScroll.current
+    if (!page || previous == null) return undefined
+    if (selectedChurchId) {
+      page.scrollTop = 0
+      return undefined
+    }
+    // Restore the outer masthead scroll after the results pane has its height.
+    // The list's own scroll is restored separately by the layout effect above.
+    const frame = requestAnimationFrame(() => {
+      page.scrollTop = previous
+      searchScroll.current = null
+    })
+    return () => cancelAnimationFrame(frame)
   }, [selectedChurchId])
 
   // Rows of the previous query stay visible until the new page one lands;

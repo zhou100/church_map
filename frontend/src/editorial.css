@@ -800,3 +800,6 @@
   .search-page .scope-current { font-size: .76rem; }
   .profile-masthead .detail-info-bar { flex-direction: column; align-items: flex-start; }
 }
+
+.search-page { overflow-anchor: none; }
+.search-page.showing-profile .list-panel { overflow-anchor: none; }
