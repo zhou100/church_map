@@ -9,8 +9,8 @@ function makeChurchMarkerIcon(active) {
         <circle cx="16" cy="16" r="5" />
       </svg>
     `,
-    iconSize: [32, 40],
-    iconAnchor: [16, 39],
+    iconSize: [44, 44],
+    iconAnchor: [22, 39],
     popupAnchor: [0, -38],
   })
 }
