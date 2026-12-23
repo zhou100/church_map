@@ -367,3 +367,32 @@
 .church-list .church-card h3 { font-size: clamp(1.16rem, 1.8vw, 1.55rem); line-height: 1.16; }
 .church-list .church-card .card-body { min-width: 0; padding-block: 15px; }
 .search-page .map-panel { background: var(--editorial-peach); }
+
+.search-form button.search-btn {
+  min-height: 44px;
+  border-radius: 0;
+  background: var(--editorial-red);
+}
+.search-form button.search-btn:hover:not(:disabled) { background: #81242a; }
+.search-form input { min-height: 44px; }
+.search-mode-tabs button, .mobile-view-toggle button { border-radius: 0; }
+.search-mode-tabs button.search-mode-active, .mobile-view-toggle .mobile-view-active {
+  color: var(--editorial-red);
+}
+.demo-hint button, .load-more-btn, .retry-btn { min-height: 44px; }
+.search-fit .fit-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  background: white;
+  border: 1px solid var(--editorial-ink);
+  border-radius: 0;
+}
+.search-fit .fit-entry-hint { grid-column: 1; grid-row: 2; }
+.search-fit .fit-entry .icon { grid-column: 2; grid-row: 1; }
+.fit-actions .fit-done { border-radius: 0; background: var(--editorial-red); }
+.fit-panel[hidden] { display: none; }
+
+@media (max-width: 440px) {
+  .scope-options button { padding-inline: 8px; }
+  .search-form button.search-btn { flex: 0 1 auto; }
+}
