@@ -141,23 +141,23 @@ export default function FitPreferences({
       </button>
 
       <div
-          className="fit-panel"
-          id={panelId}
-          hidden={!open}
-          ref={panel}
-          onKeyDown={event => event.key === 'Escape' && close()}
-        >
-          <p className="fit-help">Optional · Show churches that match your preferences first.</p>
-          <Questions prefs={prefs} languageChips={languageChips} onChange={change} />
-          <div className="fit-actions">
-            <button type="button" className="fit-done" onClick={close}>Done</button>
-            {active && (
-              <button type="button" className="fit-clear" onClick={() => {
-                change(EMPTY_PREFERENCES)
-                focusFirstChip()
-              }}>Clear</button>
-            )}
-          </div>
+        className="fit-panel"
+        id={panelId}
+        hidden={!open}
+        ref={panel}
+        onKeyDown={event => event.key === 'Escape' && close()}
+      >
+        <p className="fit-help">Optional · Show churches that match your preferences first.</p>
+        <Questions prefs={prefs} languageChips={languageChips} onChange={change} />
+        <div className="fit-actions">
+          <button type="button" className="fit-done" onClick={close}>Done</button>
+          {active && (
+            <button type="button" className="fit-clear" onClick={() => {
+              change(EMPTY_PREFERENCES)
+              focusFirstChip()
+            }}>Clear</button>
+          )}
+        </div>
       </div>
 
       <p className="sr-only" aria-live="polite">{announcement}</p>

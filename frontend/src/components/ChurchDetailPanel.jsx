@@ -132,30 +132,56 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
         ? <p className="error-msg">{churchError}</p>
         : church && (
           <>
-            {church.latitude && church.longitude && (
-              <div className="panel-map">
-                <MapContainer
-                  center={[church.latitude, church.longitude]}
-                  zoom={15}
-                  style={{ height: '180px', width: '100%' }}
-                  zoomControl={false}
-                  dragging={false}
-                  scrollWheelZoom={false}
-                  doubleClickZoom={false}
-                >
-                  <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                  />
-                  <Marker position={[church.latitude, church.longitude]} icon={churchMarkerIcon()} />
-                </MapContainer>
+            <div className="profile-masthead">
+              <div className="detail-header">
+                <h1>{church.name}</h1>
+                {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
+                <VerifiedBadge church={church} linked />
+                {(church.website || church.phone || church.latitude || isCallFirst(church)) && (
+                  <div className="detail-info-bar">
+                    {church.website && (
+                      <a href={church.website} target="_blank" rel="noopener noreferrer" className="info-link">
+                        <Icon name="globe" /> Website
+                      </a>
+                    )}
+                    {church.phone && (
+                      <a href={`tel:${church.phone}`} className="info-link">
+                        <Icon name="phone" /> {church.phone}
+                      </a>
+                    )}
+                    <CallFirstLabel church={church} />
+                    {church.latitude && church.longitude && (
+                      <a
+                        href={`https://www.google.com/maps/search/?api=1&query=${church.latitude},${church.longitude}`}
+                        target="_blank" rel="noopener noreferrer" className="info-link"
+                      >
+                        <Icon name="pin" /> Directions
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
-
-            <div className="detail-header" style={{ marginTop: '0.75rem' }}>
-              <h1>{church.name}</h1>
-              {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
-              <VerifiedBadge church={church} linked />
+              {church.latitude && church.longitude && (
+                <div className="panel-map">
+                  <MapContainer
+                    center={[church.latitude, church.longitude]}
+                    zoom={15}
+                    style={{ height: '180px', width: '100%' }}
+                    zoomControl={false}
+                    dragging={false}
+                    scrollWheelZoom={false}
+                    doubleClickZoom={false}
+                  >
+                    <TileLayer
+                      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                    />
+                    <Marker position={[church.latitude, church.longitude]} icon={churchMarkerIcon()} />
+                  </MapContainer>
+                </div>
+              )}
+            </div>
+            <div className="profile-facts">
               <VisitDetails church={church} />
               {enrichData?.editorial && (
                 <p className="church-editorial">{enrichData.editorial}</p>
@@ -173,30 +199,6 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
                 {enrichData?.wheelchair && <span className="tag"><Icon name="accessible" size={14} /> Accessible</span>}
                 {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
               </div>
-
-              {(church.website || church.phone || church.latitude || isCallFirst(church)) && (
-                <div className="detail-info-bar">
-                  {church.website && (
-                    <a href={church.website} target="_blank" rel="noopener noreferrer" className="info-link">
-                      <Icon name="globe" /> Website
-                    </a>
-                  )}
-                  {church.phone && (
-                    <a href={`tel:${church.phone}`} className="info-link">
-                      <Icon name="phone" /> {church.phone}
-                    </a>
-                  )}
-                  <CallFirstLabel church={church} />
-                  {church.latitude && church.longitude && (
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${church.latitude},${church.longitude}`}
-                      target="_blank" rel="noopener noreferrer" className="info-link"
-                    >
-                      <Icon name="pin" /> Directions
-                    </a>
-                  )}
-                </div>
-              )}
 
               <ProgramsSection church={church} prefs={prefs} />
 

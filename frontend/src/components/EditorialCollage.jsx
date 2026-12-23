@@ -4,7 +4,7 @@ export default function EditorialCollage({ wordmark = false }) {
       {wordmark && <span className="editorial-cover-title">Church<br />Map</span>}
       <img className="collage-mission" src="/editorial/editorial-mission.webp" alt="" width="430" height="357" />
       <img className="collage-trinity" src="/editorial/editorial-trinity.webp" alt="" width="531" height="388" />
-      <img className="collage-steeple" src="/editorial/editorial-steeple.webp" alt="" width="315" height="391" />
+      <img className="collage-steeple" src="/editorial/editorial-steeple.webp" alt="" width="133" height="502" />
     </div>
   )
 }

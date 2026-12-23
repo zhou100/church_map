@@ -324,3 +324,46 @@
 @media (min-width: 761px) {
   .landing-nav a.nav-search-link { display: inline-flex; }
 }
+
+.landing-search > label {
+  display: block;
+  color: var(--editorial-ink);
+  font-weight: 800;
+}
+.landing-search-row input:focus-visible { outline: 3px solid #20586b; outline-offset: -4px; }
+.editorial-collage .collage-steeple { width: 22%; left: 39%; }
+.editorial-collage-cover .collage-steeple { width: 25%; left: 37%; }
+.editorial-collage-cover .collage-mission { bottom: 0; }
+.editorial-collage-cover .collage-trinity { bottom: 0; }
+
+.profile-masthead {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: clamp(20px, 4vw, 58px);
+  align-items: center;
+  padding: clamp(24px, 5vw, 72px) 0;
+  border-bottom: 2px solid var(--editorial-ink);
+}
+.profile-masthead .detail-header { margin: 0; }
+.profile-masthead .detail-map, .profile-masthead .panel-map { margin: 0; }
+.profile-masthead .detail-info-bar { margin-bottom: 0; }
+.profile-facts { padding-top: 20px; }
+.detail-panel .profile-masthead {
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: 18px;
+}
+.leaflet-touch .leaflet-bar a, .leaflet-bar a {
+  width: 44px;
+  height: 44px;
+  line-height: 44px;
+}
+@media (max-width: 760px) {
+  .profile-masthead { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (min-width: 840px) {
+  .list-panel { width: min(52%, 780px); padding-inline: clamp(16px, 4vw, 60px); }
+}
+.church-list .church-card h3 { font-size: clamp(1.16rem, 1.8vw, 1.55rem); line-height: 1.16; }
+.church-list .church-card .card-body { min-width: 0; padding-block: 15px; }
+.search-page .map-panel { background: var(--editorial-peach); }
