@@ -803,3 +803,10 @@
 
 .search-page { overflow-anchor: none; }
 .search-page.showing-profile .list-panel { overflow-anchor: none; }
+
+@media (max-width: 375px) {
+  .editorial-nav { padding-inline: 10px; }
+  .editorial-nav-links { gap: 3px; }
+  .editorial-wordmark { font-size: .67rem; }
+  .editorial-search-link { padding-inline: 5px; }
+}
