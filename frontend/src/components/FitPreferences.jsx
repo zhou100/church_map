@@ -10,13 +10,6 @@ import {
   preferenceSummary,
 } from '../preferences'
 
-// "Make these fit you": three questions, all optional; kids by what the family
-// needs (During the service, Kids ministry, Youth group). `alwaysOpen` (Landing)
-// shows them in place. Otherwise inline under the entry on desktop; a native
-// <dialog> bottom sheet at phone width, which brings focus trapping, Esc and
-// an inert page with it. Controlled: the page
-// owns `prefs` and saves them. Plan: docs/plans/landing_fit_preferences_plan.md.
-
 function toggle(list, value) {
   return list.includes(value) ? list.filter(item => item !== value) : [...list, value]
 }
@@ -91,31 +84,27 @@ function Questions({ prefs, languageChips, onChange }) {
   )
 }
 
-// `phoneMediaQuery` is where the sheet takes over from the inline panel: the
-// landing card's breakpoint by default, Search's own (839px) there.
-// `onOpenChange` hears only the inline panel; the sheet covers the page.
+
 export default function FitPreferences({
-  prefs,
-  onChange,
-  languageChips,
-  sheetAction,
-  onOpenChange,
-  phoneMediaQuery = '(max-width: 760px)',
-  className = '',
-  alwaysOpen = false,
+  prefs, onChange, languageChips, className = '', openOnDesktop = false,
 }) {
-  const [open, setOpenState] = useState(false)
+  const [openOverride, setOpen] = useState(null)
+  const [desktop, setDesktop] = useState(false)
   const [announcement, setAnnouncement] = useState('')
+  const open = openOverride ?? (openOnDesktop && desktop)
   const panelId = useId()
   const opener = useRef(null)
-  const dialog = useRef(null)
   const panel = useRef(null)
   const active = hasPreferences(prefs)
 
-  function setOpen(next) {
-    setOpenState(next)
-    onOpenChange?.(next)
-  }
+  useEffect(() => {
+    if (!openOnDesktop) return undefined
+    const media = window.matchMedia('(min-width: 761px)')
+    const update = () => setDesktop(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [openOnDesktop])
 
   function change(next) {
     onChange(next)
@@ -128,141 +117,48 @@ export default function FitPreferences({
     requestAnimationFrame(() => panel.current?.querySelector('.fit-chip')?.focus())
   }
 
-  function handleOpen() {
-    const sheet = dialog.current
-    const phone = typeof window.matchMedia === 'function' && window.matchMedia(phoneMediaQuery).matches
-    if (phone && typeof sheet?.showModal === 'function') {
-      sheet.showModal()
-      return
-    }
-    if (open) {
-      setOpen(false)
-      return
-    }
-    setOpen(true)
-    focusFirstChip()
-  }
-
-  function closeInline() {
+  function close() {
     setOpen(false)
     opener.current?.focus()
   }
 
-  function closeSheet() {
-    dialog.current?.close()
-  }
-
-  useEffect(() => {
-    const sheet = dialog.current
-    if (!sheet) return undefined
-    const restoreFocus = () => opener.current?.focus()
-    sheet.addEventListener('close', restoreFocus)
-    return () => sheet.removeEventListener('close', restoreFocus)
-  }, [])
-
-  const questions = <Questions prefs={prefs} languageChips={languageChips} onChange={change} />
-
-  // Landing: the questions sit in the card as optional rows, with no entry,
-  // Done or sheet; the page's own search button stays the only action. Clear
-  // disappears once used, so focus moves to the first chip instead of <body>.
-  if (alwaysOpen) return (
-    <div className={`fit-preferences fit-always-open ${className}`} ref={panel}>
-      <div className="fit-head">
-        <h2 className="fit-title">Make these fit you</h2>
-        {active && (
-          <button
-            type="button"
-            className="fit-clear"
-            onClick={() => { change(EMPTY_PREFERENCES); focusFirstChip() }}
-          >
-            Clear
-          </button>
-        )}
-      </div>
-      <p className="fit-help">Optional · Show churches that match your preferences first.</p>
-      {questions}
-      <p className="sr-only" aria-live="polite">{announcement}</p>
-    </div>
-  )
-
   return (
     <div className={`fit-preferences ${className}`}>
-      {active ? (
-        <p className="fit-summary">
-          <span>For you:</span> <strong>{preferenceSummary(prefs)}</strong>
-          <span className="fit-dot" aria-hidden="true">·</span>
-          <button
-            type="button"
-            ref={opener}
-            className="fit-edit"
-            aria-expanded={open}
-            aria-controls={panelId}
-            onClick={handleOpen}
-          >
-            Edit
-          </button>
-        </p>
-      ) : (
-        <button
-          type="button"
-          ref={opener}
-          className="fit-entry"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={handleOpen}
-        >
-          Make these fit you
-          <span className="fit-dot" aria-hidden="true">·</span>
-          <span className="fit-entry-hint">language, worship, kids</span>
-          <Icon name="arrow" size={13} />
-        </button>
-      )}
+      <button
+        type="button"
+        ref={opener}
+        className="fit-entry"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => {
+          setOpen(!open)
+          if (!open) focusFirstChip()
+        }}
+      >
+        Make these fit you
+        <span className="fit-entry-hint">{active ? preferenceSummary(prefs) : 'language, worship, kids'}</span>
+        <Icon name="arrow" size={13} />
+      </button>
 
-      {open && (
-        <div
+      <div
           className="fit-panel"
           id={panelId}
+          hidden={!open}
           ref={panel}
-          onKeyDown={event => event.key === 'Escape' && closeInline()}
+          onKeyDown={event => event.key === 'Escape' && close()}
         >
-          {questions}
+          <p className="fit-help">Optional · Show churches that match your preferences first.</p>
+          <Questions prefs={prefs} languageChips={languageChips} onChange={change} />
           <div className="fit-actions">
-            <button type="button" className="fit-done" onClick={closeInline}>Done</button>
+            <button type="button" className="fit-done" onClick={close}>Done</button>
             {active && (
-              <button type="button" className="fit-clear" onClick={() => change(EMPTY_PREFERENCES)}>Clear</button>
+              <button type="button" className="fit-clear" onClick={() => {
+                change(EMPTY_PREFERENCES)
+                focusFirstChip()
+              }}>Clear</button>
             )}
           </div>
-        </div>
-      )}
-
-      {/* A click whose target is the <dialog> itself landed on the backdrop:
-          the head, body and foot cover the whole sheet. */}
-      <dialog
-        ref={dialog}
-        className="fit-sheet"
-        aria-labelledby={`${panelId}-title`}
-        onClick={event => { if (event.target === dialog.current) closeSheet() }}
-      >
-        <div className="fit-sheet-head">
-          <h2 id={`${panelId}-title`}>What matters to you?</h2>
-          <button type="button" className="fit-sheet-close" aria-label="Close" onClick={closeSheet}>
-            <span aria-hidden="true">×</span>
-          </button>
-        </div>
-        <div className="fit-sheet-body">{questions}</div>
-        <div className="fit-sheet-foot">
-          <button
-            type="button"
-            className="fit-sheet-primary"
-            onClick={() => { closeSheet(); sheetAction?.onClick?.() }}
-          >
-            {sheetAction?.label ?? 'Done'}
-          </button>
-          {active && (
-            <button type="button" className="fit-clear" onClick={() => change(EMPTY_PREFERENCES)}>Clear</button>
-          )}
-        </div>
-      </dialog>
+      </div>
 
       <p className="sr-only" aria-live="polite">{announcement}</p>
     </div>

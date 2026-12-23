@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import AccountButton from '../components/AccountButton'
 import ChurchCard from '../components/ChurchCard'
 import OsmDataNotice from '../components/OsmDataNotice'
+import EditorialCollage from '../components/EditorialCollage'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
@@ -375,6 +376,11 @@ export default function Search() {
           <AccountButton />
         </header>
 
+        <div className="search-masthead">
+          <h1>{scope?.city ? <><span>Churches near</span>{scope.city}</> : 'Search churches'}</h1>
+          <EditorialCollage />
+        </div>
+
         <div className="search-mode-tabs" role="tablist" aria-label="Search by">
           <button
             type="button"
@@ -551,7 +557,6 @@ export default function Search() {
                   prefs={prefs}
                   onChange={updatePrefs}
                   languageChips={cityLanguageChips(rows, prefs.languages)}
-                  phoneMediaQuery="(max-width: 839px)"
                 />
                 {zeroMatch && (
                   <p className="search-fit-nomatch">
