@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   --editorial-red: #a22e35;
   --editorial-peach: #edb99b;
   --editorial-rose: #d2a1a4;
@@ -257,7 +257,7 @@
 .detail-map, .panel-map, .detail-info-bar .info-link, .about-section, .visit-fact {
   border-radius: 0;
 }
-.detail-info-bar .info-link, .back-link, .content-wordmark { min-height: 44px; }
+.detail-info-bar .info-link, .back-link, .content-wordmark, .call-first-contact { min-height: 44px; }
 .detail-page .section-title, .detail-panel .section-title, .prose-page h2 {
   border-top: 1px solid var(--editorial-ink);
   padding-top: 1rem;
@@ -352,7 +352,7 @@
   grid-template-columns: minmax(0, 1fr);
   padding-block: 18px;
 }
-.leaflet-touch .leaflet-bar a, .leaflet-bar a {
+.leaflet-container .leaflet-control-zoom a {
   width: 44px;
   height: 44px;
   line-height: 44px;
@@ -394,5 +394,4 @@
 
 @media (max-width: 440px) {
   .scope-options button { padding-inline: 8px; }
-  .search-form button.search-btn { flex: 0 1 auto; }
 }

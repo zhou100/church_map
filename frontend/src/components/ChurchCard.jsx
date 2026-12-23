@@ -160,7 +160,11 @@ function ChurchCard({ church, showDistance = false, showLocation = false, fitRea
         role="button"
         tabIndex={0}
         onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(church.id) }
+          if (e.target !== e.currentTarget) return
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onSelect(church.id)
+          }
         }}
       >
         <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} interactive />
