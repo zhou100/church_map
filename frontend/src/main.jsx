@@ -7,6 +7,7 @@ import { loadPreferences } from './preferences'
 import { prefetchFirstPage } from './searchScope'
 import { scheduleGoogleIdentity } from './googleIdentity'
 import './index.css'
+import './editorial.css'
 
 const Search = lazy(() => import('./pages/Search'))
 const ChurchDetail = lazy(() => import('./pages/ChurchDetail'))

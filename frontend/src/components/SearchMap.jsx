@@ -69,6 +69,7 @@ export default function SearchMap({
     <MapContainer
       center={[39.5, -98.35]}
       zoom={4}
+      scrollWheelZoom={false}
       style={{ height: '100%', width: '100%' }}
     >
       <MapResize active={mobileView === 'map'} />
@@ -79,7 +80,7 @@ export default function SearchMap({
       <FitOnce fitKey={fitKey} churches={mappable} circle={circle} active={mobileView} />
       {circle && <>
         <Circle center={[circle.center.lat, circle.center.lon]} radius={circle.miles * 1609.344}
-          interactive={false} pathOptions={{ color: '#8B5E3C', fillOpacity: 0.06, weight: 2 }} />
+          interactive={false} pathOptions={{ color: '#a22e35', fillColor: '#edb99b', fillOpacity: 0.37, weight: 2 }} />
         <Marker position={[circle.center.lat, circle.center.lon]} zIndexOffset={1000} interactive={false}
           keyboard={false} alt="Search center" icon={CENTER_ICON} />
       </>}

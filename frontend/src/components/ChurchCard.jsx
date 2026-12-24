@@ -7,22 +7,6 @@ import DenominationLabel from './DenominationLabel'
 import VerifiedBadge from './VerifiedBadge'
 import RatingSummary from './RatingSummary'
 
-const DENOM_COLORS = {
-  baptist:     '#9A3412',
-  catholic:    '#1D4ED8',
-  episcopal:   '#B45309',
-  anglican:    '#B45309',
-  methodist:   '#0891B2',
-}
-
-function denomAccentColor(denomination) {
-  const d = (denomination || '').toLowerCase()
-  for (const [key, color] of Object.entries(DENOM_COLORS)) {
-    if (d.includes(key)) return color
-  }
-  return '#8B5E3C' // sienna default
-}
-
 // Straight-line miles from the search's stated origin, measured by the API
 // (`distance_miles`). A listing without coordinates says so instead of
 // silently dropping out of a distance-ordered list.
@@ -35,31 +19,37 @@ function Distance({ church }) {
   return <span className="card-distance"><Icon name="pin" size={13} /> {label}</span>
 }
 
-function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, interactive = false }) {
+function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, position, interactive = false }) {
   const extracted = church.extracted_tags || {}
   const extractedValues = Object.values(extracted)
   const hasWebsiteInsights = Boolean(
     church.website_summary ||
     extractedValues.some(value => Array.isArray(value) ? value.length : value)
   )
-  const websiteTags = [...new Set([
-    ...(Array.isArray(extracted.service_languages)
-      ? extracted.service_languages.filter(language => language !== 'English')
-      : []),
+  const signals = languageSignals(church).filter(({ language }) => language.toLowerCase() !== 'english')
+  const tags = [...new Map([
+    ...signals.filter(({ source }) => source === 'verified').map(({ language }) => [language, 'tag-lang']),
+    ...(church.cultural_background ? [[church.cultural_background, 'tag-culture']] : []),
+    ...(church.tags || []).map(tag => [tag, '']),
+  ].map(([tag, style]) => [tag.toLowerCase(), { tag, style }])).values()]
+  const seen = new Set(tags.map(({ tag }) => tag.toLowerCase()))
+  const websiteTags = [
+    extracted.worship_style?.replaceAll('-', ' '),
+    ...signals.filter(({ source }) => source === 'website').map(({ language }) => language),
     ...(Array.isArray(extracted.vibe_tags) ? extracted.vibe_tags : []),
-  ])].slice(0, 2)
-  // Website-read languages already sit in the "From their website" block;
-  // these are the verified ones. Name-derived language guesses stay out.
-  const languageTags = languageSignals(church)
-    .filter(signal => signal.source !== 'website' && signal.language.toLowerCase() !== 'english')
-    .map(signal => signal.language)
+  ].filter(tag => {
+    if (!tag || seen.has(tag.toLowerCase())) return false
+    seen.add(tag.toLowerCase())
+    return true
+  })
   const programs = programHighlights(church)
 
   return (
     <div className="card-body">
+      {position != null && <span className="result-position" aria-hidden="true">{String(position).padStart(2, '0')}</span>}
       <h3>{church.name}</h3>
       <p className="card-denom"><DenominationLabel church={church} fallback="Church" /></p>
-      <VerifiedBadge church={church} />
+      {position == null && <VerifiedBadge church={church} />}
       {isCallFirst(church) && (
         <div className="call-first-card-row">
           <CallFirstLabel church={church} />
@@ -99,9 +89,20 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
       )}
       {showLocation && (church.city || church.state) && (
         <p className="card-location">
-          {[church.city, church.state].filter(Boolean).join(', ')}
+          {[church.address, church.city, church.state].filter(Boolean).join(', ')}
         </p>
       )}
+      {position != null && <>
+        <dl className="result-visit-facts">
+          <div><dt>Sunday</dt><dd>{church.service_times?.trim() || 'Not found yet'}</dd></div>
+          <div>
+            <dt>Kids</dt>
+            <dd>{church.kids_program?.trim() || programs.join(' · ') || 'Not found yet'}</dd>
+            {!church.kids_program && programs.length > 0 && <dd className="result-fact-source">From their website</dd>}
+          </div>
+        </dl>
+        {church.website_summary && <p className="result-description"><span className="sr-only">From their website: </span>{church.website_summary}</p>}
+      </>}
       <div className={`card-meta${church.review_count ? '' : ' card-meta-empty'}`}>
         {church.review_count ? (
           <RatingSummary church={church} />
@@ -110,6 +111,7 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
             {hasWebsiteInsights ? 'Website profile available' : 'Website not read yet'}
           </span>
         )}
+        {position != null && <VerifiedBadge church={church} />}
         {showDistance && <Distance church={church} />}
       </div>
       {fitReason && (
@@ -118,24 +120,18 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
           {fitReason}
         </p>
       )}
-      <div className="tag-list">
-        {languageTags.map(language => (
-          <span key={language} className="tag tag-lang">{language}</span>
-        ))}
-        {church.cultural_background && (
-          <span className="tag tag-culture">{church.cultural_background}</span>
-        )}
-        {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
-      </div>
-      {hasWebsiteInsights && (
-        <div className="website-card-insights">
-          <span className="website-card-source">From their website</span>
-          {websiteTags.map(tag => (
-            <span key={tag} className="website-card-chip">{tag}</span>
-          ))}
+      {(tags.length > 0 || websiteTags.length > 0) && (
+        <div className="tag-list">
+          {tags.map(({ tag, style }) => <span key={tag} className={`tag ${style}`}>{tag}</span>)}
+          {websiteTags.length > 0 && (
+            <span className="website-card-tags" role="group" aria-label="From their website">
+              <span className="website-card-source">From their website</span>
+              {websiteTags.map(tag => <span key={tag} className="website-card-chip">{tag}</span>)}
+            </span>
+          )}
         </div>
       )}
-      {programs.length > 0 ? (
+      {programs.length > 0 && position == null ? (
         <p className="card-programs">
           <span className="website-card-source">Kids · from their website</span>
           <span>{programs.join(' · ')}</span>
@@ -147,30 +143,30 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
   )
 }
 
-function ChurchCard({ church, showDistance = false, showLocation = false, fitReason = '', kidsUnknown = '', onSelect }) {
-  const accentColor = denomAccentColor(church.denomination)
-  const sharedStyle = { borderLeft: `5px solid ${accentColor}` }
-
+function ChurchCard({ church, showDistance = false, showLocation = false, fitReason = '', kidsUnknown = '', position, onSelect }) {
   if (onSelect) {
     return (
       <div
         className="church-card"
-        style={sharedStyle}
         onClick={() => onSelect(church.id)}
         role="button"
         tabIndex={0}
         onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(church.id) }
+          if (e.target !== e.currentTarget) return
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onSelect(church.id)
+          }
         }}
       >
-        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} interactive />
+        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} position={position} interactive />
       </div>
     )
   }
 
   return (
-    <Link to={`/church/${church.id}`} className="church-card" style={sharedStyle}>
-      <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} />
+    <Link to={`/church/${church.id}`} className="church-card">
+      <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} position={position} />
     </Link>
   )
 }

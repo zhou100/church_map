@@ -1,26 +1,26 @@
 *, *::before, *::after { box-sizing: border-box; }
 
 :root {
-  --sienna: #8B5E3C;
-  --sienna-dark: #6B4529;
-  --sienna-light: #C4875A;
-  --gold: #D4A853;
-  --gold-light: #F0CC80;
-  --bg: #F7F4F0;
+  --sienna: #a22e35;
+  --sienna-dark: #792029;
+  --sienna-light: #cf9699;
+  --gold: #38636d;
+  --gold-light: #b1c6c9;
+  --bg: #ffffff;
   --surface: #FFFFFF;
-  --warm-surface: #EDE9E2;
+  --warm-surface: #f8eeec;
   --text: #1C1917;
   --text-2: #6B6560;
   --text-3: #9C9590;
-  --border: #E4DED6;
-  --success: #2D6A4F;
-  --success-bg: #D1FAE5;
+  --border: #d8d5d5;
+  --success: #28545e;
+  --success-bg: #dfedee;
   --error: #DC2626;
   --error-bg: #FEE2E2;
-  --warning: #D97706;
-  --warning-bg: #FEF3C7;
+  --warning: #943038;
+  --warning-bg: #f6ddd2;
 
-  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-family: 'Red Hat Display', system-ui, sans-serif;
   line-height: 1.5;
   font-weight: 400;
   color: var(--text);
@@ -75,7 +75,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   display: inline-block;
   margin: 0 0 0.15rem;
   font-size: 1.6rem;
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
   font-weight: 700;
   color: var(--text);
@@ -276,7 +276,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   margin: 0 0 0.2rem;
   font-size: 0.95rem;
   font-weight: 600;
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
   color: var(--text);
   line-height: 1.3;
@@ -301,14 +301,14 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .card-meta-empty .profile-status { color: var(--sienna); }
 .tag-list { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.5rem; }
 .tag {
-  background: #EEE8F0;
-  color: #5B3E7A;
+  background: #e9efef;
+  color: #28545e;
   border-radius: 9999px;
   padding: 0.18rem 0.55rem;
   font-size: 0.7rem;
   font-weight: 600;
 }
-.tag-lang    { background: var(--warning-bg); color: #92400E; }
+.tag-lang    { background: var(--warning-bg); color: #462d31; }
 .tag-culture { background: var(--success-bg); color: var(--success); }
 .website-card-insights {
   display: flex;
@@ -426,7 +426,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .detail-header h1 {
   margin: 0 0 0.2rem;
   font-size: 1.5rem;
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
   font-weight: 700;
   color: var(--text);
@@ -488,7 +488,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   font-size: 0.92rem;
   line-height: 1.5;
   color: var(--text-2);
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Red Hat Display', system-ui, sans-serif;
 }
 .about-tags {
   display: flex;
@@ -521,7 +521,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   margin: 0 0 0.75rem;
   padding: 0.4rem 0 0.4rem 0.85rem;
   border-left: 2px solid var(--gold);
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Red Hat Display', system-ui, sans-serif;
   font-style: italic;
   font-size: 0.95rem;
   line-height: 1.5;
@@ -556,9 +556,9 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   line-height: 1.45;
   color: var(--text-2);
 }
-.about-block-lead {
+.about-block .about-block-lead {
   font-weight: 700;
-  color: var(--sienna) !important;
+  color: var(--sienna);
 }
 .about-faith-list {
   margin: 0;
@@ -587,7 +587,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   font-weight: 700;
   margin: 1.5rem 0 0.75rem;
   color: var(--text);
-  font-family: 'Fraunces', Georgia, serif;
+  font-family: 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
 }
 
@@ -1069,7 +1069,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 }
 .landing-wordmark,
 .content-wordmark {
-  font: 700 1.65rem/1 'Fraunces', Georgia, serif;
+  font: 700 1.65rem/1 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
 }
 .landing-nav > div,
@@ -1145,7 +1145,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 }
 .map-hero-card h1 {
   margin: 0;
-  font: 650 clamp(1.75rem, 3vw, 2.35rem)/1.08 'Fraunces', Georgia, serif;
+  font: 650 clamp(1.75rem, 3vw, 2.35rem)/1.08 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
   letter-spacing: -0.025em;
 }
@@ -1210,7 +1210,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   border-left-color: var(--gold);
 }
 .map-hero-picks li strong {
-  font: 600 1rem/1.3 'Fraunces', Georgia, serif;
+  font: 600 1rem/1.3 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
 }
 .map-hero-picks li span {
@@ -1399,7 +1399,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .fit-title {
   margin: 0;
   color: var(--text);
-  font: 700 0.86rem/1.3 'Plus Jakarta Sans', system-ui, sans-serif;
+  font: 700 0.86rem/1.3 'Red Hat Display', system-ui, sans-serif;
 }
 .fit-head .fit-clear { min-height: 32px; padding: 0.25rem 0.4rem; font-size: 0.8rem; }
 .fit-help {
@@ -1467,7 +1467,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 }
 .fit-sheet-head h2 {
   margin: 0;
-  font: 650 1.2rem/1.2 'Fraunces', Georgia, serif;
+  font: 650 1.2rem/1.2 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
 }
 .fit-sheet-close {
@@ -1534,7 +1534,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   outline: 0;
   color: var(--text);
   background: transparent;
-  font: 500 1rem 'Plus Jakarta Sans', sans-serif;
+  font: 500 1rem 'Red Hat Display', system-ui, sans-serif;
 }
 .landing-search-row button,
 .primary-link {
@@ -1570,19 +1570,19 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .how-it-works h2,
 .dimensions-invitation h2 {
   margin: 0;
-  font: 650 clamp(2rem, 4vw, 3.4rem)/1.08 'Fraunces', Georgia, serif;
+  font: 650 clamp(2rem, 4vw, 3.4rem)/1.08 'Red Hat Display', system-ui, sans-serif;
   font-optical-sizing: auto;
   letter-spacing: -0.025em;
 }
 .showcase-intro > p:not(.eyebrow) {
-  color: #C9C2BA;
+  color: #cfcccc;
   font-size: 0.88rem;
 }
 .showcase-intro a { margin-top: 1.5rem; color: var(--gold-light); }
 .profile-showcase .about-section {
   margin: 0;
   color: var(--text);
-  background: #F4EFE8;
+  background: #f8eeec;
   border-left-color: var(--border);
 }
 .showcase-profile {
@@ -1594,7 +1594,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .showcase-visit {
   padding: 1.15rem 1.25rem;
   color: var(--text);
-  background: #F4EFE8;
+  background: #f8eeec;
   border-left: 3px solid var(--gold);
   border-radius: 0 6px 6px 0;
 }
@@ -1691,11 +1691,11 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .steps-grid article:last-child { border-right: 0; }
 .steps-grid span {
   color: var(--gold);
-  font: 600 1.25rem 'Fraunces', Georgia, serif;
+  font: 600 1.25rem 'Red Hat Display', system-ui, sans-serif;
 }
 .steps-grid h3 {
   margin: 2.5rem 0 0.6rem;
-  font: 650 1.3rem 'Fraunces', Georgia, serif;
+  font: 650 1.3rem 'Red Hat Display', system-ui, sans-serif;
 }
 .steps-grid p {
   margin: 0;
@@ -1715,7 +1715,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .coverage-band p {
   max-width: 790px;
   margin: 0;
-  font: 500 clamp(1.1rem, 2.2vw, 1.45rem)/1.5 'Fraunces', Georgia, serif;
+  font: 500 clamp(1.1rem, 2.2vw, 1.45rem)/1.5 'Red Hat Display', system-ui, sans-serif;
 }
 .coverage-band strong { color: var(--sienna); }
 .coverage-band-copy { display: grid; gap: 0.75rem; }
@@ -1723,13 +1723,13 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .coverage-band .coverage-band-number {
   display: block;
   margin-bottom: 0.35rem;
-  font: 650 clamp(2.8rem, 7vw, 4rem)/1 'Fraunces', Georgia, serif;
+  font: 650 clamp(2.8rem, 7vw, 4rem)/1 'Red Hat Display', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
   color: var(--sienna-dark);
 }
 .coverage-band .coverage-band-detail {
-  font: 500 0.95rem/1.6 'Plus Jakarta Sans', system-ui, sans-serif;
+  font: 500 0.95rem/1.6 'Red Hat Display', system-ui, sans-serif;
   color: var(--text-2);
 }
 .coverage-band a { flex: 0 0 auto; }
@@ -1769,7 +1769,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .content-page h1 {
   max-width: 760px;
   margin: 0 0 1rem;
-  font: 650 clamp(2.6rem, 7vw, 5.2rem)/1 'Fraunces', Georgia, serif;
+  font: 650 clamp(2.6rem, 7vw, 5.2rem)/1 'Red Hat Display', system-ui, sans-serif;
   letter-spacing: -0.035em;
 }
 .content-lede {
@@ -1802,7 +1802,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .pipeline-grid strong {
   display: block;
   margin: 1.8rem 0 0.45rem;
-  font: 650 clamp(1.45rem, 3vw, 2.3rem) 'Fraunces', Georgia, serif;
+  font: 650 clamp(1.45rem, 3vw, 2.3rem) 'Red Hat Display', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 .status-grid strong .icon,
@@ -1844,7 +1844,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
-  font: 600 0.95rem 'Plus Jakarta Sans', system-ui, sans-serif;
+  font: 600 0.95rem 'Red Hat Display', system-ui, sans-serif;
   color: var(--text);
 }
 .pipeline-title::before {
@@ -1949,7 +1949,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 }
 .coverage-hero-number {
   display: block;
-  font: 650 clamp(3.4rem, 10vw, 6rem)/1 'Fraunces', Georgia, serif;
+  font: 650 clamp(3.4rem, 10vw, 6rem)/1 'Red Hat Display', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
   color: var(--sienna-dark);
@@ -1972,9 +1972,9 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   border-top: 1px solid var(--border);
 }
 .coverage-call-first-number {
-  font: 650 clamp(1.5rem, 4vw, 2.25rem)/1 'Fraunces', Georgia, serif;
+  font: 650 clamp(1.5rem, 4vw, 2.25rem)/1 'Red Hat Display', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
-  color: #92400E;
+  color: #462d31;
 }
 .coverage-call-first-label {
   font-size: 0.92rem;
@@ -2002,7 +2002,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .coverage-section { margin: 56px 0 0; }
 .coverage-section h2 {
   margin: 0 0 0.6rem;
-  font: 650 clamp(1.4rem, 3vw, 1.9rem)/1.15 'Fraunces', Georgia, serif;
+  font: 650 clamp(1.4rem, 3vw, 1.9rem)/1.15 'Red Hat Display', system-ui, sans-serif;
   letter-spacing: -0.02em;
 }
 .coverage-scope-tag {
@@ -2019,7 +2019,7 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
 .funnel-head { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
 .funnel-label { font-weight: 600; font-size: 0.92rem; }
 .funnel-count {
-  font: 650 1.15rem 'Fraunces', Georgia, serif;
+  font: 650 1.15rem 'Red Hat Display', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 .funnel-bar {
@@ -2122,9 +2122,9 @@ a.verified-badge:focus-visible { outline: 2px solid var(--sienna); outline-offse
   gap: 0.3rem;
   padding: 0.28rem 0.65rem;
   border-radius: 6px;
-  background: #FEF3C7;
-  border: 1px solid #F0CC80;
-  color: #92400E;
+  background: #f6ddd2;
+  border: 1px solid #b1c6c9;
+  color: #462d31;
   font-size: 0.74rem;
   font-weight: 600;
   line-height: 1.3;
@@ -2184,7 +2184,7 @@ a.call-first-contact:focus-visible {
 .prose-page h1 { margin-bottom: 2rem; }
 .prose-page h2 {
   margin: 2.2rem 0 0.5rem;
-  font: 650 1.4rem 'Fraunces', Georgia, serif;
+  font: 650 1.4rem 'Red Hat Display', system-ui, sans-serif;
 }
 .prose-page p { color: var(--text-2); line-height: 1.75; }
 .prose-page p a { color: var(--sienna); text-decoration: underline; }
@@ -2302,22 +2302,22 @@ a.call-first-contact:focus-visible {
 .list-end { margin: 1.25rem 0; text-align: center; color: var(--text-2); font-size: 0.85rem; }
 .card-distance-unknown { color: var(--text-3); font-weight: 500; }
 .map-loaded-note { position: absolute; z-index: 500; top: 10px; left: 54px; margin: 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 9999px; background: #FFFFFFE6; color: var(--text-2); font-size: 12px; pointer-events: none; }
-.search-center-pin span { display: block; width: 22px; height: 22px; border-radius: 50%; background: #8B5E3C; border: 3px solid white; box-shadow: 0 0 0 2px #8B5E3C; }
+.search-center-pin span { display: block; width: 22px; height: 22px; border-radius: 50%; background: #a22e35; border: 3px solid white; box-shadow: 0 0 0 2px #a22e35; }
 /* leaflet.css loads with the lazy map, after this file; its
    `.leaflet-marker-icon { display: block }` must not win. */
-.leaflet-marker-icon.church-cluster { display: grid; place-items: center; border: 3px solid white; border-radius: 50%; background: #8B5E3C; color: white; font: 700 14px 'Plus Jakarta Sans', sans-serif; box-shadow: 0 1px 5px #1c191744; }
-.church-cluster-active { background: #D4A853; color: #1C1917; }
+.leaflet-marker-icon.church-cluster { display: grid; place-items: center; border: 3px solid white; border-radius: 50%; background: #a22e35; color: white; font: 700 14px 'Red Hat Display', system-ui, sans-serif; box-shadow: 0 1px 5px #1c191744; }
+.church-cluster-active { background: #38636d; color: #1C1917; }
 .church-cluster:focus-visible { outline: 3px solid #1C1917; outline-offset: 3px; }
 .cluster-popup { min-width: 210px; }
 .cluster-popup > strong { display: block; margin-bottom: 8px; }
 .church-cluster-stack { border-style: double; border-width: 4px; }
 .cluster-note { margin: 0 0 4px; color: #6B6560; font-size: 11px; }
 .cluster-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 12px; }
-.cluster-pager button { border: 1px solid #8B5E3C; border-radius: 6px; background: white; color: #8B5E3C; padding: 6px 10px; cursor: pointer; }
+.cluster-pager button { border: 1px solid #a22e35; border-radius: 6px; background: white; color: #a22e35; padding: 6px 10px; cursor: pointer; }
 .cluster-pager button:disabled { opacity: 0.4; cursor: default; }
 .cluster-popup ul { list-style: none; margin: 6px 0 0; padding: 0; }
-.cluster-popup li { padding: 8px 0; border-top: 1px solid #E4DED6; }
-.cluster-popup li button, .cluster-popup li a { display: block; background: none; border: 0; padding: 5px 0; text-align: left; color: #8B5E3C; font: inherit; cursor: pointer; }
+.cluster-popup li { padding: 8px 0; border-top: 1px solid #d8d5d5; }
+.cluster-popup li button, .cluster-popup li a { display: block; background: none; border: 0; padding: 5px 0; text-align: left; color: #a22e35; font: inherit; cursor: pointer; }
 .cluster-popup li span { display: block; color: #6B6560; font-size: 11px; }
 
 /* A denomination read from the church's own website, not the directory's. */

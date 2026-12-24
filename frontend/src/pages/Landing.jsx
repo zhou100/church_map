@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from '../router'
 import AboutSection from '../components/AboutSection'
-import AccountButton from '../components/AccountButton'
+import EditorialHeader from '../components/EditorialHeader'
+import EditorialSection, { EditorialEdges } from '../components/EditorialSection'
+import EditorialCollage from '../components/EditorialCollage'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
@@ -210,7 +212,7 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
   // and the first paint must match it.
   const [prefs, setPrefs] = useState(EMPTY_PREFERENCES)
   const userEdited = useRef(false)
-  const heroCard = useRef(null)
+  const [mapRequested, setMapRequested] = useState(false)
   // What the rows were ranked for, the request in flight and the last
   // failure, each as a previewKey (city + preferences); see landingPreview.
   const [loadedKey, setLoadedKey] = useState(undefined)
@@ -290,10 +292,6 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
       return
     }
 
-    import('../components/LandingMap')
-      .then(module => setLandingMap(() => module.default))
-      .catch(() => {})
-
     getStats()
       .then(data => {
         const next = extractCoverage(data)
@@ -325,6 +323,13 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
         .catch(() => {})
     }
   }, [navigate])
+
+  useEffect(() => {
+    if (!mapRequested) return
+    import('../components/LandingMap')
+      .then(module => setLandingMap(() => module.default))
+      .catch(() => {})
+  }, [mapRequested])
 
   function handleSubmit(event) {
     event.preventDefault()
@@ -374,32 +379,15 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
         description="Church discovery grounded in what churches say on their own websites, with community ratings where they exist."
       />
 
-      <nav className="landing-nav" aria-label="Main navigation">
-        <a className="landing-wordmark" href="/">ChurchMap</a>
-        <div>
-          <a href="#methodology">How it works</a>
-          <Link className="nav-search-link" to="/search">Search churches</Link>
-          <AccountButton />
-        </div>
-      </nav>
+      <EditorialHeader />
 
       <main>
         <section className="map-hero" aria-labelledby="map-hero-title">
-          <div className="map-hero-map">
-            {LandingMap
-              ? (
-                <LandingMap
-                  churches={previewChurches || NO_CHURCHES}
-                  hoveredId={hoveredId}
-                  onHover={setHoveredId}
-                  overlayRef={heroCard}
-                />
-              )
-              : <div className="map-hero-placeholder" />}
-          </div>
-
-          <div className="map-hero-card" ref={heroCard}>
-            <h1 id="map-hero-title">Find churches near you.</h1>
+          <EditorialSection label="Search" />
+          <EditorialEdges />
+          <EditorialCollage slot="landing" />
+          <div className="map-hero-card">
+            <h1 id="map-hero-title">Find churches<br />near you</h1>
             <p className="map-hero-copy">
               Search nearby cities in one go, then compare Sunday times, kids
               programs and location where we have them, with sources and
@@ -419,7 +407,14 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
                   }}
                   placeholder="City, ST"
                   autoComplete="address-level2"
+                  list="landing-city-suggestions"
                 />
+                <datalist id="landing-city-suggestions">
+                  {preview && searchUrl(preview) !== searchUrl({ city: 'Brooklyn', state: 'NY' }) && (
+                    <option value={`${preview.city}, ${preview.state}`} />
+                  )}
+                  <option value="Brooklyn, NY" />
+                </datalist>
                 <button type="submit">Show churches <Icon name="arrow" /></button>
               </div>
               {locationError && <p className="landing-form-error" role="alert">{locationError}</p>}
@@ -439,12 +434,15 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
             {/* Above the picks and independent of them: a re-rank below can't
                 move a chip under the cursor, and nothing here submits. */}
             <FitPreferences
-              alwaysOpen
+              openOnDesktop
               prefs={prefs}
               onChange={updatePrefs}
               languageChips={cityLanguageChips(rows, prefs.languages)}
             />
 
+            {previewStatus === 'error' && (
+              <p className="map-hero-status" role="status">Nearby picks are unavailable. You can still search a city.</p>
+            )}
             {preview && previewStatus === 'loading' && (
               <p className="map-hero-status">Finding churches near {preview.city}, {preview.state}…</p>
             )}
@@ -494,6 +492,17 @@ export default function Landing({ exampleChurch, initialStats = null, initialCov
             )}
           </div>
         </section>
+
+        <details className="landing-map-disclosure" onToggle={event => {
+          if (event.currentTarget.open) setMapRequested(true)
+        }}>
+          <summary>Explore the nearby map</summary>
+          <div className="landing-preview-map">
+            {LandingMap ? (
+              <LandingMap churches={rows} hoveredId={hoveredId} onHover={setHoveredId} />
+            ) : <p className="loading" role="status">Loading the map…</p>}
+          </div>
+        </details>
 
         {exampleChurch && <ExampleProfileShowcase church={exampleChurch} />}
 

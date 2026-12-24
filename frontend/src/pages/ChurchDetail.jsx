@@ -1,7 +1,9 @@
+import EditorialHeader from '../components/EditorialHeader'
+import ProfileMasthead from '../components/ProfileMasthead'
+import EditorialSection from '../components/EditorialSection'
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { MapContainer, TileLayer, Marker } from 'react-leaflet'
-import AccountButton from '../components/AccountButton'
 import DimensionBars from '../components/DimensionBars'
 import RatingSummary, { ReviewDims } from '../components/RatingSummary'
 import ReviewForm from '../components/ReviewForm'
@@ -16,14 +18,10 @@ import { churchMarkerIcon } from '../components/mapMarker'
 import 'leaflet/dist/leaflet.css'
 import { enrichChurch, getChurch, getReviews, getSimilarChurches } from '../api/client'
 import { buildChurchSeo } from '../seo/church'
-import CallFirstLabel from '../components/CallFirstLabel'
-import DenominationLabel from '../components/DenominationLabel'
-import VerifiedBadge from '../components/VerifiedBadge'
 import VisitDetails from '../components/VisitDetails'
 import DenominationDefaults from '../components/DenominationDefaults'
 import OsmFacts from '../components/OsmFacts'
 import OsmDataNotice from '../components/OsmDataNotice'
-import { denominationLabel, isCallFirst } from '../churchProfile'
 import { EMPTY_PREFERENCES, loadPreferences } from '../preferences'
 
 function ReviewCard({ review }) {
@@ -149,6 +147,7 @@ function ChurchDetailView({ id }) {
     return (
       <>
         <Seo title="Loading church profile" description="Loading a ChurchMap church profile." canonicalPath={`/church/${id}`} />
+        <EditorialHeader />
         <div className="loading">Loading…</div>
       </>
     )
@@ -157,205 +156,186 @@ function ChurchDetailView({ id }) {
   const churchSeo = church ? buildChurchSeo(church) : null
 
   return (
-    <div className="detail-page">
-      {churchSeo
-        ? <Seo {...churchSeo} />
-        : (
-          <Seo
-            title="Church not found"
-            description="Church profile on ChurchMap."
-            canonicalPath={`/church/${id}`}
-          />
-        )}
-      <div className="detail-topbar">
-        <button className="back-link" onClick={() => navigate(-1)}>← Back to search</button>
-        <AccountButton />
-      </div>
+    <>
+      <EditorialHeader />
+      <div className="detail-page">
+        {churchSeo
+          ? <Seo {...churchSeo} />
+          : (
+            <Seo
+              title="Church not found"
+              description="Church profile on ChurchMap."
+              canonicalPath={`/church/${id}`}
+            />
+          )}
+        {churchError
+          ? <p className="error-msg">{churchError}</p>
+          : church && (
+            <>
+              <ProfileMasthead church={church} onBack={() => {
+                if (window.history.state?.idx > 0) navigate(-1)
+                else navigate(church.city && church.state
+                  ? `/search?${new URLSearchParams({ city: church.city, state: church.state })}`
+                  : '/search')
+              }} />
+              <EditorialSection label="Details" />
+              <div className="profile-facts">
+                <div className="profile-visit-grid">
+                  <div className="profile-visit-column">
+                    <section aria-labelledby="sunday-visit-title">
+                      <h2 id="sunday-visit-title" className="editorial-detail-title">Sunday visit details</h2>
+                      <VisitDetails church={church} />
+                    </section>
+                    {enrichData?.editorial && (
+                      <p className="church-editorial">{enrichData.editorial}</p>
+                    )}
 
-      {churchError
-        ? <p className="error-msg">{churchError}</p>
-        : church && (
-          <>
-            {church.latitude && church.longitude && (
-              <div className="detail-map">
-                <MapContainer
-                  center={[church.latitude, church.longitude]}
-                  zoom={15}
-                  style={{ height: '220px', width: '100%' }}
-                  zoomControl={false}
-                  dragging={false}
-                  scrollWheelZoom={false}
-                  doubleClickZoom={false}
-                >
-                  <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                  />
-                  <Marker position={[church.latitude, church.longitude]} icon={churchMarkerIcon()} />
-                </MapContainer>
-              </div>
-            )}
+                    <div className={`meta${church.review_count ? '' : ' meta-empty'}`}>
+                      {church.review_count > 0
+                        ? <RatingSummary church={church} />
+                        : <span className="profile-status">No visitor ratings yet</span>}
+                      {enrichData?.rating != null && (
+                        <span className="google-rating">
+                          <span className="stars">★</span> {enrichData.rating} Google ({enrichData.review_count?.toLocaleString()})
+                        </span>
+                      )}
+                      {enrichData?.wheelchair && (
+                        <span className="tag"><Icon name="accessible" size={14} /> Accessible</span>
+                      )}
+                      {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
+                    </div>
 
-            <div className="detail-header">
-              <h1>{church.name}</h1>
-              {denominationLabel(church) && <p className="denom"><DenominationLabel church={church} /></p>}
-              <VerifiedBadge church={church} linked />
-              <VisitDetails church={church} />
-              {enrichData?.editorial && (
-                <p className="church-editorial">{enrichData.editorial}</p>
-              )}
-
-              <div className={`meta${church.review_count ? '' : ' meta-empty'}`}>
-                {church.review_count > 0
-                  ? <RatingSummary church={church} />
-                  : <span className="profile-status">No visitor ratings yet</span>}
-                {enrichData?.rating != null && (
-                  <span className="google-rating">
-                    <span className="stars">★</span> {enrichData.rating} Google ({enrichData.review_count?.toLocaleString()})
-                  </span>
-                )}
-                {enrichData?.wheelchair && (
-                  <span className="tag"><Icon name="accessible" size={14} /> Accessible</span>
-                )}
-                {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
-              </div>
-
-              {(church.website || church.phone || church.latitude || isCallFirst(church)) && (
-                <div className="detail-info-bar">
-                  {church.website && (
-                    <a href={church.website} target="_blank" rel="noopener noreferrer" className="info-link">
-                      <Icon name="globe" /> Website
-                    </a>
-                  )}
-                  {church.phone && (
-                    <a href={`tel:${church.phone}`} className="info-link">
-                      <Icon name="phone" /> {church.phone}
-                    </a>
-                  )}
-                  <CallFirstLabel church={church} />
-                  {church.latitude && church.longitude && (
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${church.latitude},${church.longitude}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="info-link"
-                    >
-                      <Icon name="pin" /> Get directions
-                    </a>
-                  )}
+                    <ProgramsSection church={church} prefs={prefs} />
+                  </div>
+                  <div className="profile-website-column">
+                    <AboutSection summary={church.website_summary} tags={church.extracted_tags} />
+                    {church.latitude && church.longitude && (
+                      <div className="detail-map">
+                        <MapContainer
+                          center={[church.latitude, church.longitude]}
+                          zoom={15}
+                          style={{ height: '220px', width: '100%' }}
+                          zoomControl={false}
+                          dragging={false}
+                          scrollWheelZoom={false}
+                          doubleClickZoom={false}
+                        >
+                          <TileLayer
+                            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                          />
+                          <Marker position={[church.latitude, church.longitude]} icon={churchMarkerIcon()} />
+                        </MapContainer>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              )}
 
-              <ProgramsSection church={church} prefs={prefs} />
-
-              {(church.website_summary || church.extracted_tags) && (
-                <AboutSection summary={church.website_summary} tags={church.extracted_tags} />
-              )}
-
-              {enrichData?.hours?.length > 0 && (
-                <div className="opening-hours">
-                  <h3 className="hours-title">Opening hours</h3>
-                  <ul className="hours-list">
-                    {enrichData.hours.map((line, i) => <li key={i}>{line}</li>)}
-                  </ul>
-                </div>
-              )}
-
-              <OsmFacts church={church} />
-
-              <DenominationDefaults church={church} />
-
-              <OsmDataNotice className="detail-osm-notice" />
-
-              <ReportWrongInfo churchId={church.id} />
-            </div>
-
-            {enrichData?.photos?.length > 0 && (
-              <div className="detail-photos">
-                <img
-                  src={enrichData.photos[photoIdx]}
-                  alt={church.name}
-                  className="detail-photo-main"
-                />
-                {enrichData.photos.length > 1 && (
-                  <div className="photo-dots">
-                    {enrichData.photos.map((_, i) => (
-                      <button
-                        key={i}
-                        className={`photo-dot${i === photoIdx ? ' active' : ''}`}
-                        onClick={() => setPhotoIdx(i)}
-                        aria-label={`Photo ${i + 1}`}
-                      />
-                    ))}
+                {enrichData?.hours?.length > 0 && (
+                  <div className="opening-hours">
+                    <h3 className="hours-title">Opening hours</h3>
+                    <ul className="hours-list">
+                      {enrichData.hours.map((line, i) => <li key={i}>{line}</li>)}
+                    </ul>
                   </div>
                 )}
+
+                <OsmFacts church={church} />
+
+                <DenominationDefaults church={church} />
+
+                <OsmDataNotice className="detail-osm-notice" />
+
+                <ReportWrongInfo churchId={church.id} />
               </div>
-            )}
+
+              {enrichData?.photos?.length > 0 && (
+                <div className="detail-photos">
+                  <img
+                    src={enrichData.photos[photoIdx]}
+                    alt={church.name}
+                    className="detail-photo-main"
+                  />
+                  {enrichData.photos.length > 1 && (
+                    <div className="photo-dots">
+                      {enrichData.photos.map((_, i) => (
+                        <button
+                          key={i}
+                          className={`photo-dot${i === photoIdx ? ' active' : ''}`}
+                          onClick={() => setPhotoIdx(i)}
+                          aria-label={`Photo ${i + 1}`}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )
+        }
+
+        {!churchError && church && <VisitCheckin churchId={church.id} />}
+
+        {enrichData?.reviews?.length > 0 && (
+          <>
+            <h2 className="section-title">Google reviews</h2>
+            <div className="google-reviews-list">
+              {enrichData.reviews.map((r, i) => (
+                <div key={i} className="review-card">
+                  <div className="review-stars">{'★'.repeat(r.rating || 0)}{'☆'.repeat(5 - (r.rating || 0))}</div>
+                  {r.text && <p className="review-comment">{r.text}</p>}
+                  <div className="review-date">{r.author}{r.time ? ` · ${r.time}` : ''}</div>
+                </div>
+              ))}
+            </div>
           </>
-        )
-      }
+        )}
 
-      {!churchError && church && <VisitCheckin churchId={church.id} />}
+        <h2 className="section-title">Ratings from signed-in visitors</h2>
+        {reviewsError
+          ? <p className="error-msg">{reviewsError}</p>
+          : (
+            <DimensionBars
+              dimensions={reviewData?.dimensions}
+              counts={reviewData?.dimension_counts}
+              dimensionValues={reviewData?.dimension_values}
+              reviews={reviewData?.reviews}
+              animKey={reviewCount}
+            />
+          )
+        }
 
-      {enrichData?.reviews?.length > 0 && (
-        <>
-          <h2 className="section-title">Google reviews</h2>
-          <div className="google-reviews-list">
-            {enrichData.reviews.map((r, i) => (
-              <div key={i} className="review-card">
-                <div className="review-stars">{'★'.repeat(r.rating || 0)}{'☆'.repeat(5 - (r.rating || 0))}</div>
-                {r.text && <p className="review-comment">{r.text}</p>}
-                <div className="review-date">{r.author}{r.time ? ` · ${r.time}` : ''}</div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
+        <h2 className="section-title">
+          Visitor ratings ({reviewCount})
+        </h2>
+        {reviewsError
+          ? null
+          : reviewData?.reviews.length === 0
+            ? <p className="empty-state">No visitor ratings yet. Visited? Sign in below to rate it.</p>
+            : reviewData?.reviews.map(r => <ReviewCard key={r.id} review={r} />)
+        }
 
-      <h2 className="section-title">Ratings from signed-in visitors</h2>
-      {reviewsError
-        ? <p className="error-msg">{reviewsError}</p>
-        : (
-          <DimensionBars
-            dimensions={reviewData?.dimensions}
-            counts={reviewData?.dimension_counts}
-            dimensionValues={reviewData?.dimension_values}
-            reviews={reviewData?.reviews}
-            animKey={reviewCount}
-          />
-        )
-      }
+        {!churchError && church && similarChurches !== null && similarChurches.length > 0 && (
+          <>
+            <h2 className="section-title">Similar churches</h2>
+            {similarError
+              ? <p className="error-msg">{similarError}</p>
+              : (
+                <div className="similar-churches-grid">
+                  {similarChurches.map(c => <ChurchCard key={c.id} church={c} />)}
+                </div>
+              )
+            }
+          </>
+        )}
 
-      <h2 className="section-title">
-        Visitor ratings ({reviewCount})
-      </h2>
-      {reviewsError
-        ? null
-        : reviewData?.reviews.length === 0
-          ? <p className="empty-state">No visitor ratings yet. Visited? Sign in below to rate it.</p>
-          : reviewData?.reviews.map(r => <ReviewCard key={r.id} review={r} />)
-      }
-
-      {!churchError && church && similarChurches !== null && similarChurches.length > 0 && (
-        <>
-          <h2 className="section-title">Similar churches</h2>
-          {similarError
-            ? <p className="error-msg">{similarError}</p>
-            : (
-              <div className="similar-churches-grid">
-                {similarChurches.map(c => <ChurchCard key={c.id} church={c} />)}
-              </div>
-            )
-          }
-        </>
-      )}
-
-      {!churchError && church && (
-        <>
-          <h2 className="section-title">Rate your visit</h2>
-          <ReviewForm churchId={church.id} onSubmitted={handleReviewSubmitted} />
-        </>
-      )}
-    </div>
+        {!churchError && church && (
+          <>
+            <h2 className="section-title">Rate your visit</h2>
+            <ReviewForm churchId={church.id} onSubmitted={handleReviewSubmitted} />
+          </>
+        )}
+      </div>
+    </>
   )
 }

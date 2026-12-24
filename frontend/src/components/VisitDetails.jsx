@@ -1,5 +1,3 @@
-import Icon from './Icon'
-
 // Visit-critical facts on a church profile (address, Sunday time, directions
 // status) with direct source/checked links when verified, and explicit
 // "not confirmed yet" markers when missing (#155).
@@ -61,29 +59,29 @@ export default function VisitDetails({ church }) {
   return (
     <div className="visit-details">
       <div className="visit-detail-row">
-        {street ? (
-          <p className="address">
-            {[street, cityState].filter(Boolean).join(', ')}
-          </p>
-        ) : (
-          <p className="address visit-detail-unknown">
-            {cityState ? `${cityState} · ` : ''}Street address not confirmed yet
-          </p>
-        )}
-        {street && <FactEvidence source={sources.address} osm={osm.street} />}
+        <h3>Sunday time</h3>
+        <div>
+          {serviceTime ? (
+            <p className="service-times">{serviceTime}</p>
+          ) : (
+            <p className="service-times visit-detail-unknown">Sunday time not confirmed yet</p>
+          )}
+          {serviceTime && <FactEvidence source={sources.service_times} osm={osm.service_times} />}
+        </div>
       </div>
 
       <div className="visit-detail-row">
-        {serviceTime ? (
-          <p className="service-times">
-            <Icon name="clock" size={15} /> {serviceTime}
-          </p>
-        ) : (
-          <p className="service-times visit-detail-unknown">
-            <Icon name="clock" size={15} /> Sunday time not confirmed yet
-          </p>
-        )}
-        {serviceTime && <FactEvidence source={sources.service_times} osm={osm.service_times} />}
+        <h3>Address</h3>
+        <div>
+          {street ? (
+            <p className="address">{[street, cityState].filter(Boolean).join(', ')}</p>
+          ) : (
+            <p className="address visit-detail-unknown">
+              {cityState ? `${cityState} · ` : ''}Street address not confirmed yet
+            </p>
+          )}
+          {street && <FactEvidence source={sources.address} osm={osm.street} />}
+        </div>
       </div>
 
       {!hasCoords && (
