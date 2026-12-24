@@ -1,6 +1,6 @@
-﻿# ChurchMap editorial artwork and typography
+# ChurchMap editorial artwork and typography
 
-The owner authorized reuse of the original artwork published in the [Pomelo reference](https://yujun.pomelo.app/churchmap/). The three image slots use optimized WebP derivatives of the reference's original 1600px-wide images.
+The owner supplied and approved the artwork.
 
 | Slot | Local sizes | Reference artwork |
 | --- | --- | --- |

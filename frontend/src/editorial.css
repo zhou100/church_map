@@ -869,3 +869,35 @@
 .editorial-art-profile { width: min(100%, 460px); }
 .editorial-art-profile::before { inset: 17% 25% 12% 13%; background: var(--editorial-peach); }
 .editorial-art-profile::after { inset: 53% 5% 9% 64%; background: #a8bec2; }
+
+.search-page .results-pane { height: auto; overflow: visible; align-items: flex-start; }
+.search-page .list-panel { overflow: visible; min-width: 0; }
+.search-page .map-panel { min-width: 0; height: min(70dvh, 670px); }
+@media (min-width: 840px) {
+  .search-page .map-panel { position: sticky; top: 96px; }
+}
+@media (max-width: 839px) {
+  .search-page .map-panel { width: auto; }
+}
+.church-list .card-meta :is(.profile-status,.card-distance) {
+  background: transparent;
+  color: var(--text-2);
+}
+.website-card-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.profile-website-column .about-tags { margin-block: 24px 36px; }
+.profile-website-column .about-block { margin-bottom: 28px; }
+.profile-website-column .about-block .about-block-lead {
+  color: var(--editorial-teal);
+  font-size: clamp(1.25rem, 2.2vw, 1.65rem);
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  font-weight: 850;
+  margin-block: 14px 10px;
+}
+.profile-website-column .about-faith-list {
+  list-style: decimal-leading-zero;
+  padding-inline-start: 2.6rem;
+  margin-top: 14px;
+}
+.profile-website-column .about-faith-list li { padding-inline-start: .35rem; margin-bottom: 18px; }
+.profile-website-column .about-faith-list li::marker { color: var(--editorial-red); font-weight: 850; }

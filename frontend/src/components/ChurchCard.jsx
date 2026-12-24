@@ -26,17 +26,22 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
     church.website_summary ||
     extractedValues.some(value => Array.isArray(value) ? value.length : value)
   )
-  const websiteTags = [...new Set([
-    ...(Array.isArray(extracted.service_languages)
-      ? extracted.service_languages.filter(language => language !== 'English')
-      : []),
+  const signals = languageSignals(church).filter(({ language }) => language.toLowerCase() !== 'english')
+  const tags = [...new Map([
+    ...signals.filter(({ source }) => source === 'verified').map(({ language }) => [language, 'tag-lang']),
+    ...(church.cultural_background ? [[church.cultural_background, 'tag-culture']] : []),
+    ...(church.tags || []).map(tag => [tag, '']),
+  ].map(([tag, style]) => [tag.toLowerCase(), { tag, style }])).values()]
+  const seen = new Set(tags.map(({ tag }) => tag.toLowerCase()))
+  const websiteTags = [
+    extracted.worship_style?.replaceAll('-', ' '),
+    ...signals.filter(({ source }) => source === 'website').map(({ language }) => language),
     ...(Array.isArray(extracted.vibe_tags) ? extracted.vibe_tags : []),
-  ])].slice(0, 2)
-  // Website-read languages already sit in the "From their website" block;
-  // these are the verified ones. Name-derived language guesses stay out.
-  const languageTags = languageSignals(church)
-    .filter(signal => signal.source !== 'website' && signal.language.toLowerCase() !== 'english')
-    .map(signal => signal.language)
+  ].filter(tag => {
+    if (!tag || seen.has(tag.toLowerCase())) return false
+    seen.add(tag.toLowerCase())
+    return true
+  })
   const programs = programHighlights(church)
 
   return (
@@ -115,22 +120,15 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
           {fitReason}
         </p>
       )}
-      <div className="tag-list">
-        {languageTags.map(language => (
-          <span key={language} className="tag tag-lang">{language}</span>
-        ))}
-        {church.cultural_background && (
-          <span className="tag tag-culture">{church.cultural_background}</span>
-        )}
-        {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
-      </div>
-      {hasWebsiteInsights && (
-        <div className="website-card-insights">
-          <span className="website-card-source">From their website</span>
-          {extracted.worship_style && <span className="website-card-chip">{extracted.worship_style.replaceAll('-', ' ')}</span>}
-          {websiteTags.map(tag => (
-            <span key={tag} className="website-card-chip">{tag}</span>
-          ))}
+      {(tags.length > 0 || websiteTags.length > 0) && (
+        <div className="tag-list">
+          {tags.map(({ tag, style }) => <span key={tag} className={`tag ${style}`}>{tag}</span>)}
+          {websiteTags.length > 0 && (
+            <span className="website-card-tags" role="group" aria-label="From their website">
+              <span className="website-card-source">From their website</span>
+              {websiteTags.map(tag => <span key={tag} className="website-card-chip">{tag}</span>)}
+            </span>
+          )}
         </div>
       )}
       {programs.length > 0 && position == null ? (

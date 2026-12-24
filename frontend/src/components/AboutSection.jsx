@@ -62,9 +62,9 @@ export default function AboutSection({ summary, tags }) {
       {faith.length > 0 && (
         <div className="about-block">
           <h4>Statement of faith</h4>
-          <ul className="about-faith-list">
+          <ol className="about-faith-list">
             {faith.map((item, index) => <li key={index}>{item}</li>)}
-          </ul>
+          </ol>
         </div>
       )}
 

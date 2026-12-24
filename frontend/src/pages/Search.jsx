@@ -40,7 +40,6 @@ const CAN_HOVER = typeof window !== 'undefined' && window.matchMedia('(hover: ho
 
 export default function Search() {
   const pageScroll = useRef(null)
-  const searchScroll = useRef(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const [city, setCity] = useState(searchParams.get('city') || '')
   const [state, setState] = useState(searchParams.get('state') || '')
@@ -61,7 +60,6 @@ export default function Search() {
     () => typeof window !== 'undefined' && window.matchMedia(DESKTOP_MAP).matches,
   )
   const [mapActivated, setMapActivated] = useState(wideLayout)
-  const listPanel = useRef(null)
   const sentinel = useRef(null)
   const controller = useRef(null)
   const activeKey = useRef(null)
@@ -126,7 +124,7 @@ export default function Search() {
     } finally {
       if (activeKey.current === forKey) {
         loadingMore.current = false
-        scrollAtLoad.current = listPanel.current?.scrollTop ?? 0
+        scrollAtLoad.current = pageScroll.current?.scrollTop ?? 0
       }
     }
   }
@@ -143,7 +141,7 @@ export default function Search() {
   // or scroll anchoring never walks the pages on its own. A failed page
   // waits for an explicit retry.
   useEffect(() => {
-    const target = sentinel.current, root = listPanel.current
+    const target = sentinel.current, root = pageScroll.current
     if (!target || !root || typeof IntersectionObserver !== 'function') return undefined
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting) && results.status === 'idle'
@@ -172,17 +170,17 @@ export default function Search() {
     return () => { window.removeEventListener('pagehide', persist); persist() }
   }, [])
 
-  function handleListScroll(event) {
-    if (selectedChurchId) return
+  function handlePageScroll(event) {
+    if (selectedChurchId || mobileView === 'map') return
     listScroll.current = event.currentTarget.scrollTop
   }
 
   // Back from the in-panel detail, or from a church page: same scroll spot.
   useLayoutEffect(() => {
-    if (selectedChurchId || restoreScroll.current == null || !results.rows || !listPanel.current) return
-    listPanel.current.scrollTop = restoreScroll.current
+    if (selectedChurchId || mobileView === 'map' || restoreScroll.current == null || !results.rows || !pageScroll.current) return
+    pageScroll.current.scrollTop = restoreScroll.current
     listScroll.current = restoreScroll.current
-    scrollAtLoad.current = listPanel.current.scrollTop
+    scrollAtLoad.current = pageScroll.current.scrollTop
     restoreScroll.current = null
   })
 
@@ -314,30 +312,14 @@ export default function Search() {
   const selectedRef = useRef(null)
   selectedRef.current = selectedChurchId
   const handleSelectChurch = useCallback((id) => {
-    if (!selectedRef.current) {
-      restoreScroll.current = listScroll.current
-      searchScroll.current = pageScroll.current?.scrollTop ?? 0
-    }
+    if (!selectedRef.current) restoreScroll.current = pageScroll.current?.scrollTop ?? 0
     setSelectedChurchId(id)
     setHoveredId(id)
     setMobileView('list')
   }, [])
 
   useLayoutEffect(() => {
-    const page = pageScroll.current
-    const previous = searchScroll.current
-    if (!page || previous == null) return undefined
-    if (selectedChurchId) {
-      page.scrollTop = 0
-      return undefined
-    }
-    // Restore the outer masthead scroll after the results pane has its height.
-    // The list's own scroll is restored separately by the layout effect above.
-    const frame = requestAnimationFrame(() => {
-      page.scrollTop = previous
-      searchScroll.current = null
-    })
-    return () => cancelAnimationFrame(frame)
+    if (selectedChurchId && pageScroll.current) pageScroll.current.scrollTop = 0
   }, [selectedChurchId])
 
   // Rows of the previous query stay visible until the new page one lands;
@@ -380,7 +362,7 @@ export default function Search() {
     : null
 
   return (
-    <div className={`search-page${selectedChurchId ? ' showing-profile' : ''}`} ref={pageScroll}>
+    <div className={`search-page${selectedChurchId ? ' showing-profile' : ''}`} ref={pageScroll} onScroll={handlePageScroll}>
       <Seo
         title={scope?.kind === 'name'
           ? `${scope.name} church search`
@@ -522,7 +504,10 @@ export default function Search() {
                 type="button"
                 className={mobileView === 'list' ? 'mobile-view-active' : ''}
                 aria-pressed={mobileView === 'list'}
-                onClick={() => setMobileView('list')}
+                onClick={() => {
+                  if (mobileView === 'map') restoreScroll.current = listScroll.current
+                  setMobileView('list')
+                }}
               >
                 <Icon name="reviews" size={15} /> List
               </button>
@@ -542,8 +527,7 @@ export default function Search() {
       {hasResults && (
         <div className={`results-pane mobile-view-${mobileView}`}>
           {/* ── List / Detail panel ── */}
-          <div className={`list-panel${loading ? ' list-updating' : ''}`} ref={listPanel}
-            onScroll={handleListScroll} aria-busy={loading}>
+          <div className={`list-panel${loading ? ' list-updating' : ''}`} aria-busy={loading}>
             {selectedChurchId ? (
               <Suspense fallback={<div className="loading" style={{ padding: '2rem 0' }}>Loading…</div>}>
                 <ChurchDetailPanel
