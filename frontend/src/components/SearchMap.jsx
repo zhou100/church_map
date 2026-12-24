@@ -69,6 +69,7 @@ export default function SearchMap({
     <MapContainer
       center={[39.5, -98.35]}
       zoom={4}
+      scrollWheelZoom={false}
       style={{ height: '100%', width: '100%' }}
     >
       <MapResize active={mobileView === 'map'} />

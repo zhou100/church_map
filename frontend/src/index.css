@@ -556,9 +556,9 @@ button:focus-visible { outline: 2px solid var(--sienna); outline-offset: 2px; }
   line-height: 1.45;
   color: var(--text-2);
 }
-.about-block-lead {
+.about-block .about-block-lead {
   font-weight: 700;
-  color: var(--sienna) !important;
+  color: var(--sienna);
 }
 .about-faith-list {
   margin: 0;
