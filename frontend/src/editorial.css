@@ -810,3 +810,62 @@
   .editorial-wordmark { font-size: .67rem; }
   .editorial-search-link { padding-inline: 5px; }
 }
+
+.profile-visit-grid {
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  gap: clamp(25px, 6vw, 80px);
+}
+.profile-facts .visit-details { margin-block: 12px 20px; }
+.profile-facts .visit-detail-row {
+  display: grid;
+  grid-template-columns: minmax(0,110px) minmax(0,1fr);
+  gap: 8px 12px;
+  padding: 17px 0;
+  margin: 0;
+  border-top: 2px solid var(--editorial-ink);
+}
+.visit-detail-row h3 {
+  margin: .15rem 0 0;
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  font-size: .76rem;
+  font-weight: 900;
+}
+.profile-facts .visit-detail-row :is(.address,.service-times) { margin: 0; font-weight: 750; }
+.profile-facts .visit-fact-source { margin-block: 3px 0; }
+.profile-website-column .about-section { margin-top: 0; padding-top: 0; }
+.profile-website-column .about-source { border-top: 0; padding-top: 0; }
+.profile-website-column .about-summary {
+  color: var(--editorial-ink);
+  font-size: clamp(1.28rem, 2.2vw, 1.85rem);
+  font-weight: 800;
+  line-height: 1.28;
+}
+.profile-website-column .vibe-chip {
+  color: var(--editorial-ink);
+  background: var(--editorial-peach);
+  border: 0;
+  border-radius: 0;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.profile-facts .meta-empty .profile-status { background: transparent; padding: 0; }
+@media (max-width: 760px) {
+  .profile-visit-grid, .profile-facts .visit-detail-row { grid-template-columns: minmax(0,1fr); }
+}
+
+.editorial-art::before, .editorial-art::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+}
+.editorial-art img { position: relative; mix-blend-mode: multiply; }
+.editorial-art-landing img { width: 93%; margin: 32px auto 0; }
+.editorial-art-landing::before { inset: 28% 37% 20% 0; background: var(--editorial-peach); }
+.editorial-art-landing::after { inset: 11% 0 58% 65%; background: var(--editorial-rose); }
+.editorial-art-results { width: min(100%, 440px); }
+.editorial-art-results::before { inset: 5% 6% 15% 28%; background: var(--editorial-rose); }
+.editorial-art-profile { width: min(100%, 460px); }
+.editorial-art-profile::before { inset: 17% 25% 12% 13%; background: var(--editorial-peach); }
+.editorial-art-profile::after { inset: 53% 5% 9% 64%; background: #a8bec2; }

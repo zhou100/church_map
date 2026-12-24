@@ -127,57 +127,60 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
       <button className="back-link" onClick={onBack}>← Back to results</button>
 
       {churchError
-        ? <><button className="back-link" onClick={onBack}>? Back to results</button><p className="error-msg">{churchError}</p></>
+        ? <><button className="back-link" onClick={onBack}>← Back to results</button><p className="error-msg">{churchError}</p></>
         : church && (
           <>
             <ProfileMasthead church={church} onBack={onBack} />
             <EditorialSection label="Details" />
             <div className="profile-facts">
               <div className="profile-visit-grid">
-                <section aria-labelledby="sunday-visit-title">
-                  <h2 id="sunday-visit-title" className="editorial-detail-title">Sunday visit details</h2>
-                  <VisitDetails church={church} />
-                </section>
-              {church.latitude && church.longitude && (
-                <div className="panel-map">
-                  <MapContainer
-                    center={[church.latitude, church.longitude]}
-                    zoom={15}
-                    style={{ height: '180px', width: '100%' }}
-                    zoomControl={false}
-                    dragging={false}
-                    scrollWheelZoom={false}
-                    doubleClickZoom={false}
-                  >
-                    <TileLayer
-                      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    />
-                    <Marker position={[church.latitude, church.longitude]} icon={churchMarkerIcon()} />
-                  </MapContainer>
+                <div className="profile-visit-column">
+                  <section aria-labelledby="sunday-visit-title">
+                    <h2 id="sunday-visit-title" className="editorial-detail-title">Sunday visit details</h2>
+                    <VisitDetails church={church} />
+                  </section>
+                  {enrichData?.editorial && (
+                    <p className="church-editorial">{enrichData.editorial}</p>
+                  )}
+
+                  <div className={`meta${church.review_count ? '' : ' meta-empty'}`}>
+                    {church.review_count > 0
+                      ? <RatingSummary church={church} />
+                      : <span className="profile-status">No visitor ratings yet</span>}
+                    {enrichData?.rating != null && (
+                      <span className="google-rating">
+                        <span className="stars">★</span> {enrichData.rating} Google ({enrichData.review_count?.toLocaleString()})
+                      </span>
+                    )}
+                    {enrichData?.wheelchair && <span className="tag"><Icon name="accessible" size={14} /> Accessible</span>}
+                    {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
+                  </div>
+
+                  <ProgramsSection church={church} prefs={prefs} />
                 </div>
-              )}
+                <div className="profile-website-column">
+                  <AboutSection summary={church.website_summary} tags={church.extracted_tags} />
+                  {church.latitude && church.longitude && (
+                    <div className="panel-map">
+                      <MapContainer
+                        center={[church.latitude, church.longitude]}
+                        zoom={15}
+                        style={{ height: '180px', width: '100%' }}
+                        zoomControl={false}
+                        dragging={false}
+                        scrollWheelZoom={false}
+                        doubleClickZoom={false}
+                      >
+                        <TileLayer
+                          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                        />
+                        <Marker position={[church.latitude, church.longitude]} icon={churchMarkerIcon()} />
+                      </MapContainer>
+                    </div>
+                  )}
+                </div>
               </div>
-              {enrichData?.editorial && (
-                <p className="church-editorial">{enrichData.editorial}</p>
-              )}
-
-              <div className={`meta${church.review_count ? '' : ' meta-empty'}`}>
-                {church.review_count > 0
-                  ? <RatingSummary church={church} />
-                  : <span className="profile-status">No visitor ratings yet</span>}
-                {enrichData?.rating != null && (
-                  <span className="google-rating">
-                    <span className="stars">★</span> {enrichData.rating} Google ({enrichData.review_count?.toLocaleString()})
-                  </span>
-                )}
-                {enrichData?.wheelchair && <span className="tag"><Icon name="accessible" size={14} /> Accessible</span>}
-                {church.tags?.map(t => <span key={t} className="tag">{t}</span>)}
-              </div>
-
-              <ProgramsSection church={church} prefs={prefs} />
-
-              <AboutSection summary={church.website_summary} tags={church.extracted_tags} />
 
               {enrichData?.hours?.length > 0 && (
                 <div className="opening-hours">
