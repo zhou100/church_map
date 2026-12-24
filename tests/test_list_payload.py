@@ -148,3 +148,55 @@ def test_stats_sets_shared_cache_without_a_browser_max_age():
     finally:
         stats_mod._cache.clear()
         stats_mod._cache.update(saved)
+
+
+def test_profile_routes_return_public_fields_and_cached_details(monkeypatch):
+    from backend import enrichment
+
+    photo = "https://maps.googleapis.com/maps/api/place/photo?key=example-value"
+    monkeypatch.setitem(ROW, "google_photos", [photo])
+    monkeypatch.setitem(ROW, "website", photo)
+
+    async def cached(self, church_id):
+        return {
+            "google_photos": [photo],
+            "google_hours": ["Sunday: 9 AM"],
+            "google_rating": 4.5,
+            "google_reviews": [{"text": "Welcome"}],
+        }
+
+    async def profiles(self, *_args, **_kwargs):
+        return [dict(ROW)]
+
+    async def facts(self, church_id):
+        return [{
+            "field": "address", "source_url": photo,
+            "source_type": "own_site", "checked_at": None,
+        }]
+
+    def unexpected_enrich(*_args):
+        raise AssertionError("Cached reads must stay local")
+
+    monkeypatch.setattr(enrichment, "enrich", unexpected_enrich)
+    monkeypatch.setattr(_Repo, "get_enrichment_cache", cached, raising=False)
+    monkeypatch.setattr(_Repo, "list_prerender_profiles", profiles, raising=False)
+    monkeypatch.setattr(_Repo, "similar", profiles, raising=False)
+    monkeypatch.setattr(_Repo, "fact_sources", facts)
+    client = _client(monkeypatch)
+    responses = [
+        client.get("/api/churches?city=Brooklyn&state=NY"),
+        client.get("/api/churches/7"),
+        client.get("/api/churches/7/similar"),
+        client.get("/api/churches/prerender"),
+        client.post("/api/churches/7/enrich"),
+    ]
+    for response in responses:
+        assert response.status_code == 200
+        assert "example-value" not in response.text
+        assert "google_photos" not in response.text
+
+    cached_response = responses[-1].json()
+    assert cached_response["photos"] == []
+    assert cached_response["hours"] == ["Sunday: 9 AM"]
+    assert cached_response["rating"] == 4.5
+    assert cached_response["reviews"] == [{"text": "Welcome"}]
