@@ -185,3 +185,18 @@ test('/status coverage keeps call_first separate, hidden when off/zero, shown un
   assert.match(offHtml, /5,953/)
   assert.doesNotMatch(offHtml, /Call or check the website before visiting/)
 })
+
+test('a result shows each language once with its strongest available source', () => {
+  const html = renderToStaticMarkup(React.createElement(ChurchCard, {
+    position: 1,
+    church: {
+      ...VISIT_READY_CHURCH,
+      service_languages: ['Spanish', 'Haitian Creole'],
+      extracted_tags: { service_languages: ['spanish', 'Haitian Creole', 'French'] },
+    },
+    onSelect: () => {},
+  }))
+  assert.equal((html.match(/>Spanish</gi) || []).length, 1)
+  assert.equal((html.match(/>Haitian Creole</gi) || []).length, 1)
+  assert.match(html, /From their website<\/span><span class="website-card-chip">French/)
+})
