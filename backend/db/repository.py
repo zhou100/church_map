@@ -886,7 +886,8 @@ class ChurchRepository:
 
     async def get_enrichment_cache(self, church_id: int) -> dict | None:
         sql = """
-            SELECT google_photos, google_hours
+            SELECT google_hours, google_rating, google_review_count, google_reviews,
+                   google_editorial, google_wheelchair, google_address
             FROM churches
             WHERE church_id = %s
         """

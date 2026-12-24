@@ -1,5 +1,5 @@
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import EditorialHeader from '../components/EditorialHeader'
 import EditorialSection, { EditorialEdges } from '../components/EditorialSection'
 import ChurchCard from '../components/ChurchCard'
@@ -41,6 +41,9 @@ const CAN_HOVER = typeof window !== 'undefined' && window.matchMedia('(hover: ho
 export default function Search() {
   const pageScroll = useRef(null)
   const [searchParams, setSearchParams] = useSearchParams()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const selectedChurchId = location.state?.churchId ?? null
   const [city, setCity] = useState(searchParams.get('city') || '')
   const [state, setState] = useState(searchParams.get('state') || '')
   const [churchName, setChurchName] = useState(searchParams.get('name') || '')
@@ -55,7 +58,6 @@ export default function Search() {
   const [locating, setLocating] = useState(false)
   const [mobileView, setMobileView] = useState('list')
   const [hoveredId, setHoveredId] = useState(null)
-  const [selectedChurchId, setSelectedChurchId] = useState(null)
   const [wideLayout, setWideLayout] = useState(
     () => typeof window !== 'undefined' && window.matchMedia(DESKTOP_MAP).matches,
   )
@@ -85,7 +87,7 @@ export default function Search() {
     activeKey.current = key
     loadingMore.current = false
     scrollAtLoad.current = 0
-    setSearchParams(paramsFromQuery(query), { replace: true })
+    setSearchParams(paramsFromQuery(query), { replace: true, state: location.state })
     if (query.scope.kind !== 'name') {
       try { localStorage.setItem('churchmap_last_search', JSON.stringify({ city: query.scope.city, state: query.scope.state })) } catch { /* Optional. */ }
     }
@@ -175,12 +177,21 @@ export default function Search() {
     listScroll.current = event.currentTarget.scrollTop
   }
 
-  // Back from the in-panel detail, or from a church page: same scroll spot.
+  // State travels with the history entry, including on browser Forward.
   useLayoutEffect(() => {
-    if (selectedChurchId || mobileView === 'map' || restoreScroll.current == null || !results.rows || !pageScroll.current) return
-    pageScroll.current.scrollTop = restoreScroll.current
-    listScroll.current = restoreScroll.current
-    scrollAtLoad.current = pageScroll.current.scrollTop
+    if (selectedChurchId && pageScroll.current) {
+      restoreScroll.current = location.state.resultsScroll ?? 0
+      pageScroll.current.scrollTop = 0
+    }
+  }, [selectedChurchId, location.state])
+
+  useLayoutEffect(() => {
+    const page = pageScroll.current
+    if (!page || selectedChurchId) return
+    if (mobileView === 'map' || restoreScroll.current == null || !results.rows) return
+    page.scrollTop = restoreScroll.current
+    listScroll.current = page.scrollTop
+    scrollAtLoad.current = page.scrollTop
     restoreScroll.current = null
   })
 
@@ -207,7 +218,6 @@ export default function Search() {
 
   function startQuery(next) {
     scopeOp.current++
-    setSelectedChurchId(null)
     setScopeError(null)
     setMobileView('list')
     setScopeMeta(null)
@@ -307,20 +317,19 @@ export default function Search() {
     }
   }
 
-  // Stable for the memoized cards; the ref tells it whether the list (not
-  // another church's detail) is what Back should return to.
-  const selectedRef = useRef(null)
-  selectedRef.current = selectedChurchId
-  const handleSelectChurch = useCallback((id) => {
-    if (!selectedRef.current) restoreScroll.current = pageScroll.current?.scrollTop ?? 0
-    setSelectedChurchId(id)
+  function handleSelectChurch(id) {
+    scopeOp.current++
     setHoveredId(id)
     setMobileView('list')
-  }, [])
-
-  useLayoutEffect(() => {
-    if (selectedChurchId && pageScroll.current) pageScroll.current.scrollTop = 0
-  }, [selectedChurchId])
+    navigate({ pathname: location.pathname, search: location.search }, {
+      replace: selectedChurchId != null,
+      state: {
+        churchId: id,
+        resultsScroll: selectedChurchId != null ? location.state.resultsScroll
+          : mobileView === 'map' ? listScroll.current : pageScroll.current?.scrollTop ?? 0,
+      },
+    })
+  }
 
   // Rows of the previous query stay visible until the new page one lands;
   // only settled rows count for paging, empty states and fitting the map.
@@ -533,7 +542,7 @@ export default function Search() {
                 <ChurchDetailPanel
                   churchId={selectedChurchId}
                   prefs={prefs}
-                  onBack={() => { setSelectedChurchId(null); setHoveredId(null) }}
+                  onBack={() => navigate(-1)}
                   onSelect={handleSelectChurch}
                 />
               </Suspense>

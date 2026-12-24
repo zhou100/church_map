@@ -1,21 +1,12 @@
-"""
-Churches router. All SQL goes through ChurchRepository against the async
-Postgres pool. The /enrich endpoint stays public because the frontend calls
-it on every detail page load, but the enrichment work itself runs on a
-sync psycopg connection (see backend.enrichment) wrapped in
-asyncio.to_thread to avoid blocking the event loop.
-"""
+"""Public church profiles and discovery backed by the async repository."""
 from __future__ import annotations
 
-import asyncio
 import json
-import os
+import re
 from typing import Annotated
+from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from psycopg.rows import dict_row
-
-from backend import enrichment
 from backend.db import pool
 from backend.db.repository import (
     CITY_ORDERINGS,
@@ -35,6 +26,34 @@ SCOPED_SORTS = ("nearest", "for_you")
 
 
 MIN_VISITORS_FOR_AVERAGE = 3
+
+
+_PROFILE_URL = re.compile(r"""https?://[^\s<>"']+""", re.IGNORECASE)
+
+
+def _public_profile_data(value):
+    """Keep provider request URLs out of public profile data."""
+    if isinstance(value, str):
+        def public_url(match):
+            url = match.group()
+            try:
+                parsed = urlsplit(url)
+                host = parsed.hostname or ""
+                domains = ("googleapis.com", "google.com", "googleusercontent.com", "gstatic.com")
+                if any(host == domain or host.endswith("." + domain) for domain in domains):
+                    if any(name.lower() == "key" for name, _ in parse_qsl(parsed.query)):
+                        return ""
+            except ValueError:
+                pass
+            return url
+
+        cleaned = _PROFILE_URL.sub(public_url, value)
+        return cleaned or (None if value and cleaned != value else value)
+    if isinstance(value, dict):
+        return {key: _public_profile_data(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_public_profile_data(item) for item in value]
+    return value
 
 
 def _visitor_rating(row: dict) -> dict:
@@ -463,7 +482,7 @@ async def list_churches(
         response.headers["Cache-Control"] = LIST_CACHE_CONTROL
         if scope_meta is not None:
             _set_search_scope_headers(response, scope_meta)
-    return [_row_to_list_church(r) for r in rows]
+    return _public_profile_data([_row_to_list_church(r) for r in rows])
 
 
 @router.get("/churches/search-center")
@@ -488,7 +507,7 @@ async def list_prerender_profiles(
     """
     async with pool.acquire() as con:
         rows = await ChurchRepository(con).list_prerender_profiles(limit, after_id)
-    return [_row_to_prerender_church(row) for row in rows]
+    return _public_profile_data([_row_to_prerender_church(row) for row in rows])
 
 
 @router.get("/churches/{church_id}")
@@ -513,7 +532,7 @@ async def get_church(church_id: int):
     # What the denomination generally holds; shown as inference, never as the
     # church's statement, and not used for fit or ranking.
     church["denomination_defaults"] = defaults_for(row)
-    return church
+    return _public_profile_data(church)
 
 
 def _osm_sources(value) -> dict:
@@ -538,58 +557,32 @@ async def get_similar_churches(church_id: int):
         if not target:
             raise HTTPException(status_code=404, detail="Church not found")
         rows = await repo.similar(church_id, k=3)
-    return [_row_to_church(r) for r in rows]
-
-
-def _enrich_sync(church_id: int) -> dict | None:
-    """
-    Sync wrapper around backend.enrichment.enrich. Opens its own short-lived
-    psycopg connection because enrichment.enrich is sync (it calls requests
-    against Google Places) and pool acquisition for blocking work would
-    starve the async pool. Cap is 3000 calls/month; this path is rare.
-    """
-    import psycopg
-
-    dsn = os.environ.get("DATABASE_URL")
-    if not dsn:
-        return None
-    with psycopg.connect(dsn) as con:
-        return enrichment.enrich(church_id, con)
+    return _public_profile_data([_row_to_church(r) for r in rows])
 
 
 @router.post("/churches/{church_id}/enrich")
 async def enrich_church(church_id: int):
-    """Trigger Google Places enrichment for a church. Idempotent and cap-safe."""
-    result = await asyncio.to_thread(_enrich_sync, church_id)
-    if result is not None:
-        return result
-
-    # Cache hit with no fresh data, cap reached, or no API key. Return what
-    # is already stored so the frontend can render existing photos/hours
-    # without an extra round-trip.
+    """Return cached profile details."""
     async with pool.acquire() as con:
-        async with con.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                "SELECT google_photos, google_hours FROM churches WHERE church_id = %s",
-                (church_id,),
-            )
-            row = await cur.fetchone()
-    if not row:
+        row = await ChurchRepository(con).get_enrichment_cache(church_id)
+    if row is None:
         raise HTTPException(status_code=404, detail="Church not found")
 
-    def _coerce(v):
-        if v is None:
-            return []
-        if isinstance(v, list):
-            return v
-        if isinstance(v, str):
+    def cached_list(value):
+        if isinstance(value, str):
             try:
-                return json.loads(v)
+                value = json.loads(value)
             except json.JSONDecodeError:
                 return []
-        return []
+        return value if isinstance(value, list) else []
 
-    return {
-        "photos": _coerce(row["google_photos"]),
-        "hours": _coerce(row["google_hours"]),
-    }
+    return _public_profile_data({
+        "photos": [],
+        "hours": cached_list(row.get("google_hours")),
+        "rating": row.get("google_rating"),
+        "review_count": row.get("google_review_count"),
+        "reviews": cached_list(row.get("google_reviews")),
+        "editorial": row.get("google_editorial"),
+        "wheelchair": row.get("google_wheelchair"),
+        "address": row.get("google_address"),
+    })

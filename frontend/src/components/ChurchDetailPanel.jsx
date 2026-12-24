@@ -38,7 +38,6 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
   const [reviewCount, setReviewCount] = useState(0)
   const [similarChurches, setSimilarChurches] = useState(null)
   const [enrichData, setEnrichData] = useState(null)
-  const [photoIdx, setPhotoIdx] = useState(0)
   const [churchError, setChurchError] = useState(null)
   const [reviewsError, setReviewsError] = useState(null)
   const loadRef = useRef(null)
@@ -69,7 +68,7 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
     try {
       const data = await enrichChurch(churchId)
       if (!isLive()) return
-      if (data.photos?.length || data.hours?.length) setEnrichData(data)
+      setEnrichData(data)
     } catch {
       // Enrichment is best-effort and should not block the church profile.
     }
@@ -101,7 +100,6 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
     const isLive = () => token.active
     setLoading(true)
     setEnrichData(null)
-    setPhotoIdx(0)
     setChurch(null)
     setReviewData(null)
     setReviewCount(0)
@@ -124,8 +122,6 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
 
   return (
     <div className="detail-panel">
-      <button className="back-link" onClick={onBack}>← Back to results</button>
-
       {churchError
         ? <><button className="back-link" onClick={onBack}>← Back to results</button><p className="error-msg">{churchError}</p></>
         : church && (
@@ -198,23 +194,6 @@ export default function ChurchDetailPanel({ churchId, prefs, onBack, onSelect })
               <OsmDataNotice className="detail-osm-notice" />
             </div>
 
-            {enrichData?.photos?.length > 0 && (
-              <div className="detail-photos" style={{ marginTop: '1rem' }}>
-                <img src={enrichData.photos[photoIdx]} alt={church.name} className="detail-photo-main" />
-                {enrichData.photos.length > 1 && (
-                  <div className="photo-dots">
-                    {enrichData.photos.map((_, i) => (
-                      <button
-                        key={i}
-                        className={`photo-dot${i === photoIdx ? ' active' : ''}`}
-                        onClick={() => setPhotoIdx(i)}
-                        aria-label={`Photo ${i + 1}`}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
           </>
         )
       }

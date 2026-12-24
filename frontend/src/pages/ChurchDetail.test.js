@@ -558,7 +558,7 @@ test('profiles surface fact_sources links, directions, and kids ahead of beliefs
   }))
   api.handle('GET', '/api/reviews/10', () => reply({ dimensions: {}, dimension_counts: {}, reviews: [] }))
   api.handle('GET', '/api/churches/10/similar', () => reply([]))
-  api.handle('POST', '/api/churches/10/enrich', () => reply({ photos: [], hours: [], reviews: [] }))
+  api.handle('POST', '/api/churches/10/enrich', () => reply({ photos: ['https://example.test/old.jpg'], hours: ['Sunday: 9 AM'], reviews: [] }))
   api.handle('GET', '/api/churches/10/checkins', () => reply({ facts: {} }))
 
   const { root } = await mountDetail(api, '/church/10')
@@ -566,6 +566,8 @@ test('profiles surface fact_sources links, directions, and kids ahead of beliefs
   assert.ok(html.includes('https://verified.example/visit'))
   assert.ok(html.includes('https://verified.example/times'))
   assert.ok(html.includes('Directions'))
+  assert.ok(html.includes('Sunday: 9 AM'))
+  assert.doesNotMatch(html, /detail-photo-main|example\.test\/old\.jpg/)
   assert.ok(html.includes('Chapel Kids'))
   // Kids & youth evidence renders ahead of AboutSection (history/beliefs).
   assert.ok(html.indexOf('programs-section') < html.indexOf('about-section'))

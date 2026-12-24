@@ -56,7 +56,6 @@ function ChurchDetailView({ id }) {
   const [similarChurches, setSimilarChurches] = useState(null)
   const [similarError, setSimilarError] = useState(null)
   const [enrichData, setEnrichData] = useState(null)
-  const [photoIdx, setPhotoIdx] = useState(0)
   const [prefs, setPrefs] = useState(EMPTY_PREFERENCES)
   const loadRef = useRef(null)
 
@@ -92,7 +91,7 @@ function ChurchDetailView({ id }) {
     try {
       const data = await enrichChurch(id)
       if (!isLive()) return
-      if (data.photos?.length || data.hours?.length) setEnrichData(data)
+      setEnrichData(data)
     } catch {
       // enrichment is best-effort, never blocks the page
     }
@@ -124,7 +123,6 @@ function ChurchDetailView({ id }) {
     setSimilarChurches(null)
     setSimilarError(null)
     setEnrichData(null)
-    setPhotoIdx(0)
     Promise.allSettled([fetchChurch(isLive), fetchReviews(isLive), fetchSimilar(isLive)]).then(() => {
       if (!isLive()) return
       setLoading(false)
@@ -249,27 +247,6 @@ function ChurchDetailView({ id }) {
                 <ReportWrongInfo churchId={church.id} />
               </div>
 
-              {enrichData?.photos?.length > 0 && (
-                <div className="detail-photos">
-                  <img
-                    src={enrichData.photos[photoIdx]}
-                    alt={church.name}
-                    className="detail-photo-main"
-                  />
-                  {enrichData.photos.length > 1 && (
-                    <div className="photo-dots">
-                      {enrichData.photos.map((_, i) => (
-                        <button
-                          key={i}
-                          className={`photo-dot${i === photoIdx ? ' active' : ''}`}
-                          onClick={() => setPhotoIdx(i)}
-                          aria-label={`Photo ${i + 1}`}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </>
           )
         }

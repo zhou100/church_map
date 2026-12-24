@@ -79,11 +79,12 @@ async function settle() {
   })
 }
 
-async function mountSearch(initialUrl, fetchImpl) {
+async function mountSearch(initialUrl, fetchImpl, onRouter) {
   globalThis.fetch = fetchImpl
   const router = createMemoryRouter([{ path: '/search', element: React.createElement(Search) }], {
     initialEntries: [initialUrl],
   })
+  onRouter?.(router)
   const container = document.getElementById('root')
   const reactRoot = createRoot(container)
   await act(async () => {
@@ -206,4 +207,43 @@ test('city-bound radius search renders mixed mapped and unmapped rows with accur
   assert.match(listEnd.textContent, /within 5 mi, plus 1 in Sparse without a location\./)
 
   await act(async () => { reactRoot.unmount() })
+})
+
+test('profile history keeps the filtered search and restores scroll on both Back actions', async () => {
+  const searchUrl = '/search?city=Brooklyn&state=NY&near=1&center=city&miles=5'
+  const church = { id: 7, name: 'Grace Chapel', city: 'Brooklyn', state: 'NY', total_count: 1 }
+  let router
+  let listRequests = 0
+  const root = await mountSearch(searchUrl, async input => {
+    const path = new URL(String(input), 'http://localhost').pathname
+    if (path === '/api/churches') listRequests++
+    const payload = {
+      '/api/churches': [church],
+      '/api/churches/7': church,
+      '/api/churches/7/enrich': { hours: ['Sunday: 9 AM'], photos: ['https://example.test/old.jpg'] },
+      '/api/churches/7/similar': [],
+      '/api/reviews/7': { reviews: [] },
+    }[path]
+    return { ok: true, status: 200, headers: new Headers(), json: async () => payload }
+  }, value => { router = value })
+
+  const results = document.querySelector('.search-page')
+  results.scrollTop = 640
+  await act(async () => document.querySelector('.church-list [role="button"]').click())
+  for (let i = 0; i < 20 && !document.querySelector('.profile-cover'); i++) await settle()
+  assert.equal(router.state.location.search, searchUrl.slice('/search'.length))
+  assert.equal(router.state.location.state.churchId, 7)
+  assert.equal(document.querySelectorAll('.detail-panel .back-link').length, 1)
+  assert.match(document.querySelector('.detail-panel .back-link').textContent, /Churches near Brooklyn/)
+  assert.equal(document.querySelector('.detail-photo-main'), null)
+  await act(async () => router.navigate(-1))
+  assert.equal(results.scrollTop, 640)
+  assert.ok(document.querySelector('.church-list'))
+  await act(async () => router.navigate(1))
+  for (let i = 0; i < 20 && !document.querySelector('.profile-cover'); i++) await settle()
+  assert.match(document.querySelector('.profile-cover h1').textContent, /Grace Chapel/)
+  await act(async () => document.querySelector('.profile-cover .back-link').click())
+  assert.equal(results.scrollTop, 640)
+  assert.equal(listRequests, 1)
+  await act(async () => root.unmount())
 })

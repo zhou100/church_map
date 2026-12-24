@@ -9,7 +9,7 @@ into httpx + AsyncConnection just for this one path.
 Flow:
   1. Cache hit → return immediately (free)
   2. Monthly counter ≥ MONTHLY_CAP → skip (free)
-  3. Find Place ID → Place Details → write back photos/hours
+  3. Find Place ID → Place Details → write back hours and profile details
   4. Increment counter
 """
 from __future__ import annotations
@@ -27,12 +27,10 @@ from backend.db.lock_retry import ChurchRowBusy, with_lock_retry_sync
 log = logging.getLogger(__name__)
 
 MONTHLY_CAP = 10_800
-PHOTOS_PER_CHURCH = 3
 PLACES_API_KEY = os.environ.get("GOOGLE_PLACES_KEY", "")
 
 FIND_URL = "https://maps.googleapis.com/maps/api/place/findplacefromtext/json"
 DETAIL_URL = "https://maps.googleapis.com/maps/api/place/details/json"
-PHOTO_URL = "https://maps.googleapis.com/maps/api/place/photo"
 
 
 def _this_month() -> str:
@@ -115,7 +113,7 @@ def _fetch_details(place_id: str) -> dict:
         params={
             "place_id": place_id,
             "fields": (
-                "website,formatted_phone_number,opening_hours,photos,"
+                "website,formatted_phone_number,opening_hours,"
                 "rating,user_ratings_total,reviews,"
                 "editorial_summary,wheelchair_accessible_entrance,formatted_address"
             ),
@@ -124,14 +122,6 @@ def _fetch_details(place_id: str) -> dict:
         timeout=5,
     )
     return r.json().get("result", {})
-
-
-def _photo_url(photo_ref: str) -> str:
-    return (
-        f"{PHOTO_URL}?maxwidth=800"
-        f"&photo_reference={photo_ref}"
-        f"&key={PLACES_API_KEY}"
-    )
 
 
 def _coerce_json(v):
@@ -150,7 +140,7 @@ def _coerce_json(v):
 def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
     """
     Attempt to enrich a church with Google Places data.
-    Returns the enrichment dict (photos, hours, etc.) or None if skipped.
+    Returns the enrichment dict (hours, reviews, etc.) or None if skipped.
     Always safe to call: never raises, never exceeds cap.
     """
     if not PLACES_API_KEY:
@@ -159,7 +149,7 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
     row = con.execute(
         """
         SELECT name, latitude, longitude, website, phone,
-               google_place_id, google_photos, google_hours, google_enriched_at,
+               google_place_id, google_hours, google_enriched_at,
                google_rating, google_review_count, google_reviews,
                google_editorial, google_wheelchair, google_address
         FROM churches WHERE church_id = %s
@@ -172,14 +162,14 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
 
     (
         name, lat, lon, website, phone, place_id,
-        photos_json, hours_json, enriched_at,
+        hours_json, enriched_at,
         g_rating, g_review_count, g_reviews_json,
         g_editorial, g_wheelchair, g_address,
     ) = row
 
     if enriched_at:
         return {
-            "photos": _coerce_json(photos_json),
+            "photos": [],
             "hours": _coerce_json(hours_json),
             "rating": g_rating,
             "review_count": g_review_count,
@@ -212,11 +202,6 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
         details = _fetch_details(place_id)
         _increment(con)
 
-        photo_refs = [
-            p["photo_reference"]
-            for p in details.get("photos", [])[:PHOTOS_PER_CHURCH]
-        ]
-        photos = [_photo_url(ref) for ref in photo_refs]
         hours = details.get("opening_hours", {}).get("weekday_text", [])
         rating = details.get("rating")
         review_count = details.get("user_ratings_total")
@@ -244,7 +229,6 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
             """
             UPDATE churches SET
                 google_place_id     = %s,
-                google_photos       = %s::jsonb,
                 google_hours        = %s::jsonb,
                 google_enriched_at  = %s,
                 google_rating       = %s,
@@ -259,7 +243,6 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
             """,
             (
                 place_id,
-                json.dumps(photos),
                 json.dumps(hours),
                 datetime.now(timezone.utc),
                 rating,
@@ -276,10 +259,10 @@ def enrich(church_id: int, con: psycopg.Connection) -> dict | None:
         con.commit()
 
         log.info(
-            f"Enriched church {church_id} ({name}): {len(photos)} photos, rating={rating}"
+            f"Enriched church {church_id} ({name}): rating={rating}"
         )
         return {
-            "photos": photos,
+            "photos": [],
             "hours": hours,
             "rating": rating,
             "review_count": review_count,
