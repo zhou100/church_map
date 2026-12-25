@@ -51,6 +51,18 @@ function MapResize({ active }) {
   return null
 }
 
+function FitLoadedChurches({ churches }) {
+  const map = useMap()
+  if (churches.length < 2) return null
+  return (
+    <button type="button" className="map-fit-loaded" onClick={() => {
+      map.fitBounds(churches.map(church => [church.latitude, church.longitude]), {
+        padding: [36, 36], maxZoom: 15, animate: false,
+      })
+    }}>Zoom to loaded churches</button>
+  )
+}
+
 // `mappable` is the loaded rows that have coordinates; `circle` is the
 // nearby-cities scope ({ center, miles }) when the visitor chose one.
 export default function SearchMap({
@@ -69,6 +81,7 @@ export default function SearchMap({
     <MapContainer
       center={[39.5, -98.35]}
       zoom={4}
+      zoomSnap={0.25}
       scrollWheelZoom={false}
       style={{ height: '100%', width: '100%' }}
     >
@@ -84,6 +97,7 @@ export default function SearchMap({
         <Marker position={[circle.center.lat, circle.center.lon]} zIndexOffset={1000} interactive={false}
           keyboard={false} alt="Search center" icon={CENTER_ICON} />
       </>}
+      {circle && <FitLoadedChurches churches={mappable} />}
       {selectedChurch && <MapFlyTo church={selectedChurch} />}
       <ChurchMapMarkers churches={mappable} hoveredId={hoveredId}
         selectedId={selectedChurchId} onHover={hoverEnabled ? onHover : undefined}

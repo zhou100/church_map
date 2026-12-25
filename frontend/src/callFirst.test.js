@@ -188,7 +188,7 @@ test('/status coverage keeps call_first separate, hidden when off/zero, shown un
 
 test('a result shows each language once with its strongest available source', () => {
   const html = renderToStaticMarkup(React.createElement(ChurchCard, {
-    position: 1,
+    showVisitDetails: true,
     church: {
       ...VISIT_READY_CHURCH,
       service_languages: ['Spanish', 'Haitian Creole'],

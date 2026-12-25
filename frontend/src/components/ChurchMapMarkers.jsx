@@ -59,7 +59,7 @@ export default function ChurchMapMarkers({ churches, hoveredId, selectedId, onHo
   const groups = clusterMapPoints(churches.map(church => {
     const point = map.project([church.latitude, church.longitude], map.getZoom())
     return { church, x: point.x, y: point.y }
-  }))
+  }), 36)
   const maxZoom = map.getMaxZoom()
   return groups.map(group => {
     const first = group[0]
