@@ -59,13 +59,13 @@ MISSING_FACTS_TASK = """# {wp_id} — fill missing visit facts: {title}
 
 ## Why these rows
 
-These {n} active congregations are missing one or more visit facts: phone, children's program, service languages, worship location or address. `activity_check` lists the missing facts for each row (for example `missing visit facts: phone; service_languages`); it is not a failed status quote.
+These {n} active congregations are missing one or more visit facts or a dated status proof: phone, children's program, service languages, worship location, address, or active proof. `activity_check` lists what is missing for each row (for example `missing visit facts: phone; service_languages`); it is not a failed status quote.
 
 ## What
 
 For each row, use the church's own site or its denomination's site (section A search) and fill what is missing:
 
-1. **Missing facts (A5):** fill the facts listed in `activity_check` — street/worship address (`street_address`, `address_is_worship_location`), office phone, weekend service times and languages, and children's program — each with its own source URL, source type and verbatim excerpt. If a fact is not stated on a source you can open, leave it blank and say what you checked in `notes`.
+1. **Missing facts (A5):** fill the facts listed in `activity_check` — street/worship address (`street_address`, `address_is_worship_location`), office phone, weekend service times and languages, children's program — each with its own source URL, source type and verbatim excerpt. If `active_proof` is listed, re-cite a dated own-site or denomination source within 12 months. If a fact is not stated on a source you can open, leave it blank and say what you checked in `notes`.
 2. **Keep what was right:** the input shows our current values without excerpts. Keep and re-cite every fact you keep; blank a fact only if its source no longer states it and say so in `notes`.
 3. **Status:** keep `status = active` with a dated source within 12 months; if no dated proof remains, set `status = unresolved` with the A4 `activity checked:` line in `notes`.
 
@@ -577,11 +577,6 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
             elif kind == "church":
                 item.update(kind="verify", gaps=gaps, why_extra=_why_visit(gaps))
                 buckets["visit_ready"]["verify"].append(item)
-            elif gaps == ["active_proof"]:
-                item.update(kind="recheck_active", mode="activity", gaps=gaps,
-                            activity_check=_activity_check(seed_row, check_map, q),
-                            why_extra=_why_visit(gaps))
-                buckets["visit_ready"]["recheck_active"].append(item)
             else:
                 item.update(kind="recheck_active", mode="missing_facts", gaps=gaps,
                             activity_check="missing visit facts: " + "; ".join(gaps),
@@ -624,10 +619,8 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
                 item.update(kind="verify", gaps=gaps, why_extra=_why_retry(note))
                 buckets["could_not_check"]["verify"].append(item)
             elif (seed_row.get("status") or "") == "active":
-                mode = "activity" if gaps == ["active_proof"] else "missing_facts"
-                act = (_activity_check(seed_row, check_map, q) if mode == "activity"
-                       else "missing visit facts: " + ("; ".join(gaps) if gaps else "refresh all visit facts"))
-                item.update(kind="recheck_active", mode=mode, gaps=gaps,
+                act = "missing visit facts: " + ("; ".join(gaps) if gaps else "refresh all visit facts")
+                item.update(kind="recheck_active", mode="missing_facts", gaps=gaps,
                             activity_check=act, why_extra=_why_retry(note))
                 buckets["could_not_check"]["recheck_active"].append(item)
             else:
@@ -655,6 +648,23 @@ MODE_ORDER = ("activity", "missing_facts", "call_first", "old_proof", "recheck")
 
 def _chunks(rows: list[dict], size: int) -> list[list[dict]]:
     return [rows[i:i + size] for i in range(0, len(rows), size)] if rows else []
+
+
+def _balanced_chunks(rows: list[dict], size: int, min_size: int = 100) -> list[list[dict]]:
+    """Split into full packages, rebalancing the tail so no package falls under min_size
+    when the total can support it."""
+    if not rows:
+        return []
+    parts = math.ceil(len(rows) / size)
+    if math.ceil(len(rows) / parts) < min_size:
+        return [rows]
+    base, extra = divmod(len(rows), parts)
+    out, at = [], 0
+    for n in range(parts):
+        take = base + (1 if n < extra else 0)
+        out.append(rows[at:at + take])
+        at += take
+    return out
 
 
 def _order_key(item: dict) -> tuple:
@@ -699,7 +709,7 @@ def plan_packages(plan: dict, q) -> list[dict]:
                 mode_order = [m for m in MODE_ORDER if m in by_mode]
                 mode_order += [m for m in by_mode if m not in mode_order]
                 for mode in mode_order:
-                    batches = _chunks(by_mode[mode], q.RECHECK_SIZE)
+                    batches = _balanced_chunks(by_mode[mode], q.RECHECK_SIZE, 100)
                     for i, batch in enumerate(batches, 1):
                         specs.append({
                             "kind": kind, "bucket": bucket, "mode": mode, "items": batch,
