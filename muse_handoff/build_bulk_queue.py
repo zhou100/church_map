@@ -697,7 +697,9 @@ def queued_subjects(outbox: Path, status: dict) -> set[str]:
         if (status.get(package.name) or {}).get("state") == "ingested":
             continue
         for name, column in (("verify_input.csv", "church_id"),
-                             ("recheck_input.csv", "candidate_ref")):
+                             ("recheck_input.csv", "candidate_ref"),
+                             ("service_fix_input.csv", "subject_id"),
+                             ("worship_location_input.csv", "subject_id")):
             for row in read_csv(package / name):
                 value = (row.get(column) or "").strip()
                 if value:
@@ -1156,6 +1158,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--publish-plan", action="store_true",
                     help="publish the packages listed in <work-dir>/queue_plan.csv, in order")
     ap.add_argument("--publish-limit", type=int, default=0, help="stop after this many publishes")
+    ap.add_argument("--followup", action="store_true",
+                    help="build a web-only follow-up queue from current readiness (near-ready first, then old proof)")
+    ap.add_argument("--readiness-csv", default=None,
+                    help="optional private readiness CSV snapshot for --followup; default reads the Mac analytics DB")
+    ap.add_argument("--returns-dir", action="append", default=None,
+                    help="returns directory for --followup notes (repeatable)")
+    ap.add_argument("--max-packages", type=int, default=150,
+                    help="maximum packages to build in --followup")
     args = ap.parse_args(argv)
     if args.publish_plan:
         work = Path(args.work_dir)
@@ -1169,7 +1179,11 @@ def main(argv: list[str] | None = None) -> int:
                           "remaining": len(remaining)}, sort_keys=True))
         return 0
     try:
-        summary = run(args)
+        if args.followup:
+            from muse_handoff import web_followup  # noqa: PLC0415
+            summary = web_followup.run_followup(args, sys.modules[__name__])
+        else:
+            summary = run(args)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         print(f"bulk queue failed: {exc}", file=sys.stderr)
         return 1
