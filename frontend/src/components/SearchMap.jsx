@@ -18,11 +18,14 @@ function FitOnce({ fitKey, churches, circle, active }) {
     map.invalidateSize({ pan: false })
     const size = map.getSize()
     if (!size.x || !size.y) return
-    if (circle) {
-      map.fitBounds(L.latLng(circle.center.lat, circle.center.lon).toBounds(circle.miles * 1609.344 * 2), { padding: [24, 24], animate: false })
+    if (churches.length > 0) {
+      map.fitBounds(L.latLngBounds(churches.map(c => [c.latitude, c.longitude])), {
+        paddingTopLeft: [64, 26], paddingBottomRight: [28, 34], maxZoom: 15, animate: false,
+      })
+    } else if (circle) {
+      fitSearchArea(map, circle)
     } else {
-      if (churches.length === 0) return
-      map.fitBounds(L.latLngBounds(churches.map(c => [c.latitude, c.longitude])), { padding: [32, 32], maxZoom: 14, animate: false })
+      return
     }
     fitted.current = fitKey
   }, [fitKey, churches, circle, active, map])
@@ -51,22 +54,18 @@ function MapResize({ active }) {
   return null
 }
 
-function FitLoadedChurches({ churches }) {
-  const map = useMap()
-  if (churches.length < 2) return null
-  return (
-    <button type="button" className="map-fit-loaded" onClick={() => {
-      map.fitBounds(churches.map(church => [church.latitude, church.longitude]), {
-        padding: [36, 36], maxZoom: 15, animate: false,
-      })
-    }}>Zoom to loaded churches</button>
-  )
+function fitSearchArea(map, circle) {
+  const center = L.latLng(circle.center.lat, circle.center.lon)
+  map.fitBounds(center.toBounds(circle.miles * 1609.344 * 2), {
+    padding: [24, 24], animate: false,
+  })
 }
 
 // `mappable` is the loaded rows that have coordinates; `circle` is the
 // nearby-cities scope ({ center, miles }) when the visitor chose one.
 export default function SearchMap({
   mappable,
+  unmappedCount,
   selectedChurch,
   hoveredId,
   selectedChurchId,
@@ -77,31 +76,43 @@ export default function SearchMap({
   fitKey,
   circle,
 }) {
+  const mapRef = useRef(null)
   return (
-    <MapContainer
-      center={[39.5, -98.35]}
-      zoom={4}
-      zoomSnap={0.25}
-      scrollWheelZoom={false}
-      style={{ height: '100%', width: '100%' }}
-    >
-      <MapResize active={mobileView === 'map'} />
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
-      <FitOnce fitKey={fitKey} churches={mappable} circle={circle} active={mobileView} />
-      {circle && <>
-        <Circle center={[circle.center.lat, circle.center.lon]} radius={circle.miles * 1609.344}
-          interactive={false} pathOptions={{ color: '#a22e35', fillColor: '#edb99b', fillOpacity: 0.37, weight: 2 }} />
-        <Marker position={[circle.center.lat, circle.center.lon]} zIndexOffset={1000} interactive={false}
-          keyboard={false} alt="Search center" icon={CENTER_ICON} />
-      </>}
-      {circle && <FitLoadedChurches churches={mappable} />}
-      {selectedChurch && <MapFlyTo church={selectedChurch} />}
-      <ChurchMapMarkers churches={mappable} hoveredId={hoveredId}
-        selectedId={selectedChurchId} onHover={hoverEnabled ? onHover : undefined}
-        onSelect={onSelect} searchCenter={circle?.center ?? null} />
-    </MapContainer>
+    <>
+      <div className="search-map-toolbar">
+        <p>Map: {mappable.length} loaded {mappable.length === 1 ? 'church' : 'churches'}
+          {unmappedCount > 0 && ` · ${unmappedCount} without a location`}
+        </p>
+        {circle && <button type="button" onClick={() => {
+          if (mapRef.current) fitSearchArea(mapRef.current, circle)
+        }}>Show whole search area</button>}
+      </div>
+      <MapContainer
+        ref={mapRef}
+        className="search-map-canvas"
+        center={[39.5, -98.35]}
+        zoom={4}
+        zoomSnap={0.25}
+        scrollWheelZoom={false}
+        style={{ height: '100%', width: '100%' }}
+      >
+        <MapResize active={mobileView === 'map'} />
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+        <FitOnce fitKey={fitKey} churches={mappable} circle={circle} active={mobileView} />
+        {circle && <>
+          <Circle center={[circle.center.lat, circle.center.lon]} radius={circle.miles * 1609.344}
+            interactive={false} pathOptions={{ color: '#a22e35', fill: false, weight: 2 }} />
+          <Marker position={[circle.center.lat, circle.center.lon]} zIndexOffset={1000} interactive={false}
+            keyboard={false} alt="Search center" icon={CENTER_ICON} />
+        </>}
+        {selectedChurch && <MapFlyTo church={selectedChurch} />}
+        <ChurchMapMarkers churches={mappable} hoveredId={hoveredId}
+          selectedId={selectedChurchId} onHover={hoverEnabled ? onHover : undefined}
+          onSelect={onSelect} searchCenter={circle?.center ?? null} />
+      </MapContainer>
+    </>
   )
 }

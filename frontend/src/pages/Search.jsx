@@ -125,7 +125,7 @@ export default function Search() {
     } finally {
       if (activeKey.current === forKey) {
         loadingMore.current = false
-        scrollAtLoad.current = resultsScroll.current?.scrollTop ?? 0
+        scrollAtLoad.current = (wideLayout ? resultsScroll : pageScroll).current?.scrollTop ?? 0
       }
     }
   }
@@ -142,8 +142,8 @@ export default function Search() {
   // or scroll anchoring never walks the pages on its own. A failed page
   // waits for an explicit retry.
   useEffect(() => {
-    const target = sentinel.current, root = resultsScroll.current
-    if (!target || !root || typeof IntersectionObserver !== 'function') return undefined
+    const target = sentinel.current, root = (wideLayout ? resultsScroll : pageScroll).current
+    if (!target || !root || mobileView === 'map' || typeof IntersectionObserver !== 'function') return undefined
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting) && results.status === 'idle'
         && root.scrollTop - scrollAtLoad.current > 240) loadMore()
@@ -185,7 +185,7 @@ export default function Search() {
   }, [selectedChurchId, location.state])
 
   useLayoutEffect(() => {
-    const page = resultsScroll.current
+    const page = (wideLayout ? resultsScroll : pageScroll).current
     if (!page || selectedChurchId) return
     if (mobileView === 'map' || restoreScroll.current == null || !results.rows) return
     page.scrollTop = restoreScroll.current
@@ -196,7 +196,10 @@ export default function Search() {
 
   useEffect(() => {
     const mq = window.matchMedia(DESKTOP_MAP)
-    const onChange = () => setWideLayout(mq.matches)
+    const onChange = () => {
+      setWideLayout(mq.matches)
+      if (mq.matches) setMobileView('list')
+    }
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
@@ -325,7 +328,7 @@ export default function Search() {
       state: {
         churchId: id,
         resultsScroll: selectedChurchId != null ? location.state.resultsScroll
-          : mobileView === 'map' ? listScroll.current : resultsScroll.current?.scrollTop ?? 0,
+          : mobileView === 'map' ? listScroll.current : (wideLayout ? resultsScroll : pageScroll).current?.scrollTop ?? 0,
       },
     })
   }
@@ -370,7 +373,8 @@ export default function Search() {
     : null
 
   return (
-    <div className={`search-page${selectedChurchId ? ' showing-profile' : ''}`} ref={pageScroll}>
+    <div className={`search-page${selectedChurchId ? ' showing-profile' : mobileView === 'map' ? ' showing-map' : ''}`}
+      ref={pageScroll} onScroll={wideLayout ? undefined : handlePageScroll}>
       <Seo
         title={scope?.kind === 'name'
           ? `${scope.name} church search`
@@ -503,40 +507,44 @@ export default function Search() {
           )}
           <FitPreferences
             className="search-fit"
+            overlay
             prefs={prefs}
             onChange={updatePrefs}
             languageChips={cityLanguageChips(rows ?? [], prefs.languages)}
           />
-          {hasResults && (
-            <div className="mobile-view-toggle" role="group" aria-label="Results view">
-              <button
-                type="button"
-                className={mobileView === 'list' ? 'mobile-view-active' : ''}
-                aria-pressed={mobileView === 'list'}
-                onClick={() => {
-                  if (mobileView === 'map') restoreScroll.current = listScroll.current
-                  setMobileView('list')
-                }}
-              >
-                <Icon name="reviews" size={15} /> List
-              </button>
-              <button
-                type="button"
-                className={mobileView === 'map' ? 'mobile-view-active' : ''}
-                aria-pressed={mobileView === 'map'}
-                onClick={() => setMobileView('map')}
-              >
-                <Icon name="pin" size={15} /> Map
-              </button>
-            </div>
-          )}
         </div>
       </div>
 
+      {hasResults && !selectedChurchId && (
+        <div className="mobile-view-toggle" role="group" aria-label="Results view">
+          <button
+            type="button"
+            className={mobileView === 'list' ? 'mobile-view-active' : ''}
+            aria-pressed={mobileView === 'list'}
+            onClick={() => {
+              if (mobileView === 'map') restoreScroll.current = listScroll.current
+              setMobileView('list')
+            }}
+          >
+            <Icon name="reviews" size={15} /> List
+          </button>
+          <button
+            type="button"
+            className={mobileView === 'map' ? 'mobile-view-active' : ''}
+            aria-pressed={mobileView === 'map'}
+            onClick={() => {
+              if (mobileView === 'list') listScroll.current = pageScroll.current?.scrollTop ?? 0
+              setMobileView('map')
+            }}
+          >
+            <Icon name="pin" size={15} /> Map
+          </button>
+        </div>
+      )}
       {hasResults && (
         <div className={`results-pane mobile-view-${mobileView}`}>
           {/* ── List / Detail panel ── */}
-          <div className={`list-panel${loading ? ' list-updating' : ''}`} ref={resultsScroll} onScroll={handlePageScroll} aria-busy={loading}>
+          <div className={`list-panel${loading ? ' list-updating' : ''}`} ref={resultsScroll} onScroll={wideLayout ? handlePageScroll : undefined} aria-busy={loading}>
             {selectedChurchId ? (
               <Suspense fallback={<div className="loading" style={{ padding: '2rem 0' }}>Loading…</div>}>
                 <ChurchDetailPanel
@@ -647,13 +655,10 @@ export default function Search() {
 
           {mapActivated && (
             <div className="map-panel">
-              <p className="map-loaded-note">
-                Map: {mappable.length} loaded {mappable.length === 1 ? 'church' : 'churches'}
-                {rows.length > mappable.length && ` · ${rows.length - mappable.length} without a location`}
-              </p>
               <Suspense fallback={null}>
                 <SearchMap
                   mappable={mappable}
+                  unmappedCount={rows.length - mappable.length}
                   selectedChurch={selectedChurch}
                   hoveredId={hoveredId}
                   selectedChurchId={selectedChurchId}
