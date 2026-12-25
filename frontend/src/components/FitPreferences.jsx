@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import Icon from './Icon'
 import {
   EMPTY_PREFERENCES,
@@ -106,7 +106,7 @@ export default function FitPreferences({
     return () => media.removeEventListener('change', update)
   }, [openOnDesktop])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!overlay || !open) return undefined
     const button = opener.current
     const content = panel.current
