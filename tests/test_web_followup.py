@@ -228,3 +228,14 @@ def test_worship_builder_and_verify_service_wrappers(tmp_path, monkeypatch):
     assert seen["wp_id"] == "WP-1360" and seen["rows"] == 1
     assert "No Facebook needed" in (outbox / "WP-1360" / "TASK.md").read_text(encoding="utf-8")
     assert any("new-verify" in a for a in calls) and any("new-service-fixes" in a for a in calls)
+
+
+def test_balanced_chunks_fills_tail_and_keeps_small_groups_whole():
+    rows = [{"id": str(i)} for i in range(627)]
+    chunks = wf._balanced_chunks(rows, 150, 100)
+    assert len(chunks) == 5
+    assert all(100 <= len(c) <= 150 for c in chunks)
+    assert sum(len(c) for c in chunks) == 627
+    assert len(wf._balanced_chunks(rows[:207], 150, 100)) == 2
+    assert all(100 <= len(c) <= 150 for c in wf._balanced_chunks(rows[:207], 150, 100))
+    assert [len(c) for c in wf._balanced_chunks(rows[:39], 150, 100)] == [39]
