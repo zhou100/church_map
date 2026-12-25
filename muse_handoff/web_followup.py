@@ -651,13 +651,17 @@ def _chunks(rows: list[dict], size: int) -> list[list[dict]]:
 
 
 def _balanced_chunks(rows: list[dict], size: int, min_size: int = 100) -> list[list[dict]]:
-    """Split into full packages, rebalancing the tail so no package falls under min_size
-    when the total can support it."""
+    """Split into packages of at most `size`, balancing the tail.
+
+    Groups of 151-198 rows must split into two packages rather than one oversized
+    package; a genuine small group stays whole. `min_size` is the preferred lower
+    bound when the total can satisfy it without exceeding `size`.
+    """
     if not rows:
         return []
-    parts = math.ceil(len(rows) / size)
-    if math.ceil(len(rows) / parts) < min_size:
+    if len(rows) <= size:
         return [rows]
+    parts = math.ceil(len(rows) / size)
     base, extra = divmod(len(rows), parts)
     out, at = [], 0
     for n in range(parts):
