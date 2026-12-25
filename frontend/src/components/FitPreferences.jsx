@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
 import Icon from './Icon'
 import {
   EMPTY_PREFERENCES,
@@ -86,7 +86,7 @@ function Questions({ prefs, languageChips, onChange }) {
 
 
 export default function FitPreferences({
-  prefs, onChange, languageChips, className = '', openOnDesktop = false,
+  prefs, onChange, languageChips, className = '', openOnDesktop = false, overlay = false,
 }) {
   const [openOverride, setOpen] = useState(null)
   const [desktop, setDesktop] = useState(false)
@@ -106,6 +106,40 @@ export default function FitPreferences({
     return () => media.removeEventListener('change', update)
   }, [openOnDesktop])
 
+  useLayoutEffect(() => {
+    if (!overlay || !open) return undefined
+    const button = opener.current
+    const content = panel.current
+    const position = () => {
+      const rect = button.getBoundingClientRect()
+      const width = Math.min(460, window.innerWidth - 24)
+      content.style.setProperty('--fit-top', `${rect.bottom + 4}px`)
+      content.style.setProperty('--fit-left', `${Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))}px`)
+    }
+    const dismissOutside = event => {
+      if (button.contains(event.target) || content.contains(event.target)) return
+      if (content.contains(document.activeElement)) button.focus({ preventScroll: true })
+      setOpen(false)
+    }
+    const dismissEscape = event => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setOpen(false)
+      button.focus({ preventScroll: true })
+    }
+    position()
+    window.addEventListener('resize', position)
+    document.addEventListener('scroll', position, true)
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissEscape)
+    return () => {
+      window.removeEventListener('resize', position)
+      document.removeEventListener('scroll', position, true)
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissEscape)
+    }
+  }, [overlay, open])
+
   function change(next) {
     onChange(next)
     setAnnouncement(hasPreferences(next)
@@ -114,16 +148,16 @@ export default function FitPreferences({
   }
 
   function focusFirstChip() {
-    requestAnimationFrame(() => panel.current?.querySelector('.fit-chip')?.focus())
+    requestAnimationFrame(() => panel.current?.querySelector('.fit-chip')?.focus({ preventScroll: overlay }))
   }
 
   function close() {
     setOpen(false)
-    opener.current?.focus()
+    opener.current?.focus({ preventScroll: overlay })
   }
 
   return (
-    <div className={`fit-preferences ${className}`}>
+    <div className={`fit-preferences ${className}${overlay ? ' fit-overlay' : ''}`}>
       <button
         type="button"
         ref={opener}
@@ -145,7 +179,7 @@ export default function FitPreferences({
         id={panelId}
         hidden={!open}
         ref={panel}
-        onKeyDown={event => event.key === 'Escape' && close()}
+        onKeyDown={event => !overlay && event.key === 'Escape' && close()}
       >
         <p className="fit-help">Optional · Show churches that match your preferences first.</p>
         <Questions prefs={prefs} languageChips={languageChips} onChange={change} />

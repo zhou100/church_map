@@ -1,7 +1,7 @@
 ﻿import CallFirstLabel from './CallFirstLabel'
 import DenominationLabel from './DenominationLabel'
 import EditorialCollage from './EditorialCollage'
-import EditorialSection, { EditorialEdges } from './EditorialSection'
+import EditorialSection from './EditorialSection'
 import VerifiedBadge from './VerifiedBadge'
 import { denominationLabel, isCallFirst } from '../churchProfile'
 
@@ -12,7 +12,6 @@ export default function ProfileMasthead({ church, onBack }) {
   return (
     <section className="profile-cover editorial-peach" aria-labelledby="profile-name">
       <EditorialSection label="Profile" />
-      <EditorialEdges />
       <div className="profile-masthead">
         <div className="detail-header">
           <button className="back-link" onClick={onBack}>

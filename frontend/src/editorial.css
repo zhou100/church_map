@@ -1028,3 +1028,73 @@
   .search-page .mobile-view-toggle button { padding-inline: 4px; }
   .search-page .mobile-view-toggle .icon { display: none; }
 }
+
+.search-page .search-top { overflow: visible; }
+.search-page .fit-overlay .fit-panel {
+  position: fixed;
+  z-index: 1300;
+  left: var(--fit-left);
+  top: var(--fit-top);
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100dvh - var(--fit-top) - 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--editorial-ink);
+  background: #fff;
+  box-shadow: 0 8px 24px #19181826;
+}
+.search-page .fit-overlay .fit-group { display: block; }
+.search-page .map-panel { display: flex; flex-direction: column; }
+.search-page .map-panel > .search-map-canvas { flex: 1 1 0; min-height: 0; height: auto !important; }
+.search-map-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: white;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.search-map-toolbar p { margin: 0; }
+.search-map-toolbar button {
+  min-height: 44px;
+  min-width: 44px;
+  background: transparent;
+  color: var(--editorial-dark-red);
+  font-size: inherit;
+  font-weight: 750;
+}
+
+@media (max-width: 839px) {
+  .search-page:not(.showing-profile):not(.showing-map) { display: block; overflow: auto; }
+  .search-page > .editorial-nav { position: static; }
+  .search-page .search-top { max-height: none; }
+  .search-page > .mobile-view-toggle {
+    position: sticky;
+    top: 0;
+    z-index: 505;
+    display: flex;
+    min-height: 44px;
+    padding-inline: 12px;
+    border-bottom: 1px solid var(--border);
+    background: white;
+  }
+  .search-page .results-pane { display: block; overflow: visible; }
+  .search-page .list-panel { overflow: visible; }
+  .search-page .mobile-view-list .map-panel { display: none; }
+  .search-page.showing-map > :is(.editorial-nav,.search-top) { display: none; }
+  .search-page.showing-map .results-pane { display: flex; overflow: hidden; }
+  .search-page.showing-map .map-panel { display: flex; }
+  .search-page .fit-overlay .fit-panel {
+    inset: auto 0 0;
+    width: 100%;
+    max-height: calc(100dvh - 56px);
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+}

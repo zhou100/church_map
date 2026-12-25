@@ -227,7 +227,7 @@ test('profile history keeps the filtered search and restores scroll on both Back
     return { ok: true, status: 200, headers: new Headers(), json: async () => payload }
   }, value => { router = value })
 
-  const results = document.querySelector('.list-panel')
+  const results = document.querySelector('.search-page')
   results.scrollTop = 640
   await act(async () => document.querySelector('.church-list [role="button"]').click())
   for (let i = 0; i < 20 && !document.querySelector('.profile-cover'); i++) await settle()
