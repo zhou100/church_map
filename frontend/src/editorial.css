@@ -901,3 +901,130 @@
 }
 .profile-website-column .about-faith-list li { padding-inline-start: .35rem; margin-bottom: 18px; }
 .profile-website-column .about-faith-list li::marker { color: var(--editorial-red); font-weight: 850; }
+
+/* Discovery keeps its controls above independent list and map panes. */
+.search-page { display: flex; flex-direction: column; overflow: hidden; }
+.search-page.showing-profile { display: block; overflow: auto; }
+.search-page > .editorial-nav, .editorial-support .editorial-nav {
+  min-height: 56px;
+  padding-block: 5px;
+}
+.search-page > .editorial-nav { flex: 0 0 auto; }
+.search-page > .editorial-nav .editorial-search-link { display: none; }
+.search-page .search-top {
+  padding: 6px 16px 4px;
+  border-bottom: 1px solid var(--border);
+  max-height: min(52dvh, 390px);
+  overflow: auto;
+  z-index: 510;
+}
+.search-page .search-hero-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 0; }
+.search-page .search-controls { display: flex; align-items: center; flex: 1 1 460px; gap: 12px; min-width: 0; }
+.search-page .search-form { flex: 1; min-width: 0; border-width: 1px; }
+.search-page .search-form input, .search-page .search-form .search-btn { min-height: 44px; }
+.search-page .search-form input { font-size: 14px; }
+.search-page .search-form .search-btn { text-transform: none; font-size: 14px; }
+.search-page .search-mode-tabs button { font-size: 13px; padding-inline: 6px; }
+.search-page .demo-hint { flex-wrap: nowrap; white-space: nowrap; font-size: 12px; }
+.search-page .search-quiet-controls { justify-content: flex-start; gap: 0 10px; padding: 0; }
+.search-page .scope-bar { flex: 1 1 380px; gap: 0 8px; }
+.search-page .scope-current { flex: 1 1 205px; font-size: 12px; }
+.search-page .distance-control { flex: 0 0 auto; }
+.search-page .search-fit .fit-entry { display: flex; align-items: center; min-height: 44px; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.search-page .search-fit .fit-panel { padding: 8px 0; }
+.search-page .sort-pill { min-height: 44px; min-width: 44px; }
+.search-page .results-pane { flex: 1 1 0; min-height: 0; align-items: stretch; overflow: hidden; }
+.search-page .list-panel { width: min(420px, 46%); min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 6px 12px 16px; }
+.search-page .map-panel { position: relative; top: auto; height: auto; margin: 0; border: 0; border-left: 1px solid var(--border); }
+.search-page .results-summary { font-size: 12px; padding: 0 0 6px; }
+.search-page .osm-data-notice { font-size: 11px; margin: 12px 0 0; }
+.search-page .church-list .card-wrapper { border-top: 1px solid var(--border); }
+.search-page .church-list .church-card .card-body { padding: 10px 4px; font-size: 14px; line-height: 1.35; }
+.search-page .church-list .church-card h3 { font-size: 18px; margin: 0 0 2px; }
+.search-page .church-list :is(.card-location,.card-denom) { font-size: 13px; }
+.search-page .result-visit-facts { gap: 8px; margin: 6px 0 3px; }
+.search-page .result-visit-facts :is(dt,.result-fact-source) { font-size: 11px; letter-spacing: .07em; }
+.search-page .result-description, .search-page .result-visit-facts dd:first-of-type {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.search-page .result-description { margin: 4px 0; }
+.search-page .church-list :is(.tag-list,.card-meta) { margin-block: 4px 0; gap: 4px; }
+.search-page .church-list :is(.tag,.website-card-chip,.verified-badge,.card-distance,.profile-status) { font-size: 11px; }
+.search-page.showing-profile .results-pane { overflow: visible; }
+.search-page.showing-profile .list-panel { width: 100%; overflow: visible; padding: 0; }
+.profile-masthead, .detail-panel .profile-masthead { min-height: 0; padding-block: 18px 28px; }
+.profile-masthead .detail-header h1, .detail-panel .profile-masthead .detail-header h1 {
+  max-width: 24ch;
+  font-size: clamp(1.6rem, 3vw, 2.25rem);
+  line-height: 1.1;
+}
+.editorial-art-profile { max-width: 250px; }
+.profile-cover .editorial-section-row { padding-block: 12px; font-size: 12px; }
+.profile-cover, .profile-facts { --editorial-gutter: clamp(20px, 4vw, 64px); }
+.profile-masthead .denom, .profile-facts .visit-detail-row { font-size: 14px; }
+.profile-facts .visit-detail-row { padding-block: 10px; }
+.profile-facts .visit-details { margin-block: 8px 12px; }
+.profile-website-column .about-summary { font-size: clamp(1.05rem, 1.65vw, 1.35rem); }
+.editorial-support .content-page h1 { font-size: clamp(1.65rem, 3vw, 2.2rem); }
+.editorial-support .content-page { padding-top: 18px; }
+.editorial-support .coverage-hero-number { font-size: clamp(2.25rem, 5vw, 3.25rem); }
+.landing-page .how-it-works { padding-block: 52px; }
+.landing-page .how-it-works h2 { font-size: clamp(1.55rem, 3vw, 2rem); }
+.editorial-sign-in h2 { font-size: 1.25rem; margin-top: 0; }
+
+@media (max-width: 839px) {
+  .search-page .list-panel { width: 100%; }
+  .search-page .search-controls { flex-wrap: wrap; gap: 0 8px; }
+  .search-page .search-form { flex-basis: 100%; }
+  .search-page .search-hero-controls { gap: 0 8px; }
+  .search-page .search-top { padding-inline: 12px; }
+  .search-page .map-panel { border-left: 0; min-height: 0; width: 100%; }
+  .search-page .scope-bar { flex-basis: 100%; }
+  .profile-masthead .detail-info-bar { flex-direction: row; flex-wrap: wrap; }
+  .editorial-art-profile { display: none; }
+}
+@media (min-width: 840px) and (max-height: 760px) {
+  .landing-page .map-hero .editorial-section-row { margin-bottom: 10px; padding-block: 15px; }
+  .landing-page .map-hero-card h1 { font-size: clamp(2rem, 4vw, 3rem); }
+  .landing-page .landing-search { margin-top: 20px; }
+}
+
+.search-page .search-fit .fit-entry-hint { display: none; }
+.map-fit-loaded {
+  position: absolute;
+  z-index: 500;
+  top: 52px;
+  left: 64px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--editorial-dark-red);
+  background: white;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+@media (max-width: 839px) {
+  .search-page .search-controls { display: contents; }
+  .search-page .search-form { flex: 1 0 100%; }
+  .search-page .demo-hint { gap: 3px; }
+  .search-page .search-mode-tabs button { font-size: 12px; padding-inline: 5px; }
+  .search-page .search-quiet-controls { gap: 0 6px; }
+  .search-page .scope-bar { display: contents; }
+  .search-page .scope-current, .search-page .scope-explain { flex: 1 0 100%; }
+  .search-page .scope-current + .distance-control { margin-inline-start: 0; }
+  .search-page .distance-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .search-page .search-fit .fit-entry { padding-inline: 5px; }
+  .search-page .mobile-view-toggle button { padding-inline: 4px; }
+  .search-page .mobile-view-toggle .icon { display: none; }
+}

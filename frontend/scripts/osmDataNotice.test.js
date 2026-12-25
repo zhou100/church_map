@@ -42,16 +42,14 @@ test('privacy page and static church profiles render the notice', async () => {
   })
 })
 
-test('search (above the card list), landing footer and both detail views include the notice', async () => {
+test('search (after the card list), landing footer and both detail views include the notice', async () => {
   // These pages need a router and browser APIs to render, so check the source.
   const read = path => readFile(new URL(`../src/${path}`, import.meta.url), 'utf8')
   const search = await read('pages/Search.jsx')
   const notice = search.indexOf('<OsmDataNotice')
   assert.ok(notice > 0, 'search page renders the notice')
-  // Before the list, not after it: an infinite list may never reach its end.
-  assert.ok(notice < search.indexOf('className="church-list"'), 'notice sits above the card list')
-  // Outside the empty-state branch, so it shows with zero results too.
-  assert.ok(notice < search.indexOf('settled && rows.length === 0'), 'notice is outside the empty-state branch')
+  assert.ok(notice > search.indexOf('className="church-list"'), 'notice follows the card list')
+  assert.ok(notice > search.indexOf('className="list-end"'), 'notice follows the end of results')
   const landing = await read('pages/Landing.jsx')
   assert.match(landing.slice(landing.indexOf('<footer')), /<OsmDataNotice/, 'landing footer')
   for (const path of ['pages/ChurchDetail.jsx', 'components/ChurchDetailPanel.jsx']) {

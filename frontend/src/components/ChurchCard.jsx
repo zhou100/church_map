@@ -19,7 +19,7 @@ function Distance({ church }) {
   return <span className="card-distance"><Icon name="pin" size={13} /> {label}</span>
 }
 
-function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, position, interactive = false }) {
+function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, showVisitDetails, interactive = false }) {
   const extracted = church.extracted_tags || {}
   const extractedValues = Object.values(extracted)
   const hasWebsiteInsights = Boolean(
@@ -46,10 +46,9 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
 
   return (
     <div className="card-body">
-      {position != null && <span className="result-position" aria-hidden="true">{String(position).padStart(2, '0')}</span>}
       <h3>{church.name}</h3>
       <p className="card-denom"><DenominationLabel church={church} fallback="Church" /></p>
-      {position == null && <VerifiedBadge church={church} />}
+      {!showVisitDetails && <VerifiedBadge church={church} />}
       {isCallFirst(church) && (
         <div className="call-first-card-row">
           <CallFirstLabel church={church} />
@@ -92,7 +91,7 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
           {[church.address, church.city, church.state].filter(Boolean).join(', ')}
         </p>
       )}
-      {position != null && <>
+      {showVisitDetails && <>
         <dl className="result-visit-facts">
           <div><dt>Sunday</dt><dd>{church.service_times?.trim() || 'Not found yet'}</dd></div>
           <div>
@@ -111,7 +110,7 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
             {hasWebsiteInsights ? 'Website profile available' : 'Website not read yet'}
           </span>
         )}
-        {position != null && <VerifiedBadge church={church} />}
+        {showVisitDetails && <VerifiedBadge church={church} />}
         {showDistance && <Distance church={church} />}
       </div>
       {fitReason && (
@@ -131,7 +130,7 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
           )}
         </div>
       )}
-      {programs.length > 0 && position == null ? (
+      {programs.length > 0 && !showVisitDetails ? (
         <p className="card-programs">
           <span className="website-card-source">Kids · from their website</span>
           <span>{programs.join(' · ')}</span>
@@ -143,7 +142,7 @@ function CardBody({ church, showDistance, showLocation, fitReason, kidsUnknown, 
   )
 }
 
-function ChurchCard({ church, showDistance = false, showLocation = false, fitReason = '', kidsUnknown = '', position, onSelect }) {
+function ChurchCard({ church, showDistance = false, showLocation = false, fitReason = '', kidsUnknown = '', showVisitDetails, onSelect }) {
   if (onSelect) {
     return (
       <div
@@ -159,14 +158,14 @@ function ChurchCard({ church, showDistance = false, showLocation = false, fitRea
           }
         }}
       >
-        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} position={position} interactive />
+        <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} showVisitDetails={showVisitDetails} interactive />
       </div>
     )
   }
 
   return (
     <Link to={`/church/${church.id}`} className="church-card">
-      <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} position={position} />
+      <CardBody church={church} showDistance={showDistance} showLocation={showLocation} fitReason={fitReason} kidsUnknown={kidsUnknown} showVisitDetails={showVisitDetails} />
     </Link>
   )
 }

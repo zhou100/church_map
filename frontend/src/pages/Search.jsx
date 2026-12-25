@@ -1,10 +1,8 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import EditorialHeader from '../components/EditorialHeader'
-import EditorialSection, { EditorialEdges } from '../components/EditorialSection'
 import ChurchCard from '../components/ChurchCard'
 import OsmDataNotice from '../components/OsmDataNotice'
-import EditorialCollage from '../components/EditorialCollage'
 import FitPreferences from '../components/FitPreferences'
 import Icon from '../components/Icon'
 import Seo from '../components/Seo'
@@ -40,6 +38,7 @@ const CAN_HOVER = typeof window !== 'undefined' && window.matchMedia('(hover: ho
 
 export default function Search() {
   const pageScroll = useRef(null)
+  const resultsScroll = useRef(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
@@ -126,7 +125,7 @@ export default function Search() {
     } finally {
       if (activeKey.current === forKey) {
         loadingMore.current = false
-        scrollAtLoad.current = pageScroll.current?.scrollTop ?? 0
+        scrollAtLoad.current = resultsScroll.current?.scrollTop ?? 0
       }
     }
   }
@@ -143,7 +142,7 @@ export default function Search() {
   // or scroll anchoring never walks the pages on its own. A failed page
   // waits for an explicit retry.
   useEffect(() => {
-    const target = sentinel.current, root = pageScroll.current
+    const target = sentinel.current, root = resultsScroll.current
     if (!target || !root || typeof IntersectionObserver !== 'function') return undefined
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting) && results.status === 'idle'
@@ -186,7 +185,7 @@ export default function Search() {
   }, [selectedChurchId, location.state])
 
   useLayoutEffect(() => {
-    const page = pageScroll.current
+    const page = resultsScroll.current
     if (!page || selectedChurchId) return
     if (mobileView === 'map' || restoreScroll.current == null || !results.rows) return
     page.scrollTop = restoreScroll.current
@@ -326,7 +325,7 @@ export default function Search() {
       state: {
         churchId: id,
         resultsScroll: selectedChurchId != null ? location.state.resultsScroll
-          : mobileView === 'map' ? listScroll.current : pageScroll.current?.scrollTop ?? 0,
+          : mobileView === 'map' ? listScroll.current : resultsScroll.current?.scrollTop ?? 0,
       },
     })
   }
@@ -371,7 +370,7 @@ export default function Search() {
     : null
 
   return (
-    <div className={`search-page${selectedChurchId ? ' showing-profile' : ''}`} ref={pageScroll} onScroll={handlePageScroll}>
+    <div className={`search-page${selectedChurchId ? ' showing-profile' : ''}`} ref={pageScroll}>
       <Seo
         title={scope?.kind === 'name'
           ? `${scope.name} church search`
@@ -380,91 +379,73 @@ export default function Search() {
         canonicalPath={`/search${searchParams.toString() ? `?${searchParams}` : ''}`}
       />
       <EditorialHeader />
-      <div className="search-top editorial-peach">
-        <EditorialSection label="Search" />
-        <EditorialEdges />
-        <div className="search-masthead">
-          <h1>{scope?.city ? <><span>Churches near</span>{scope.city}</> : 'Search churches'}</h1>
-          <EditorialCollage slot="results" />
-        </div>
-
+      <div className="search-top">
+        <h1 className="sr-only">Search churches</h1>
         <div className="search-hero-controls">
-          <div>
-            {searchMode === 'location' ? (
-              <form onSubmit={handleLocationSearch} className="search-controls">
-                <p className="editorial-form-label">Where are you looking?</p>
-                <div className="search-form">
-                  <input
-                    value={city} onChange={e => setCity(e.target.value)}
-                    placeholder="City" aria-label="City"
-                  />
-                  <input
-                    value={state} onChange={e => setState(e.target.value)}
-                    placeholder="State (e.g. NY)" aria-label="State" className="state-input"
-                  />
-                  <button type="submit" className="search-btn" disabled={loading || !city.trim() || !state.trim()}>
-                    {loading ? 'Searching…' : 'Show churches →'}
-                  </button>
-                </div>
-                <div className="demo-hint">
-                  <button type="button" className="near-me-btn" onClick={handleNearMe} disabled={locating || loading}>
-                    <Icon name="pin" size={14} /> {locating ? 'Finding your city…' : 'Near me'}
-                  </button>
-                  <span>or try </span>
-                  <button type="button" onClick={tryDemo}>Brooklyn, NY <Icon name="arrow" size={13} /></button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={handleNameSearch} className="search-controls">
-                <p className="editorial-form-label">Which church?</p>
-                <div className="search-form church-name-form">
-                  <input
-                    value={churchName}
-                    onChange={e => setChurchName(e.target.value)}
-                    placeholder="Church name (e.g. Grace Community)"
-                    aria-label="Church name"
-                    minLength={2}
-                    autoFocus
-                  />
-                  <button type="submit" className="search-btn" disabled={loading || churchName.trim().length < 2}>
-                    {loading ? 'Searching…' : 'Find church'}
-                  </button>
-                </div>
-                <p className="search-help">Searches church names across all cities.</p>
-              </form>
-            )}
+          {searchMode === 'location' ? (
+            <form onSubmit={handleLocationSearch} className="search-controls">
+              <div className="search-form">
+                <input
+                  value={city} onChange={e => setCity(e.target.value)}
+                  placeholder="City" aria-label="City"
+                />
+                <input
+                  value={state} onChange={e => setState(e.target.value)}
+                  placeholder="State (e.g. NY)" aria-label="State" className="state-input"
+                />
+                <button type="submit" className="search-btn" disabled={loading || !city.trim() || !state.trim()}>
+                  {loading ? 'Searching…' : 'Show churches →'}
+                </button>
+              </div>
+              <div className="demo-hint">
+                <button type="button" className="near-me-btn" onClick={handleNearMe} disabled={locating || loading}>
+                  <Icon name="pin" size={14} /> {locating ? 'Finding your city…' : 'Near me'}
+                </button>
+                <span>or try </span>
+                <button type="button" onClick={tryDemo}>Brooklyn, NY <Icon name="arrow" size={13} /></button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleNameSearch} className="search-controls">
+              <div className="search-form church-name-form">
+                <input
+                  value={churchName}
+                  onChange={e => setChurchName(e.target.value)}
+                  placeholder="Church name (e.g. Grace Community)"
+                  aria-label="Church name"
+                  minLength={2}
+                  autoFocus
+                />
+                <button type="submit" className="search-btn" disabled={loading || churchName.trim().length < 2}>
+                  {loading ? 'Searching…' : 'Find church'}
+                </button>
+              </div>
+              <p className="search-help">Searches church names across all cities.</p>
+            </form>
+          )}
 
-            <div className="search-mode-tabs" role="tablist" aria-label="Search by">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={searchMode === 'location'}
-                className={searchMode === 'location' ? 'search-mode-active' : ''}
-                onClick={() => setSearchMode('location')}
-              >
-                By location
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={searchMode === 'name'}
-                className={searchMode === 'name' ? 'search-mode-active' : ''}
-                onClick={() => setSearchMode('name')}
-              >
-                By church name
-              </button>
-            </div>
-
+          <div className="search-mode-tabs" role="tablist" aria-label="Search by">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={searchMode === 'location'}
+              className={searchMode === 'location' ? 'search-mode-active' : ''}
+              onClick={() => setSearchMode('location')}
+            >
+              By location
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={searchMode === 'name'}
+              className={searchMode === 'name' ? 'search-mode-active' : ''}
+              onClick={() => setSearchMode('name')}
+            >
+              By church name
+            </button>
           </div>
-          <FitPreferences
-            className="search-fit"
-            openOnDesktop
-            prefs={prefs}
-            onChange={updatePrefs}
-            languageChips={cityLanguageChips(rows ?? [], prefs.languages)}
-          />
+
         </div>
-        <EditorialSection footer label="Results">{scope?.state}</EditorialSection>
         <div className="search-quiet-controls">
           {isLocation && (
             <div className="scope-bar" role="group" aria-label="Search area">
@@ -488,7 +469,7 @@ export default function Search() {
                 </p>
               )}
               <label className="distance-control">
-                Distance
+                <span className="distance-label">Distance</span>
                 <select
                   value={autoRadius ? 'auto' : scope.miles}
                   onChange={event => event.target.value === 'auto'
@@ -507,6 +488,25 @@ export default function Search() {
           )}
           {loading && !hasResults && <p className="loading">Finding churches…</p>}
 
+          {/* "For you" turns itself on when preferences are saved; this
+              keeps the other order one tap away, and the pick sticks. */}
+          {(hasPreferences(prefs) || forYou) && (
+            <div className="sort-switch" role="group" aria-label="Sort">
+              {[{ key: 'forYou', label: 'For you' }, otherSort].map(option => (
+                <button key={option.key} type="button" aria-pressed={sort === option.key}
+                  className={`sort-pill${sort === option.key ? ' sort-active' : ''}`}
+                  onClick={() => chooseSort(option.key)}>
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <FitPreferences
+            className="search-fit"
+            prefs={prefs}
+            onChange={updatePrefs}
+            languageChips={cityLanguageChips(rows ?? [], prefs.languages)}
+          />
           {hasResults && (
             <div className="mobile-view-toggle" role="group" aria-label="Results view">
               <button
@@ -536,7 +536,7 @@ export default function Search() {
       {hasResults && (
         <div className={`results-pane mobile-view-${mobileView}`}>
           {/* ── List / Detail panel ── */}
-          <div className={`list-panel${loading ? ' list-updating' : ''}`} aria-busy={loading}>
+          <div className={`list-panel${loading ? ' list-updating' : ''}`} ref={resultsScroll} onScroll={handlePageScroll} aria-busy={loading}>
             {selectedChurchId ? (
               <Suspense fallback={<div className="loading" style={{ padding: '2rem 0' }}>Loading…</div>}>
                 <ChurchDetailPanel
@@ -557,19 +557,6 @@ export default function Search() {
                     {forYou ? (hasPreferences(prefs) ? 'Best matches for your preferences first' : 'Best-documented first')
                       : isLocation ? `Nearest to ${originLabel(query)} first` : 'Best name match first'}
                   </span>
-                  {/* "For you" turns itself on when preferences are saved; this
-                      keeps the other order one tap away, and the pick sticks. */}
-                  {(hasPreferences(prefs) || forYou) && (
-                    <div className="sort-switch" role="group" aria-label="Sort">
-                      {[{ key: 'forYou', label: 'For you' }, otherSort].map(option => (
-                        <button key={option.key} type="button" aria-pressed={sort === option.key}
-                          className={`sort-pill${sort === option.key ? ' sort-active' : ''}`}
-                          onClick={() => chooseSort(option.key)}>
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
                 {zeroMatch && (
                   <p className="search-fit-nomatch">
@@ -579,10 +566,6 @@ export default function Search() {
                     </button>
                   </p>
                 )}
-                {/* Above the list, fixed height: credits the OSM-derived cards
-                    without depending on reaching the end of an infinite list. */}
-                <OsmDataNotice />
-
                 {settled && rows.length === 0 ? (
                   <div className="empty-state">
                     {scope.kind === 'name'
@@ -607,7 +590,7 @@ export default function Search() {
                   <>
                     {/* Stale rows while a new query loads are shown but not paged. */}
                     <div className="church-list">
-                      {rows.map((c, index) => (
+                      {rows.map(c => (
                         <div
                           key={c.id}
                           className={`card-wrapper${hoveredId === c.id ? ' card-wrapper-active' : ''}`}
@@ -618,7 +601,7 @@ export default function Search() {
                         >
                           <ChurchCard
                             church={c}
-                            position={index + 1}
+                            showVisitDetails
                             showDistance={isLocation}
                             showLocation={isLocation}
                             fitReason={fitReason(c, prefs)}
@@ -657,6 +640,7 @@ export default function Search() {
                     )}
                   </>
                 )}
+                <OsmDataNotice />
               </>
             )}
           </div>
