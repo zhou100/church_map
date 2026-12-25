@@ -31,7 +31,7 @@ import sys
 
 from muse_handoff import drive_sync
 
-FINISHED_STATES = {"ingested"}
+FINISHED_STATES = {"ingested", "withdrawn"}
 PRIORITY_RANK = {"P1": 1, "P2": 2, "P3": 3}
 SUBJECT_TYPES = ("church", "candidate")
 _TOKEN_RE = re.compile(r"[^A-Za-z0-9_.:-]+")

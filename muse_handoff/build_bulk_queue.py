@@ -694,7 +694,7 @@ def queued_subjects(outbox: Path, status: dict) -> set[str]:
     for package in sorted(Path(outbox).glob("WP-*")):
         if not package.is_dir() or not re.match(r"^WP-\d{4}$", package.name):
             continue
-        if (status.get(package.name) or {}).get("state") == "ingested":
+        if (status.get(package.name) or {}).get("state") in ("ingested", "withdrawn"):
             continue
         for name, column in (("verify_input.csv", "church_id"),
                              ("recheck_input.csv", "candidate_ref"),

@@ -239,3 +239,8 @@ def test_balanced_chunks_fills_tail_and_keeps_small_groups_whole():
     assert len(wf._balanced_chunks(rows[:207], 150, 100)) == 2
     assert all(100 <= len(c) <= 150 for c in wf._balanced_chunks(rows[:207], 150, 100))
     assert [len(c) for c in wf._balanced_chunks(rows[:39], 150, 100)] == [39]
+    # 151-198 rows must split rather than return one package above the limit.
+    for n in (151, 198):
+        chunks = wf._balanced_chunks(rows[:n], 150, 100)
+        assert len(chunks) == 2 and all(len(c) <= 150 for c in chunks)
+        assert sum(len(c) for c in chunks) == n

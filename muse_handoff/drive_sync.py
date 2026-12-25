@@ -275,6 +275,54 @@ def save_status(status: dict[str, dict]) -> None:
         copy_if_changed(STATUS, DRIVE / "status.csv")
 
 
+def cmd_withdraw(args) -> int:
+    """Withdraw queued packages without deleting their outbox folders or status rows.
+
+    The caller must hold the shared intake lock (CHURCHMAP_LOCK_HELD=1). A direct
+    invocation without that environment re-runs through withdraw_package.sh, which
+    acquires the lock first. Any invalid target refuses the whole batch.
+    """
+    if os.environ.get("CHURCHMAP_LOCK_HELD") != "1":
+        wrapper = HANDOFF / "withdraw_package.sh"
+        if not wrapper.exists():
+            raise SystemExit("withdraw must run under the intake lock (withdraw_package.sh missing)")
+        extra = ["--note", args.note] if getattr(args, "note", "") else []
+        proc = subprocess.run(["bash", str(wrapper), *args.wp_ids, *extra],
+                              env={**os.environ, "CHURCHMAP_PYTHON": sys.executable})
+        return proc.returncode
+    status = load_status()
+    errors, valid = [], []
+    for wp in args.wp_ids:
+        if not WP_RE.match(wp):
+            errors.append(f"{wp}: invalid package id")
+            continue
+        row = status.get(wp)
+        if row is None:
+            errors.append(f"{wp}: not in status.csv")
+            continue
+        if row.get("state") != "queued":
+            errors.append(f"{wp}: state is {row.get('state')!r}, not 'queued'")
+            continue
+        if (row.get("started_at") or "").strip():
+            errors.append(f"{wp}: started_at is already set")
+            continue
+        if _retry_fs((DRIVE / "returns" / wp / "STARTED.md").exists):
+            errors.append(f"{wp}: returns/{wp}/STARTED.md exists")
+            continue
+        valid.append(wp)
+    if errors:
+        for error in errors:
+            print(f"withdraw refused: {error}", file=sys.stderr)
+        return 1
+    for wp in valid:
+        status[wp]["state"] = "withdrawn"
+        if getattr(args, "note", ""):
+            status[wp]["note"] = args.note
+    save_status(status)
+    print(f"withdrawn {len(valid)} package(s): " + " ".join(valid))
+    return 0
+
+
 def next_wp_id() -> str:
     used = [int(m.group(1)) for p in OUTBOX.glob("WP-*") if (m := WP_RE.match(p.name))]
     used += [int(m.group(1)) for wp in load_status() if (m := WP_RE.match(wp))]
@@ -1108,6 +1156,12 @@ def pull_package(wp_dir: Path, status: dict[str, dict], recheck: bool) -> str:
     row = status.get(wp_id)
     if row is None:
         return "unknown package (not in status.csv); left alone"
+    if row["state"] == "withdrawn":
+        if _retry_fs((wp_dir / "DONE.md").exists):
+            return "withdrawn: unexpected DONE.md not processed (reported)"
+        if _retry_fs((wp_dir / "STARTED.md").exists):
+            return "withdrawn: unexpected STARTED.md ignored (reported)"
+        return "withdrawn"
     if row["state"] == "queued" and _retry_fs((wp_dir / "STARTED.md").exists):
         row.update(state="started", started_at=mtime_utc(wp_dir / "STARTED.md"))
     done = wp_dir / "DONE.md"
@@ -1467,6 +1521,7 @@ def cmd_pull(args) -> int:
     # robots.txt startup per 150-row package. --no-batch-recheck restores the old
     # per-package behaviour; --no-recheck skips it entirely.
     batch_recheck = not args.no_recheck and not getattr(args, "no_batch_recheck", False)
+    withdrawn_activity = []
     for wp_dir in _retry_fs(lambda: sorted((DRIVE / "returns").glob("WP-*"))):
         if not (_retry_fs(wp_dir.is_dir) and WP_RE.match(wp_dir.name)):
             continue
@@ -1476,9 +1531,15 @@ def cmd_pull(args) -> int:
             break
         # Eligibility for source re-check is determined below from pending
         # deliveries and their fingerprints; mode only chooses batch vs per-package.
-        print(f"{wp_dir.name}: {pull_package(wp_dir, status, recheck=False)}")
+        result = pull_package(wp_dir, status, recheck=False)
+        print(f"{wp_dir.name}: {result}")
+        if result.startswith("withdrawn:") and ("DONE.md" in result or "STARTED.md" in result):
+            withdrawn_activity.append(wp_dir.name)
         if new:
             processed += 1
+    if withdrawn_activity:
+        print("WARNING: withdrawn package(s) had unexpected activity and were not processed: "
+              + ", ".join(withdrawn_activity), file=sys.stderr)
     save_status(status)
     # Every accepted package not yet built in, including ones whose build failed before:
     # their DONE.md is already handled, so this is the only place they get retried.
@@ -1611,6 +1672,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="CSV: candidate_ref, identity_conflict[, recheck fields] from an identity conflict router")
     p.add_argument("--seeds", default=str(ROOT / "analytics/dbt/seeds"))
     p.set_defaults(fn=cmd_new_recheck)
+    p = sub.add_parser("withdraw", help="withdraw queued package(s) without deleting outbox or status row")
+    p.add_argument("wp_ids", nargs="+", metavar="WP-xxxx")
+    p.add_argument("--note", default="", help="optional note saved on the withdrawn status row")
+    p.set_defaults(fn=cmd_withdraw)
     p = sub.add_parser("publish", help="copy a package to the Drive outbox and queue it")
     p.add_argument("wp_id")
     p.set_defaults(fn=cmd_publish)

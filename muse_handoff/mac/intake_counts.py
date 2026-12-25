@@ -29,7 +29,7 @@ from muse_handoff.dataless_io import allow_dataless_materialization  # noqa: E40
 allow_dataless_materialization()
 
 OPEN_STATES = ("queued", "started", "needs_fix")
-ALL_STATES = OPEN_STATES + ("delivered", "pending_build", "build_failed", "ingested")
+ALL_STATES = OPEN_STATES + ("delivered", "pending_build", "build_failed", "ingested", "withdrawn")
 READINESS_AUTO_LIMIT = 200
 
 

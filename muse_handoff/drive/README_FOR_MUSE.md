@@ -18,11 +18,11 @@ Never edit, move, or delete files outside `returns/`. Never delete anything in `
 ## Picking up work
 
 **Two accounts (from 2026-12-23).** A new Muse account started on December 16, 2026; its `STARTED.md` files say `Taken over by new account`. The original account did the work before that and is back from December 23, 2026. If you cannot tell which account you are, behave as the original account.
-- **New account:** both lanes as now, lowest package number first. It is the only account that opens Facebook.
-- **Original account:** web lane only (packages whose title does not say "Facebook second pass"), **highest** package number first, so the two accounts work towards each other. It never opens Facebook. Its own `needs_fix` packages come first.
+- **New account:** both lanes, **lowest** package number first in each lane.
+- **Original account (updated 2026-12-24):** both lanes too, **highest** package number first in each lane, so the two accounts work towards each other. Its own `needs_fix` packages come first.
 
 **Two lanes (from 2026-12-21).** Facebook opens are capped per day; web work is not. Run both lanes side by side:
-- **Facebook lane:** packages whose title says "Facebook second pass" (WP-1099, WP-1100, WP-1105 to WP-1200, and any later ones). The new account does them in its daily capped Facebook session, lowest number first. The original account never opens Facebook.
+- **Facebook lane:** packages whose title says "Facebook second pass" (WP-1099, WP-1100, WP-1105 to WP-1200, WP-1417 to WP-1436, and any later ones). Both accounts do them, each in its own daily Facebook session of **at most 35 Facebook opens per account per day**: the new account takes the lowest number first, the original account the highest. The two accounts use different Facebook logins, so their sessions may run at any time, also at the same time. If Facebook shows a warning, a limit, a CAPTCHA or asks to sign in again, stop Facebook for that day, note it in the package's `run_log.md`, and go on with the web lane. A package may take several days; keep it open and continue it the next day.
 - **Web lane:** every other package (WP-1201 and up, and any new ones). These need no Facebook: never open Facebook for them. Both accounts work on them every day alongside the Facebook session. Do not wait for the Facebook lane to finish.
 
 1. Open `status.csv`. Do the packages in this order:
@@ -35,7 +35,7 @@ Never edit, move, or delete files outside `returns/`. Never delete anything in `
 
 ## How many packages, and how big
 
-You may work on **up to four packages at a time** (the default cap). You may run **up to six** when all of them are `verify` or `recheck` batches of the same kind; the queue is ordered by evidence likelihood within each metro and staggered across metros so parallel packages do not share a host. **The concurrency cap applies to each account separately.** If two packages you hold both need the same site, take one site at a time within your account.
+You may work on **up to four packages at a time** (the default cap). You may run **up to six** when all of them are `verify` or `recheck` batches of the same kind; the queue is ordered by evidence likelihood within each metro and staggered across metros so parallel packages do not share a host. **The concurrency cap applies to each account separately.** **One Facebook package per account runs in addition to this cap**: always keep one open and use the day's 35 Facebook opens on it, even when all web slots are full. If two packages you hold both need the same site, take one site at a time within your account.
 
 If one of your packages is returned as `needs_fix`, finish that `needs_fix` package before taking new work and hold at **four** concurrent packages until the next delivery is accepted cleanly.
 
@@ -96,3 +96,4 @@ If our checks fail, `status.csv` shows `needs_fix` and `feedback/WP-xxxx.md` lis
 | `needs_fix` | see `feedback/WP-xxxx.md` |
 | `pending_build`, `build_failed` | accepted; we are loading it on our side, nothing for you to do |
 | `ingested` | accepted; nothing more to do |
+| `withdrawn` | no longer needed; do not start |
