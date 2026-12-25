@@ -196,7 +196,10 @@ export default function Search() {
 
   useEffect(() => {
     const mq = window.matchMedia(DESKTOP_MAP)
-    const onChange = () => setWideLayout(mq.matches)
+    const onChange = () => {
+      setWideLayout(mq.matches)
+      if (mq.matches) setMobileView('list')
+    }
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
