@@ -55,12 +55,14 @@ def make_seeds(tmp_path, results, candidates=(), checks=(), notes=None):
               ["church_id", "status", "last_pass", "source_file", "current_name", "city", "state",
                "street_address", "official_url", "facebook_page_url", "address_source_url", "phone",
                "status_source_type", "address_source_type", "service_source_type", "phone_source_type",
-               "service_times_verbatim", "service_languages", "address_is_worship_location"],
+               "service_times_verbatim", "service_languages", "address_is_worship_location",
+               "call_first_note_blocked", "call_first_pre2023_stale"],
               results)
     write_csv(seeds / "muse_candidates.csv",
               ["candidate_id", "candidate_name", "task", "status", "last_pass", "source_file",
                "city", "state", "street_address", "official_url", "facebook_page_url", "phone",
-               "status_source_type", "address_source_type", "service_source_type", "phone_source_type"],
+               "status_source_type", "address_source_type", "service_source_type", "phone_source_type",
+               "service_languages"],
               candidates)
     write_csv(seeds / "source_checks.csv",
               ["subject_type", "subject_id", "fact_group", "verdict", "http_status",
@@ -132,7 +134,7 @@ def test_followup_eligibility_and_priority_buckets(tmp_path, monkeypatch):
     write_csv(outbox / "WP-1360" / "verify_input.csv", ["church_id"], [{"church_id": "6"}])
     readiness_rows = [
         readiness(subject_id="1", address_is_worship_location="", ready=False),
-        readiness(subject_id="2", verified_active=False, address_displayable=False),
+        readiness(subject_id="2"),
         readiness(subject_id="3", muse_status="unresolved", verified_active=False,
                   address_is_worship_location="yes", service_displayable=False,
                   service_source_type=""),
@@ -244,3 +246,93 @@ def test_balanced_chunks_fills_tail_and_keeps_small_groups_whole():
         chunks = wf._balanced_chunks(rows[:n], 150, 100)
         assert len(chunks) == 2 and all(len(c) <= 150 for c in chunks)
         assert sum(len(c) for c in chunks) == n
+
+
+def test_followup_new_useful_kinds_and_exclusions(tmp_path, monkeypatch):
+    results = [
+        seed_row(church_id="10", last_pass="WP0010", official_url="https://ten.example",
+                 service_languages="", source_file="results_WP0010.csv"),
+        seed_row(church_id="11", last_pass="WP0010", official_url="", source_file="results_WP0010.csv"),
+        seed_row(church_id="12", last_pass="WP0010", status="unresolved",
+                 official_url="", call_first_note_blocked="true",
+                 source_file="results_WP0010.csv"),
+        seed_row(church_id="13", last_pass="WP0010", status="unresolved",
+                 official_url="", source_file="results_WP0010.csv"),
+        seed_row(church_id="14", last_pass="WP0010", source_file="results_WP0010.csv"),
+        seed_row(church_id="15", last_pass="WP0010", status="unresolved",
+                 official_url="https://fifteen.example", source_file="results_WP0010.csv"),
+        seed_row(church_id="16", last_pass="WP0010", official_url="https://sixteen.example",
+                 source_file="results_WP0010.csv"),
+        seed_row(church_id="17", last_pass="WP0010", source_file="results_WP0010.csv"),  # clean recent -> excluded
+        seed_row(church_id="18", last_pass="WP0010", status="unresolved",
+                 source_file="results_WP0010.csv"),  # recent unresolved, no lead -> excluded
+    ]
+    checks = [
+        {"subject_type": "church", "subject_id": "14", "fact_group": "status",
+         "verdict": "verified", "checked_at": "2026-11-01"},
+        {"subject_type": "church", "subject_id": "16", "fact_group": "service",
+         "verdict": "verified", "checked_at": "2026-11-01"},
+    ]
+    seeds, returns, metro = make_seeds(tmp_path, results, checks=checks)
+    write_csv(seeds / "fact_holds.csv", ["church_id", "field", "reason"], [])
+    monkeypatch.setattr(q, "METRO_SEED", str(metro))
+    status = {
+        "WP-0010": {"state": "ingested", "delivered_at": "2026-12-20T12:00:00Z"},
+    }
+    readiness_rows = [
+        readiness(subject_id="10"),
+        readiness(subject_id="11", website_verified=False),
+        readiness(subject_id="12", muse_status="unresolved", verified_active=False,
+                  address_displayable=False, service_displayable=False, website_verified=False),
+        readiness(subject_id="13", muse_status="unresolved", verified_active=False,
+                  address_displayable=False, reviewed_hold=True, website_verified=False),
+        readiness(subject_id="14", ready=True),
+        readiness(subject_id="15", muse_status="unresolved", verified_active=False,
+                  address_displayable=False, service_displayable=False),
+        readiness(subject_id="16"),
+        readiness(subject_id="17"),
+        readiness(subject_id="18", muse_status="unresolved", verified_active=False,
+                  address_displayable=False, service_displayable=False),
+    ]
+    plan = wf.plan_followup(
+        seeds, readiness_rows, status, tmp_path / "outbox", [returns], {}, q,
+        recent_days=30, now=datetime(2026, 12, 25, tzinfo=timezone.utc),
+        probes={("church", "15"): "2026-12-22T00:00:00Z"})
+    buckets = plan["buckets"]
+    assert [i["subject_id"] for i in buckets["website_known"]["verify"]] == ["10", "16"]
+    assert [i["subject_id"] for i in buckets["no_website"]["verify"]] == ["11"]
+    assert sorted(i["subject_id"] for i in buckets["held_rows"]["verify"]) == ["12", "13"]
+    assert [i["subject_id"] for i in buckets["old_sources"]["verify"]] == ["14"]
+    assert [i["subject_id"] for i in buckets["new_lead"]["verify"]] == ["15"]
+    assert plan["counts"]["recent_answered_excluded"] == 2  # rows 17 and 18
+    kinds = plan["useful_by_kind"]
+    assert kinds["website_known_missing_or_stale"] == 3
+    assert kinds["no_website_known"] == 1
+    assert kinds["held_rows"] == 2
+    assert kinds["old_sources"] == 1
+    assert sum(kinds.values()) == plan["counts"]["useful_selected"]
+    specs = wf.plan_packages(plan, q)
+    titles = "\n".join(s["title"] for s in specs)
+    assert "known-website missing or stale facts" in titles
+    assert "no-website active records" in titles
+    assert "held rows a second check could release" in titles
+    assert "sources older than allowed" in titles
+    for bucket in wf.BUCKET_ORDER:
+        assert bucket in wf.BUCKET_LABELS
+        wf._verify_note(bucket)
+
+
+def test_followup_held_rows_wait_for_second_check_even_if_previously_answered(tmp_path, monkeypatch):
+    seeds, returns, metro = make_seeds(
+        tmp_path, [seed_row(church_id="20", last_pass="WP0010", status="unresolved",
+                            call_first_pre2023_stale="true", source_file="results_WP0010.csv")])
+    write_csv(seeds / "fact_holds.csv", ["church_id", "field", "reason"], [])
+    monkeypatch.setattr(q, "METRO_SEED", str(metro))
+    status = {"WP-0010": {"state": "ingested", "delivered_at": "2026-12-20T12:00:00Z"}}
+    plan = wf.plan_followup(
+        seeds, [readiness(subject_id="20", muse_status="unresolved", verified_active=False,
+                          address_displayable=False, service_displayable=False)],
+        status, tmp_path / "outbox", [returns], {}, q, recent_days=30,
+        now=datetime(2026, 12, 25, tzinfo=timezone.utc))
+    assert [i["subject_id"] for i in plan["buckets"]["held_rows"]["verify"]] == ["20"]
+    assert "old proof before 2023" in plan["buckets"]["held_rows"]["verify"][0]["why_extra"]

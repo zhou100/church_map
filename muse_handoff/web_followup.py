@@ -12,11 +12,16 @@ Selection rules:
     re-check verdict in ``fetch_failed``/``robots_blocked``/``unsupported``/
     ``unsafe_url``, or latest notes reporting an open/fetch/robots/rate-limit
     failure.
-  * Priority order: (1) active churches/candidates that could become visit
-    ready or map ready; (2) unresolved congregations close to the call-first
-    group; (3) re-checks of old proof; (4) other recent could-not-check
-    retries. Facebook-only leads and out-of-scope/closed/duplicate records are
-    skipped. No private row is written to stdout or the public repo.
+  * Priority order: active rows that could become visit ready or map ready
+    (including known-website missing/stale service times, address or language,
+    and active records with no known website); unresolved congregations close
+    to the call-first group; held rows a second check could release; sources
+    older than allowed; old-proof rechecks; and other recent could-not-check
+    retries. A recent answer that is only an unresolved/no-result search is
+    skipped unless a new lead (a website verified after the last answer), a
+    hold, or an old source justifies a second check. Facebook-only leads and
+    out-of-scope/closed/duplicate records are skipped. No private row is
+    written to stdout or the public repo.
 
 The package builders are the existing ``new-verify`` and
 ``new-service-fixes`` commands plus the repository's worship/recheck layouts.
@@ -469,6 +474,107 @@ def _activity_check(seed_row: dict, check_map: dict[str, dict], q) -> str:
     return "other_source"
 
 
+def _own_website(seed_row: dict, directory_row: dict, q) -> bool:
+    for url in (seed_row.get("official_url"), directory_row.get("website")):
+        if (url or "").strip() and not q.is_facebook(url):
+            return True
+    return False
+
+
+def _group_old(check_map: dict[str, dict], group: str, cutoff: str) -> bool:
+    row = check_map.get(group) or {}
+    stamp = (row.get("checked_at") or "")[:10]
+    return bool(stamp and stamp < cutoff)
+
+
+def _missing_or_stale_facts(seed_row: dict, rd: dict, check_map: dict[str, dict],
+                            cutoff: str) -> list[str]:
+    gaps = []
+    service_old = _group_old(check_map, "service", cutoff)
+    service_missing = not rd["service_displayable"]
+    languages_missing = not (seed_row.get("service_languages") or "").strip()
+    if service_missing:
+        gaps.append("service times")
+    if languages_missing:
+        gaps.append("service languages")
+    if service_old and not service_missing and not languages_missing:
+        gaps.append("stale service times or languages")
+    address_missing = (not rd["address_displayable"]
+                       or (rd.get("address_is_worship_location") or "") != "yes")
+    if address_missing:
+        gaps.append("address")
+    elif _group_old(check_map, "address", cutoff):
+        gaps.append("stale address")
+    return gaps
+
+
+def _held_reason(seed_row: dict, rd: dict, fact_hold_ids: set[str]) -> str:
+    cid = str(seed_row.get("church_id") or "")
+    if rd.get("reviewed_hold") or cid in fact_hold_ids:
+        return "reviewed hold or fact hold"
+    if (seed_row.get("status") or rd.get("muse_status") or "") != "unresolved":
+        return ""
+    reasons = []
+    if _truth(seed_row.get("call_first_note_blocked")) or rd.get("call_first_note_blocked"):
+        reasons.append("notes blocked")
+    if _truth(seed_row.get("call_first_pre2023_stale")) or rd.get("call_first_pre2023_stale"):
+        reasons.append("old proof before 2023")
+    return "; ".join(reasons)
+
+
+def load_website_probes(seeds: Path) -> dict[tuple[str, str], str]:
+    """Verified live website probe dates, keyed by (subject_type, subject_id)."""
+    path = Path(seeds).parent.parent / "exports" / "website_probes.csv"
+    out = {}
+    for row in _read_csv(path):
+        if (row.get("verdict") or "").strip() != "verified":
+            continue
+        key = ((row.get("subject_type") or "").strip().lower(),
+               str(row.get("subject_id") or "").strip())
+        stamp = (row.get("checked_at") or "").strip()
+        if key[0] and key[1] and stamp:
+            out[key] = stamp
+    return out
+
+
+def _new_lead(probes: dict[tuple[str, str], str], key: tuple[str, str], answered: str) -> bool:
+    stamp = probes.get(key) or ""
+    if not stamp:
+        return False
+    if not answered:
+        return True
+    return stamp[:10] > answered[:10]
+
+
+def _why_website_known(gaps: list[str]) -> str:
+    return ("Active record with a known website; missing or stale visit facts: "
+            + ", ".join(gaps)
+            + ". Confirm identity/status with a dated source and fill these facts from the church's own site "
+              "or its denomination's page.")
+
+
+def _why_no_website() -> str:
+    return ("Active record with no known website. Find the congregation's own site or its denomination's "
+            "page, then confirm identity/status and fill the missing visit facts and contact from it.")
+
+
+def _why_held(reason: str, gaps: list[str]) -> str:
+    extra = (" Also missing: " + ", ".join(gaps) + ".") if gaps else ""
+    return ("Held row (" + (reason or "needs a second check")
+            + "). Re-check with a current web source; a second check could release it and fill any missing "
+              "visit facts." + extra)
+
+
+def _why_old_source() -> str:
+    return ("Sources older than allowed: one or more cited facts were last checked more than 30 days ago. "
+            "Re-fetch the cited pages (or find a current stable page), refresh the dated source and re-cite the facts.")
+
+
+def _why_new_lead() -> str:
+    return ("New lead: a website was verified after the last answer. Check that site and fill the missing "
+            "visit facts or dated activity from it.")
+
+
 def _facebook_only(seed_row: dict, rd: dict, directory_row: dict, q) -> bool:
     official = (seed_row.get("official_url") or "").strip()
     site = (directory_row.get("website") or "").strip()
@@ -486,7 +592,8 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
                   outbox: Path, returns_dirs: list[Path] | None,
                   histories: dict[str, dict], q_module,
                   recent_days: int = 30, now: datetime | None = None,
-                  directory_rows: dict[str, dict] | None = None) -> dict:
+                  directory_rows: dict[str, dict] | None = None,
+                  probes: dict[tuple[str, str], str] | None = None) -> dict:
     """Select ordered follow-up row groups. Returns counts + ordered kind groups."""
     q = q_module
     seeds = Path(seeds)
@@ -497,6 +604,9 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
     for row in _read_csv(seeds / "source_checks.csv"):
         checks[(row.get("subject_type", ""), row.get("subject_id", ""))][row.get("fact_group", "")] = row
     directory_rows = directory_rows or {}
+    fact_hold_ids = {str(r.get("church_id") or "").strip()
+                     for r in _read_csv(seeds / "fact_holds.csv") if r.get("church_id")}
+    probes = probes if probes is not None else load_website_probes(seeds)
     notes = load_notes(seeds, returns_dirs)
     open_ids = q.queued_subjects(Path(outbox), status)
     seed_rows = {}
@@ -506,7 +616,8 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
         seed_rows[("candidate", (r.get("candidate_id") or "").strip())] = r
     index = q.load_metro_index(Path(q.METRO_SEED))
     buckets = {b: collections.defaultdict(list) for b in
-               ("visit_ready", "call_first", "old_proof", "could_not_check")}
+               ("visit_ready", "website_known", "no_website", "call_first", "held_rows",
+                "old_sources", "old_proof", "new_lead", "could_not_check")}
     counts = collections.Counter()
     seen = set()
     for rd in readiness:
@@ -525,7 +636,7 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
         if sid in open_ids:
             counts["open"] += 1
             continue
-        if not rd["in_scope"] or rd["duplicate_or_match"] or rd["reviewed_hold"]:
+        if not rd["in_scope"] or rd["duplicate_or_match"]:
             counts["out_of_scope_or_duplicate"] += 1
             continue
         if kind == "candidate" and not rd["is_new_congregation"]:
@@ -550,15 +661,27 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
         cn_verdict = any((r.get("verdict") or "") in CN_VERDICTS for r in check_map.values())
         note = notes.get(key, "")
         cn_note = bool(ANSWER_FAILURE_RE.search(note or ""))
+        could_not = cn_verdict or cn_note
         old_proof = bool(not answered or answered < cutoff) or _old_proof(check_map, cutoff)
-        if recent and not (cn_verdict or cn_note):
+        old_source = _old_proof(check_map, cutoff)
+        own_website = _own_website(seed_row, directory_row, q)
+        missing_gaps = _missing_or_stale_facts(seed_row, rd, check_map, cutoff)
+        active_known = (rd["muse_status"] == "active" and own_website and bool(missing_gaps))
+        active_no_website = rd["muse_status"] == "active" and not own_website
+        held_reason = _held_reason(seed_row, rd, fact_hold_ids)
+        new_lead = _new_lead(probes, key, answered)
+        recent_nofail = recent and not could_not
+        if recent_nofail and not (active_known or active_no_website or held_reason
+                                  or old_source or new_lead):
             counts["recent_answered_excluded"] += 1
             continue
         if not recent:
             counts["eligible_old_answer"] += 1
-        else:
+        elif could_not:
             counts["eligible_recent_could_not_check"] += 1
-        if cn_verdict or cn_note:
+        else:
+            counts["eligible_recent_new_useful"] += 1
+        if could_not:
             counts["could_not_check"] += 1
         item = {
             "subject_type": kind, "subject_id": sid, "seed": seed_row,
@@ -568,74 +691,182 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
         }
         visit = _close_to_visit_ready(rd)
         call_first = _call_first_gaps(rd) if visit is None else None
-        if visit is not None:
-            counts["visit_ready"] += 1
-            gaps = visit
-            if gaps == ["worship"] and rd["verified_active"] and rd["address_displayable"]:
-                item.update(kind="worship", gaps=gaps, why_extra=_why_visit(gaps))
-                buckets["visit_ready"]["worship"].append(item)
-            elif kind == "church":
-                item.update(kind="verify", gaps=gaps, why_extra=_why_visit(gaps))
-                buckets["visit_ready"]["verify"].append(item)
-            else:
-                item.update(kind="recheck_active", mode="missing_facts", gaps=gaps,
-                            activity_check="missing visit facts: " + "; ".join(gaps),
-                            why_extra=_why_visit(gaps))
-                buckets["visit_ready"]["recheck_active"].append(item)
-        elif call_first is not None:
-            counts["call_first"] += 1
-            gaps = call_first
-            if gaps == ["service"]:
-                item.update(kind="service", gaps=gaps, why_extra=_why_call_first(gaps))
-                buckets["call_first"]["service"].append(item)
-            elif kind == "church":
-                item.update(kind="verify", gaps=gaps, why_extra=_why_call_first(gaps))
-                buckets["call_first"]["verify"].append(item)
-            else:
-                item.update(kind="recheck_active", mode="call_first", gaps=gaps,
-                            activity_check="missing call-first facts: " + "; ".join(gaps),
-                            why_extra=_why_call_first(gaps))
-                buckets["call_first"]["recheck_active"].append(item)
-        elif old_proof:
-            counts["old_proof"] += 1
-            gaps = []
+
+        def add_active_bucket(bucket: str, why: str, gaps: list[str]) -> None:
+            item.update(gaps=gaps, why_extra=why)
             if kind == "church":
-                item.update(kind="verify", gaps=gaps, why_extra=_why_old())
-                buckets["old_proof"]["verify"].append(item)
+                item.update(kind="verify", mode="")
+                buckets[bucket]["verify"].append(item)
             elif (seed_row.get("status") or "") == "active":
-                item.update(kind="recheck_active", mode="old_proof", gaps=gaps,
-                            activity_check="old_proof", why_extra=_why_old())
-                buckets["old_proof"]["recheck_active"].append(item)
+                item.update(kind="recheck_active", mode="missing_facts",
+                            activity_check="missing visit facts: " + ("; ".join(gaps) if gaps else "refresh all visit facts"))
+                buckets[bucket]["recheck_active"].append(item)
             else:
-                item.update(kind="recheck", mode="recheck", gaps=gaps, why_extra=_why_old())
-                buckets["old_proof"]["recheck"].append(item)
+                item.update(kind="recheck", mode="recheck", activity_check="")
+                buckets[bucket]["recheck"].append(item)
+
+        def add_recheck_bucket(bucket: str, why: str, gaps: list[str]) -> None:
+            item.update(gaps=gaps, why_extra=why)
+            if kind == "church":
+                item.update(kind="verify", mode="")
+                buckets[bucket]["verify"].append(item)
+            elif (seed_row.get("status") or "") == "active":
+                item.update(kind="recheck_active", mode="old_proof", activity_check="old_proof")
+                buckets[bucket]["recheck_active"].append(item)
+            else:
+                item.update(kind="recheck", mode="recheck", activity_check="")
+                buckets[bucket]["recheck"].append(item)
+
+        assigned = False
+        if recent_nofail:
+            if active_known:
+                counts["website_known"] += 1
+                add_active_bucket("website_known", _why_website_known(missing_gaps), missing_gaps)
+                assigned = True
+            elif active_no_website:
+                counts["no_website"] += 1
+                add_active_bucket("no_website", _why_no_website(), missing_gaps)
+                assigned = True
+            elif held_reason:
+                counts["held_rows"] += 1
+                add_recheck_bucket("held_rows", _why_held(held_reason, missing_gaps), missing_gaps)
+                assigned = True
+            elif old_source:
+                counts["old_sources"] += 1
+                add_recheck_bucket("old_sources", _why_old_source(), missing_gaps)
+                assigned = True
+            elif new_lead:
+                counts["new_lead"] += 1
+                add_active_bucket("new_lead", _why_new_lead(), missing_gaps)
+                assigned = True
         else:
-            if rd["ready"]:
-                counts["already_ready_recent_retry_skipped"] += 1
-                continue
-            counts["could_not_check_retry"] += 1
-            gaps = _visit_gaps(rd) if rd["muse_status"] == "active" else _call_first_gaps(rd) or []
-            if kind == "church":
-                item.update(kind="verify", gaps=gaps, why_extra=_why_retry(note))
-                buckets["could_not_check"]["verify"].append(item)
-            elif (seed_row.get("status") or "") == "active":
-                act = "missing visit facts: " + ("; ".join(gaps) if gaps else "refresh all visit facts")
-                item.update(kind="recheck_active", mode="missing_facts", gaps=gaps,
-                            activity_check=act, why_extra=_why_retry(note))
-                buckets["could_not_check"]["recheck_active"].append(item)
+            if visit is not None:
+                counts["visit_ready"] += 1
+                gaps = visit
+                if gaps == ["worship"] and rd["verified_active"] and rd["address_displayable"]:
+                    item.update(kind="worship", gaps=gaps, why_extra=_why_visit(gaps))
+                    buckets["visit_ready"]["worship"].append(item)
+                elif kind == "church":
+                    item.update(kind="verify", gaps=gaps, why_extra=_why_visit(gaps))
+                    buckets["visit_ready"]["verify"].append(item)
+                else:
+                    item.update(kind="recheck_active", mode="missing_facts", gaps=gaps,
+                                activity_check="missing visit facts: " + "; ".join(gaps),
+                                why_extra=_why_visit(gaps))
+                    buckets["visit_ready"]["recheck_active"].append(item)
+                assigned = True
+            elif call_first is not None:
+                counts["call_first"] += 1
+                gaps = call_first
+                if gaps == ["service"]:
+                    item.update(kind="service", gaps=gaps, why_extra=_why_call_first(gaps))
+                    buckets["call_first"]["service"].append(item)
+                elif kind == "church":
+                    item.update(kind="verify", gaps=gaps, why_extra=_why_call_first(gaps))
+                    buckets["call_first"]["verify"].append(item)
+                else:
+                    item.update(kind="recheck_active", mode="call_first", gaps=gaps,
+                                activity_check="missing call-first facts: " + "; ".join(gaps),
+                                why_extra=_why_call_first(gaps))
+                    buckets["call_first"]["recheck_active"].append(item)
+                assigned = True
+            elif old_source:
+                counts["old_sources"] += 1
+                add_recheck_bucket("old_sources", _why_old_source(), missing_gaps)
+                assigned = True
+            elif old_proof:
+                counts["old_proof"] += 1
+                gaps = []
+                if kind == "church":
+                    item.update(kind="verify", gaps=gaps, why_extra=_why_old())
+                    buckets["old_proof"]["verify"].append(item)
+                elif (seed_row.get("status") or "") == "active":
+                    item.update(kind="recheck_active", mode="old_proof", gaps=gaps,
+                                activity_check="old_proof", why_extra=_why_old())
+                    buckets["old_proof"]["recheck_active"].append(item)
+                else:
+                    item.update(kind="recheck", mode="recheck", gaps=gaps, why_extra=_why_old())
+                    buckets["old_proof"]["recheck"].append(item)
+                assigned = True
             else:
-                item.update(kind="recheck", mode="recheck", gaps=gaps, why_extra=_why_retry(note))
-                buckets["could_not_check"]["recheck"].append(item)
+                if rd["ready"]:
+                    counts["already_ready_recent_retry_skipped"] += 1
+                    continue
+                counts["could_not_check_retry"] += 1
+                gaps = _visit_gaps(rd) if rd["muse_status"] == "active" else _call_first_gaps(rd) or []
+                if kind == "church":
+                    item.update(kind="verify", gaps=gaps, why_extra=_why_retry(note))
+                    buckets["could_not_check"]["verify"].append(item)
+                elif (seed_row.get("status") or "") == "active":
+                    act = "missing visit facts: " + ("; ".join(gaps) if gaps else "refresh all visit facts")
+                    item.update(kind="recheck_active", mode="missing_facts", gaps=gaps,
+                                activity_check=act, why_extra=_why_retry(note))
+                    buckets["could_not_check"]["recheck_active"].append(item)
+                else:
+                    item.update(kind="recheck", mode="recheck", gaps=gaps, why_extra=_why_retry(note))
+                    buckets["could_not_check"]["recheck"].append(item)
+                assigned = True
+        if not assigned:
+            continue
+    # Priority-ordered kind counts over all selected rows.
+    useful_by_kind = collections.Counter()
+    for bucket, by_kind in buckets.items():
+        for kind_items in by_kind.values():
+            for it in kind_items:
+                rd = it["rd"]
+                seed_row = it["seed"]
+                check_map = checks.get((it["subject_type"], it["subject_id"]), {})
+                own = _own_website(seed_row, it.get("directory_row") or {}, q)
+                missing = _missing_or_stale_facts(seed_row, rd, check_map, cutoff)
+                if own and missing:
+                    useful_by_kind["website_known_missing_or_stale"] += 1
+                elif rd["muse_status"] == "active" and not own:
+                    useful_by_kind["no_website_known"] += 1
+                elif _held_reason(seed_row, rd, fact_hold_ids):
+                    useful_by_kind["held_rows"] += 1
+                elif _old_proof(check_map, cutoff):
+                    useful_by_kind["old_sources"] += 1
+                else:
+                    useful_by_kind["retry_or_other"] += 1
+    useful_by_flag = collections.Counter()
+    for bucket, by_kind in buckets.items():
+        for kind_items in by_kind.values():
+            for it in kind_items:
+                rd = it["rd"]
+                seed_row = it["seed"]
+                check_map = checks.get((it["subject_type"], it["subject_id"]), {})
+                own = _own_website(seed_row, it.get("directory_row") or {}, q)
+                missing = _missing_or_stale_facts(seed_row, rd, check_map, cutoff)
+                if own and missing:
+                    useful_by_flag["website_known_missing_or_stale"] += 1
+                if rd["muse_status"] == "active" and not own:
+                    useful_by_flag["no_website_known"] += 1
+                if _held_reason(seed_row, rd, fact_hold_ids):
+                    useful_by_flag["held_rows"] += 1
+                if _old_proof(check_map, cutoff):
+                    useful_by_flag["old_sources"] += 1
+                if _new_lead(probes, (it["subject_type"], it["subject_id"]),
+                             answer_date(seed_row, status)):
+                    useful_by_flag["new_lead"] += 1
+    counts["useful_selected"] = sum(useful_by_kind.values())
     return {"buckets": buckets, "counts": dict(counts), "cutoff": cutoff,
-            "open_ids": sorted(open_ids)}
+            "open_ids": sorted(open_ids), "useful_by_kind": dict(useful_by_kind),
+            "useful_by_flag": dict(useful_by_flag)}
 
 
 BUCKET_LABELS = {
     "visit_ready": "visit-ready gaps",
+    "website_known": "known-website missing or stale facts",
+    "no_website": "no-website active records",
     "call_first": "call-first gaps",
+    "held_rows": "held rows a second check could release",
+    "old_sources": "sources older than allowed",
     "old_proof": "old-proof rechecks",
+    "new_lead": "new-lead rechecks",
     "could_not_check": "could-not-check retries",
 }
+BUCKET_ORDER = ("visit_ready", "website_known", "no_website", "call_first", "held_rows",
+                "old_sources", "old_proof", "new_lead", "could_not_check")
 MODE_LABELS = {
     "activity": "status quote repair",
     "missing_facts": "missing visit facts",
@@ -679,7 +910,7 @@ def _order_key(item: dict) -> tuple:
 def plan_packages(plan: dict, q) -> list[dict]:
     """Turn selected rows into ordered package specifications (no files yet)."""
     specs = []
-    for bucket in ("visit_ready", "call_first", "old_proof", "could_not_check"):
+    for bucket in BUCKET_ORDER:
         by_kind = plan["buckets"][bucket]
         for kind in ("verify", "worship", "service", "recheck_active", "recheck"):
             items = sorted(by_kind.get(kind, []), key=_order_key)
@@ -733,8 +964,13 @@ def _append_web_only(pkg: Path) -> None:
 def _verify_note(bucket: str) -> str:
     return {
         "visit_ready": "Follow-up web queue: active directory records closest to visit ready. Confirm identity/status with a dated source and fill the missing visit-ready facts; web-only.",
+        "website_known": "Follow-up web queue: active records with a known website and missing or stale service times, address or language. Fill those facts from the church's own site or its denomination's page; web-only.",
+        "no_website": "Follow-up web queue: active records with no known website. Find the congregation's own site or its denomination's page and fill the missing visit facts and contact; web-only.",
         "call_first": "Follow-up web queue: unresolved directory records close to the Call or check the website before visiting group. Fill the missing own-site visit facts; web-only.",
+        "held_rows": "Follow-up web queue: held rows a second web check could release. Re-check with section A and current sources; release the hold reason only if the sources support it; web-only.",
+        "old_sources": "Follow-up web queue: sources older than allowed. Re-fetch the cited pages or find a current stable page, refresh the dated source and re-cite the facts; web-only.",
         "old_proof": "Follow-up web queue: old proof. Re-check the dated status and refresh the cited facts from the church's own site or its denomination's page; web-only.",
+        "new_lead": "Follow-up web queue: rows with a new website lead verified after the last answer. Check that site and fill the missing visit facts or dated activity from it; web-only.",
         "could_not_check": "Follow-up web queue: previous answer could not check this record. Retry web-only with section A and cite the facts you can source.",
     }[bucket]
 
@@ -867,6 +1103,12 @@ def _build_recheck_spec(spec: dict, q, d) -> dict:
         if spec["bucket"] == "old_proof":
             extra.append("These unresolved congregations were last checked over 30 days ago. Re-check their dated "
                          "activity and facts with the full section A search and deliver one row per candidate_ref.")
+        elif spec["bucket"] == "old_sources":
+            extra.append("One or more cited facts for these rows were last checked over 30 days ago. Re-fetch the "
+                         "cited pages, refresh the dated sources and deliver one row per candidate_ref.")
+        elif spec["bucket"] == "held_rows":
+            extra.append("These rows are held (notes conflict or old proof). A second web check could release "
+                         "the hold when current sources settle it; deliver one row per candidate_ref.")
         elif spec["bucket"] == "could_not_check":
             extra.append("The previous answer could not check this congregation's site or page. Retry web-only "
                          "with the full section A search and deliver one row per candidate_ref.")
@@ -899,7 +1141,8 @@ def run_followup(args, q_module) -> dict:
         directory_rows = {str(r.get("church_id")): r for r in q.read_churches(db_path)}
     returns_dirs = [Path(p) for p in args.returns_dir] if getattr(args, "returns_dir", None) else None
     plan = plan_followup(seeds, readiness, status, Path(q.OUTBOX), returns_dirs, {},
-                         q, recent_days=args.recent_days, directory_rows=directory_rows)
+                         q, recent_days=args.recent_days, directory_rows=directory_rows,
+                         probes=load_website_probes(seeds))
     specs = plan_packages(plan, q)
     planned = len(specs)
     max_packages = getattr(args, "max_packages", 0) or 0
@@ -913,6 +1156,9 @@ def run_followup(args, q_module) -> dict:
         "planned_rows": sum(len(s["items"]) for s in specs),
         "planned_by_kind": dict(collections.Counter(s["kind"] for s in specs)),
         "planned_by_bucket": dict(collections.Counter(s["bucket"] for s in specs)),
+        "useful_by_kind": plan["useful_by_kind"],
+        "useful_by_flag": plan["useful_by_flag"],
+        "useful_selected": plan["counts"].get("useful_selected", 0),
         "selection": plan["counts"],
         "cutoff": plan["cutoff"],
     }

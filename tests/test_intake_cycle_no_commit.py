@@ -43,6 +43,9 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
         f'ORDER_LOG="{order_log}"\n'
         'if [[ ${1:-} == "-" ]]; then cat >/dev/null; exit 0; fi\n'
         'case "$*" in\n'
+        "  *intake_counts.py*web-queue*)\n"
+        '    printf "web_packages=%s\\nweb_queued=0\\nweb_started=0\\n" "${WEB_QUEUE_COUNT:-0}"\n'
+        "    exit 0 ;;\n"
         "  *intake_counts.py*status*)\n"
         "    printf 'packages=0\\ningested=0\\nopen=0\\n'\n"
         "    exit 0 ;;\n"
@@ -300,3 +303,42 @@ def test_r2_upload_warns_when_result_omits_bytes(tmp_path):
     log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
     assert "r2_inputs: WARNING: upload size unavailable (result did not report bytes)" in log
     assert not re.search(r"r2_inputs: upload size [0-9]+ bytes", log)
+
+
+def test_cycle_logs_low_web_queue_in_summary_and_intake_log(tmp_path):
+    repo, pgbin, _ = _stage_repo(tmp_path, seeds=True)
+    proc = _run_cycle(tmp_path, repo, pgbin, env_extra={"WEB_QUEUE_COUNT": "0"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "topup: WARNING: web queue 0 package(s) < 40" in log
+    assert "done: pulled=0 ingested=0 open=0 approved=0 written=0 publish-secret-missing;web-queue-0-low" in log
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[-1] == "publish-secret-missing;web-queue-0-low"
+
+    repo2, pgbin2, _ = _stage_repo(tmp_path / "ok", seeds=True)
+    proc2 = _run_cycle(tmp_path / "ok", repo2, pgbin2, env_extra={"WEB_QUEUE_COUNT": "40"})
+    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+    log2 = (tmp_path / "ok" / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "topup: web queue 40 package(s) >= 40" in log2
+    assert "web-queue-" not in (tmp_path / "ok" / "private" / "intake_log.csv").read_text(encoding="utf-8")
+
+
+def test_intake_counts_web_queue_counts_only_open_web_packages(tmp_path):
+    status = tmp_path / "status.csv"
+    write = status.write_text
+    write(
+        "wp_id,title,state\n"
+        "WP-1,web open,queued\n"
+        "WP-2,web started,started\n"
+        "WP-3,Facebook second pass: open,queued\n"
+        "WP-4,web done,ingested\n"
+        "WP-5,Facebook second pass: done,ingested\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [str(_ROOT / "muse_handoff" / "mac" / "intake_counts.py"), "web-queue", str(status)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "web_packages=2" in proc.stdout
+    assert "web_queued=1" in proc.stdout and "web_started=1" in proc.stdout

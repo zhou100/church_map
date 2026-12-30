@@ -826,6 +826,23 @@ if [[ -x $REPO/muse_handoff/topup_queue.sh ]]; then
 else
     log "topup: muse_handoff/topup_queue.sh is not present; skipped"
 fi
+# The web lane has its own early warning: a low web queue should be visible in
+# the counts summary note before Muse runs out of web work. Facebook packages
+# do not count toward this threshold.
+topup_web_note=""
+web_queue_line="$("$PY" "$COUNTS" web-queue "$STATUS_CSV" 2>>"$LOG" || true)"
+web_packages=$(get_count "$web_queue_line" web_packages)
+web_threshold="${CHURCHMAP_WEB_QUEUE_BELOW:-40}"
+if [[ $web_packages =~ ^[0-9]+$ ]]; then
+    if (( web_packages < web_threshold )); then
+        log "topup: WARNING: web queue ${web_packages} package(s) < $web_threshold"
+        topup_web_note=";web-queue-${web_packages}-low"
+    else
+        log "topup: web queue ${web_packages} package(s) >= $web_threshold"
+    fi
+else
+    log "topup: web queue count unavailable"
+fi
 
 # --- 7. push new work and status back to the Drive remote ------------------
 if [[ -n $RCLONE_REMOTE ]]; then
@@ -843,6 +860,7 @@ fi
 # The cycle does not commit or push: generated seeds are gitignored (the store
 # holds the authoritative manifest generation), the counts summary lives in
 # $SUMMARY, and main's branch protection rejects direct pushes.
-write_summary "ok" "$pulled" "$ingested" "${open_work:-0}" "$approved" "$written" "${publish_note:-ok}"
-log "done: pulled=$pulled ingested=$ingested open=${open_work:-0} approved=$approved written=$written ${publish_note:-}"
+final_note="${publish_note:-ok}${topup_web_note}"
+write_summary "ok" "$pulled" "$ingested" "${open_work:-0}" "$approved" "$written" "$final_note"
+log "done: pulled=$pulled ingested=$ingested open=${open_work:-0} approved=$approved written=$written $final_note"
 exit 0

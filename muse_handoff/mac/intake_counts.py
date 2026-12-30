@@ -6,6 +6,7 @@ credentials. This helper emits only integer/status counts consumed by
 ``muse_handoff/intake_cycle.sh``.
 
     intake_counts.py status <muse_handoff/outbox/status.csv>
+    intake_counts.py web-queue <muse_handoff/outbox/status.csv>
     intake_counts.py sections <publish-run-dir>
     intake_counts.py verify-approval <publish-run-dir>
 
@@ -50,6 +51,18 @@ def status(path: Path) -> int:
     for state in ALL_STATES:
         print(f"{state}={counts[state]}")
     print(f"open={sum(counts[state] for state in OPEN_STATES)}")
+    return 0
+
+
+def web_queue(path: Path) -> int:
+    """Count open web-lane packages (everything except Facebook second pass)."""
+    rows = _rows(path)
+    open_rows = [row for row in rows
+                 if row.get("state", "") in OPEN_STATES
+                 and "Facebook second pass" not in (row.get("title") or "")]
+    print(f"web_packages={len(open_rows)}")
+    print(f"web_queued={sum(1 for row in open_rows if row.get('state') == 'queued')}")
+    print(f"web_started={sum(1 for row in open_rows if row.get('state') == 'started')}")
     return 0
 
 
@@ -149,6 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("status")
     p.add_argument("path", type=Path)
     p.set_defaults(fn=lambda a: status(a.path))
+    p = sub.add_parser("web-queue")
+    p.add_argument("path", type=Path)
+    p.set_defaults(fn=lambda a: web_queue(a.path))
     p = sub.add_parser("sections")
     p.add_argument("run_dir", type=Path)
     p.set_defaults(fn=lambda a: sections(a.run_dir))
