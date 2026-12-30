@@ -258,6 +258,83 @@ RESULT_COLS = [
     "notes_conflict", "website_live_verified", "last_pass", "source_file",
 ]
 
+# Fact groups and their proof/value columns. A later answer that leaves a group
+# blank or unclear must not erase the stored group: carry it, with its source
+# URL, excerpt and re-check date, from the previous return for the same subject.
+CARRY_GROUPS = ("status", "address", "phone", "service", "kids", "website")
+GROUP_VALUE_COLUMNS = {
+    "status": ("status",),
+    "address": ("street_address",),
+    "phone": ("phone",),
+    "service": ("service_times_verbatim", "service_languages"),
+    "kids": ("kids_program_verbatim",),
+    "website": ("official_url",),
+}
+GROUP_COLUMNS = {
+    "status": ("status", "status_source_url", "status_source_type", "status_excerpt",
+               "facebook_page_url", "fb_page_evidence", "fb_last_post_date"),
+    "address": ("street_address", "city", "state", "zip", "address_source_url",
+                "address_source_type", "address_excerpt", "address_is_worship_location",
+                "meets_in_building_of", "pin_check", "source_url", "excerpt"),
+    "phone": ("phone", "phone_source_url", "phone_source_type", "phone_excerpt"),
+    "service": ("service_times_verbatim", "service_languages", "service_source_url",
+                "service_source_type", "service_excerpt"),
+    "kids": ("kids_program_verbatim", "kids_source_url", "kids_source_type", "kids_excerpt"),
+    "website": ("official_url", "url_evidence"),
+}
+
+
+def _truthy_text(value: object) -> bool:
+    return str(value or "").strip().lower() in {"true", "1", "yes", "t"}
+
+
+def _carry_blocked(raw: dict) -> bool:
+    """True when the new answer is a real closure/hidden/hold result, not a blank."""
+    status = (raw.get("status") or "").strip().lower()
+    if status in {"closed", "merged", "moved", "out_of_scope", "not_a_congregation", "duplicate"}:
+        return True
+    if _truthy_text(raw.get("call_first_note_blocked")) or _truthy_text(raw.get("call_first_pre2023_stale")):
+        return True
+    return notes_have_conflict(raw.get("notes") or "")
+
+
+def _group_missing(raw: dict, group: str) -> bool:
+    if group == "status":
+        status = (raw.get("status") or "").strip().lower()
+        if not status:
+            return True
+        if status in {"active", "unresolved"}:
+            return not (raw.get("status_source_url") or "").strip()
+        return False
+    return not any((raw.get(col) or "").strip() for col in GROUP_VALUE_COLUMNS[group])
+
+
+def _carry_missing_groups(raw: dict, previous: dict | None) -> tuple[dict, list[str]]:
+    """Carry stored fact groups whose value/proof is missing from the new answer.
+
+    Values come from the previous return row together with their source URL,
+    source type and excerpt (the re-check builder later attaches the old
+    verdict/date from the file that produced them). A real closure, hidden
+    scope, conflict note or hold flag blocks the carry so those cases stay held.
+    """
+    if not previous or _carry_blocked(raw):
+        return raw, []
+    raw = dict(raw)
+    carried = []
+    for group in CARRY_GROUPS:
+        if not _group_missing(raw, group):
+            continue
+        if not any((previous.get(col) or "").strip() for col in GROUP_VALUE_COLUMNS[group]):
+            continue
+        for col in GROUP_COLUMNS[group]:
+            if col in previous:
+                raw[col] = previous.get(col, "")
+        carried.append(group)
+    if len(carried) == len(CARRY_GROUPS) and previous.get("checked_at"):
+        raw["checked_at"] = previous["checked_at"]
+    return raw, carried
+
+
 # Candidate files in override order; task E rebuilds A/B rows under the same ref.
 CANDIDATE_FILES = [("new_candidates_A.csv", "A"), ("new_candidates_B.csv", "B"),
                    ("new_candidates_CN.csv", "CN"), ("new_candidates_C.csv", "C"),
@@ -969,14 +1046,17 @@ def raw_fingerprints(raw: dict, groups) -> dict[str, str]:
     return {g: fact_fingerprint(raw, g) for g in groups}
 
 
-def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {}), used: dict | None = None
+def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {}), used: dict | None = None,
+                  carried_files: dict[tuple[str, str, str], str] | None = None
                   ) -> tuple[dict[str, str], dict[tuple[str, str], str]]:
     """Returns ({church_id: source file}, {(church_id, group): fact fingerprint})."""
     used = {} if used is None else used
+    carried_files = {} if carried_files is None else carried_files
     pilot_passes = pilot_pass_map()
     live_receipts = load_call_first_receipts(RET / "recheck" / RECEIPT_FILENAME)
     probes = load_website_probes()
     current: dict[str, dict] = {}
+    source_of_group: dict[tuple[str, str], str] = {}
     fps: dict[tuple[str, str], str] = {}
     for fname, label in RESULT_FILES + package_files("results"):
         rows = read(fname)
@@ -987,15 +1067,26 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
             if raw["church_id"] in PUBLISHED_MUSE_IN_MANIFESTS:
                 continue
             raw = apply_overlays(raw, "church", raw["church_id"], overlays, used)
+            cid = raw["church_id"]
+            previous = current.get(cid)
+            raw, carried = _carry_missing_groups(raw, previous)
+            for group in carried:
+                old_file = source_of_group.get((cid, group), previous.get("source_file", ""))
+                if old_file:
+                    carried_files[("church", cid, group)] = old_file
+                    source_of_group[(cid, group)] = old_file
+            for group in CARRY_GROUPS:
+                if group not in carried and group in GROUPS:
+                    source_of_group[(cid, group)] = fname
             for g, fp in raw_fingerprints(raw, GROUPS).items():
-                fps[(raw["church_id"], g)] = fp
+                fps[(cid, g)] = fp
             r = sanitize(dict(raw), fname, bulk)
-            r["last_pass"] = label or pilot_passes.get(r["church_id"], "A")
+            r["last_pass"] = label or pilot_passes.get(cid, "A")
             r["source_file"] = fname
-            r["batch"] = batch_of.get(r["church_id"], "")
-            r.update(call_first_live_flags("church", r["church_id"], r, live_receipts))
+            r["batch"] = batch_of.get(cid, "")
+            r.update(call_first_live_flags("church", cid, r, live_receipts))
             r["website_live_verified"] = website_probe_verified("church", r, "church_id", "current_name", probes)
-            current[r["church_id"]] = r
+            current[cid] = r
     out = sorted(current.values(), key=lambda r: int(r["church_id"]))
     write("muse_results.csv", RESULT_COLS, out)
     return {r["church_id"]: r["source_file"] for r in out}, fps
@@ -1022,12 +1113,15 @@ def drop_stale_facts(raw: dict, cid: str) -> dict:
     return raw
 
 
-def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None = None
+def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None = None,
+                     carried_files: dict[tuple[str, str, str], str] | None = None
                      ) -> tuple[dict[str, str], dict[tuple[str, str], str]]:
     used = {} if used is None else used
+    carried_files = {} if carried_files is None else carried_files
     live_receipts = load_call_first_receipts(RET / "recheck" / RECEIPT_FILENAME)
     probes = load_website_probes()
     current: dict[str, dict] = {}
+    source_of_group: dict[tuple[str, str], str] = {}
     fps: dict[tuple[str, str], str] = {}
     for fname, task in CANDIDATE_FILES + package_files("new_candidates"):
         rows = read(fname)
@@ -1044,6 +1138,19 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                     for col in CANDIDATE_IDENTITY_COLS:
                         if not (r.get(col) or "").strip() and (previous.get(col) or "").strip():
                             r[col] = previous[col]
+                    r, carried = _carry_missing_groups(r, previous)
+                    for group in carried:
+                        old_file = source_of_group.get((cid, group), previous.get("source_file", ""))
+                        if old_file:
+                            carried_files[("candidate", cid, group)] = old_file
+                            source_of_group[(cid, group)] = old_file
+                    for group in CARRY_GROUPS:
+                        if group not in carried and group in GROUPS:
+                            source_of_group[(cid, group)] = fname
+                else:
+                    for group in CARRY_GROUPS:
+                        if group in GROUPS and not _group_missing(r, group):
+                            source_of_group[(cid, group)] = fname
                 for g, fp in raw_fingerprints(r, GROUPS).items():
                     fps[(cid, g)] = fp
                 r = {**r, "candidate_id": cid, "task": r.get("task") or task, "format": "v3"}
@@ -1126,7 +1233,8 @@ def carry_over(verdict: str, http_status: str, checked_at: str, key: tuple[str, 
 
 
 def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str],
-                        fps: dict[tuple[str, str], str], used: dict | None = None) -> None:
+                        fps: dict[tuple[str, str], str], used: dict | None = None,
+                        carried_files: dict[tuple[str, str, str], str] | None = None) -> None:
     """Attach re-check verdicts to the facts they were made for.
 
     A verdict counts only if its fact fingerprint equals the fingerprint of the row
@@ -1134,16 +1242,29 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
     correction made after the check must be re-checked, not inherit "verified".
     """
     rows, missing, stale, carried_n = [], set(), 0, 0
+    carried_files = carried_files or {}
+    seen_carried = set()
+    previous_checks = {}
+    previous_path = SEEDS / "source_checks.csv"
+    if previous_path.exists():
+        try:
+            with previous_path.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    previous_checks[(r["subject_type"], r["subject_id"], r["fact_group"])] = r
+        except (OSError, KeyError):
+            previous_checks = {}
     for subject_type, files in (("church", church_files), ("candidate", cand_files)):
-        by_file: dict[str, list[str]] = {}
-        for sid, fname in files.items():
-            by_file.setdefault(fname, []).append(sid)
-        for fname, sids in by_file.items():
+        by_file: dict[str, dict[str, set[str]]] = {}
+        for sid, new_fname in files.items():
+            for group in GROUPS:
+                fname = carried_files.get((subject_type, sid, group), new_fname)
+                by_file.setdefault(fname, {}).setdefault(sid, set()).add(group)
+        for fname, wanted_groups in by_file.items():
             path = RET / "recheck" / f"{Path(fname).stem}.csv"
             if not path.exists():
                 missing.add(fname)
                 continue
-            wanted = set(sids)
+            wanted = set(wanted_groups)
             history = load_history(Path(fname).stem)
             with path.open(encoding="utf-8") as f:
                 for r in csv.DictReader(f):
@@ -1153,6 +1274,8 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                     if key not in wanted:
                         continue
                     group = "address" if r["group"] == "candidate" else r["group"]
+                    if group not in wanted_groups.get(key, set()):
+                        continue
                     if (subject_type, key, group) in (used or {}):
                         continue  # this fact now comes from an S/W answer, checked below
                     current_fp = fps.get((key, group))
@@ -1169,6 +1292,21 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                                  "verdict": verdict, "http_status": r["http_status"],
                                  "match_mode": r["match_mode"], "checked_at": checked_at,
                                  "carried_over": "true" if carried else "false"})
+                    if (subject_type, key, group) in carried_files:
+                        seen_carried.add((subject_type, key, group))
+    # If a carried group's old re-check file is unavailable (or its proof came
+    # from an earlier overlay), keep the previous verified verdict and date.
+    for key, old_file in sorted(carried_files.items()):
+        if key in seen_carried or key in (used or {}):
+            continue
+        subject_type, sid, group = key
+        previous = previous_checks.get(key)
+        if not previous or fps.get((sid, group)) is None:
+            continue
+        rows.append({"subject_type": subject_type, "subject_id": sid, "fact_group": group,
+                     "verdict": previous.get("verdict", ""), "http_status": previous.get("http_status", ""),
+                     "match_mode": previous.get("match_mode", ""), "checked_at": previous.get("checked_at", ""),
+                     "carried_over": previous.get("carried_over", "false")})
     # Facts owned by an S/W answer: verdict from that file's own check, bound to the answer.
     overlay_checks: dict[str, dict] = {}
     for (subject_type, sid, group), (fname, check_group, o) in sorted((used or {}).items()):
@@ -1430,9 +1568,10 @@ def build_all() -> None:
     check_intake_inputs()
     batch_of = build_manifest()
     overlays, used = load_overlays(), {}
-    church_files, church_fps = build_results(batch_of, overlays, used)
-    cand_files, cand_fps = build_candidates(overlays, used)
-    build_source_checks(church_files, cand_files, {**church_fps, **cand_fps}, used)
+    carried_files: dict[tuple[str, str, str], str] = {}
+    church_files, church_fps = build_results(batch_of, overlays, used, carried_files)
+    cand_files, cand_fps = build_candidates(overlays, used, carried_files)
+    build_source_checks(church_files, cand_files, {**church_fps, **cand_fps}, used, carried_files)
     if used:
         n_s = sum(1 for k in used if k[2] == "service")
         print(f"  overlays applied: {n_s} service answers (S), "

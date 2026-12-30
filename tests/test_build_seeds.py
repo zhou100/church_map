@@ -874,3 +874,154 @@ def test_a_guard_stop_publishes_no_store_generation(tmp_path, monkeypatch):
     assert (store / "muse_manifest.csv").read_text(encoding="utf-8") == "church_id\nold\n"
     assert not (store / ".generations").exists() and not (store / ".current").exists()
     assert bs.STAGED is None
+
+
+# --- Missing/unclear new answer keeps the stored fact, proof and date per field ----
+
+CARRY_RESULT_COLS = [
+    "church_id", "status", "status_source_url", "status_source_type", "status_excerpt",
+    "street_address", "city", "state", "zip", "address_source_url", "address_source_type",
+    "address_excerpt", "address_is_worship_location", "phone", "phone_source_url",
+    "phone_source_type", "phone_excerpt", "service_times_verbatim", "service_languages",
+    "service_source_url", "service_source_type", "service_excerpt", "kids_program_verbatim",
+    "kids_source_url", "kids_source_type", "kids_excerpt", "official_url", "url_evidence",
+    "call_first_note_blocked", "call_first_pre2023_stale", "checked_at", "notes",
+]
+CARRY_ROW = {
+    "church_id": "1", "status": "active", "status_source_url": "https://one.example/events",
+    "status_source_type": "own_site", "status_excerpt": "Sunday, November 1, 2026 worship",
+    "street_address": "100 Main St", "city": "San Mateo", "state": "CA", "zip": "94401",
+    "address_source_url": "https://one.example/contact", "address_source_type": "own_site",
+    "address_excerpt": "100 Main St, San Mateo", "address_is_worship_location": "yes",
+    "phone": "(650) 555-0100", "phone_source_url": "https://one.example/contact",
+    "phone_source_type": "own_site", "phone_excerpt": "Call (650) 555-0100",
+    "service_times_verbatim": "Sunday 10:00 am", "service_languages": "English",
+    "service_source_url": "https://one.example/visit", "service_source_type": "own_site",
+    "service_excerpt": "Sunday 10:00 am worship",
+    "kids_program_verbatim": "Sunday nursery", "kids_source_url": "https://one.example/kids",
+    "kids_source_type": "own_site", "kids_excerpt": "Sunday nursery for children",
+    "official_url": "https://one.example", "url_evidence": "address_matches",
+    "checked_at": "2026-10-20T00:00:00Z", "notes": "",
+}
+
+
+def _carry_env(tmp_path, monkeypatch):
+    ret, seeds = tmp_path / "returns", tmp_path / "seeds"
+    (ret / "recheck").mkdir(parents=True)
+    seeds.mkdir()
+    for name, val in (("RET", ret), ("SEEDS", seeds), ("EXPORTS", tmp_path / "exports")):
+        monkeypatch.setattr(bs, name, val)
+    return ret, seeds
+
+
+def _write_check(ret, source, checks):
+    _write(ret / "recheck" / source,
+           ["row_key", "group", "verdict", "http_status", "match_mode", "checked_at", "fact_fingerprint"],
+           checks)
+
+
+def test_missing_fact_groups_keep_old_value_proof_and_date(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [CARRY_ROW])
+    _write_check(ret, "results_WP1000.csv", [
+        {"row_key": "1", "group": g, "verdict": "verified", "http_status": "200", "match_mode": "exact",
+         "checked_at": "2026-10-20T00:00:00Z", "fact_fingerprint": bs.fact_fingerprint(CARRY_ROW, g)}
+        for g in ("status", "address", "phone", "service", "kids")
+    ])
+    # Later answer is unresolved and omits every fact group.
+    later = {c: "" for c in CARRY_RESULT_COLS}
+    later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z"})
+    _write(ret / "results_WP1001.csv", CARRY_RESULT_COLS, [later])
+    carried = {}
+    files, fps = bs.build_results({"1": "WP1000"}, carried_files=carried)
+    bs.build_source_checks(files, {}, fps, carried_files=carried)
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["status"] == "active" and row["street_address"] == "100 Main St"
+    assert row["address_source_url"] == "https://one.example/contact"
+    assert fps[("1", "address")] == bs.fact_fingerprint(CARRY_ROW, "address")
+    assert row["phone"] == "(650) 555-0100" and row["official_url"] == "https://one.example"
+    assert row["checked_at"] == "2026-10-20T00:00:00Z"  # whole row carried
+    checks = {(r["fact_group"]): r for r in csv.DictReader((seeds / "source_checks.csv").open(encoding="utf-8"))}
+    assert {g for g in ("status", "address", "phone", "service", "kids")} <= set(checks)
+    assert checks["address"]["verdict"] == "verified" and checks["address"]["checked_at"] == "2026-10-20T00:00:00Z"
+
+
+def test_good_fields_from_same_row_still_replace_and_are_rechecked(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    old = dict(CARRY_ROW)
+    _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
+    _write_check(ret, "results_WP1000.csv", [
+        {"row_key": "1", "group": g, "verdict": "verified", "http_status": "200", "match_mode": "exact",
+         "checked_at": "2026-10-20T00:00:00Z", "fact_fingerprint": bs.fact_fingerprint(old, g)}
+        for g in ("status", "address", "service")
+    ])
+    new = {c: "" for c in CARRY_RESULT_COLS}
+    new.update({"church_id": "1", "status": "active", "status_source_url": "https://one.example/events",
+                "status_source_type": "own_site", "status_excerpt": "Sunday, November 1, 2026 worship",
+                "service_times_verbatim": "Sunday 9:00 am", "service_languages": "Spanish",
+                "service_source_url": "https://one.example/visit", "service_source_type": "own_site",
+                "service_excerpt": "Sunday 9:00 am Spanish worship", "checked_at": "2026-12-01T00:00:00Z"})
+    _write(ret / "results_WP1001.csv", CARRY_RESULT_COLS, [new])
+    _write_check(ret, "results_WP1001.csv", [
+        {"row_key": "1", "group": "service", "verdict": "verified", "http_status": "200", "match_mode": "exact",
+         "checked_at": "2026-12-01T00:00:00Z", "fact_fingerprint": bs.fact_fingerprint(new, "service")}
+    ])
+    carried = {}
+    files, fps = bs.build_results({"1": "WP1000"}, carried_files=carried)
+    bs.build_source_checks(files, {}, fps, carried_files=carried)
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["street_address"] == "100 Main St"       # missing address carried
+    assert row["service_times_verbatim"] == "Sunday 9:00 am"  # good new field goes through
+    assert row["service_languages"] == "Spanish"
+    checks = {r["fact_group"]: r for r in csv.DictReader((seeds / "source_checks.csv").open(encoding="utf-8"))}
+    assert checks["address"]["checked_at"] == "2026-10-20T00:00:00Z"
+    assert checks["service"]["checked_at"] == "2026-12-01T00:00:00Z"
+
+
+@pytest.mark.parametrize("patch", [
+    {"status": "closed"},
+    {"notes": "Conflict: moved to another congregation"},
+    {"call_first_note_blocked": "true"},
+    {"call_first_pre2023_stale": "true"},
+])
+def test_true_closed_hidden_and_hold_answers_do_not_carry(tmp_path, monkeypatch, patch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [CARRY_ROW])
+    later = {c: "" for c in CARRY_RESULT_COLS}
+    later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z", **patch})
+    _write(ret / "results_WP1001.csv", CARRY_RESULT_COLS, [later])
+    bs.build_results({"1": "A"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["status"] != "active"
+    assert row["street_address"] == "" and row["phone"] == ""
+
+
+def test_candidate_missing_address_carries_stored_group(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    cols = ["candidate_ref", "task", "candidate_name", "city", "state", "zip", "status",
+            "status_source_url", "status_source_type", "status_excerpt", "street_address",
+            "address_source_url", "address_source_type", "address_excerpt",
+            "address_is_worship_location", "phone", "phone_source_url", "phone_source_type",
+            "phone_excerpt", "checked_at", "notes"]
+    first = {"candidate_ref": "WP1000-001", "task": "WP1000", "candidate_name": "Grace Church",
+             "city": "Sacramento", "state": "CA", "zip": "95814", "status": "active",
+             "status_source_url": "https://grace.example/events", "status_source_type": "own_site",
+             "status_excerpt": "Sunday, November 1, 2026 worship", "street_address": "10 Main St",
+             "address_source_url": "https://grace.example/contact", "address_source_type": "own_site",
+             "address_excerpt": "10 Main St, Sacramento", "address_is_worship_location": "yes",
+             "phone": "(916) 555-0100", "phone_source_url": "https://grace.example/contact",
+             "phone_source_type": "own_site", "phone_excerpt": "Call (916) 555-0100",
+             "checked_at": "2026-10-20T00:00:00Z", "notes": ""}
+    _write(ret / "new_candidates_WP1000.csv", cols, [first])
+    _write_check(ret, "new_candidates_WP1000.csv", [
+        {"row_key": "WP1000-001", "group": "candidate", "verdict": "verified", "http_status": "200",
+         "match_mode": "exact", "checked_at": "2026-10-20T00:00:00Z",
+         "fact_fingerprint": bs.fact_fingerprint(first, "address")}
+    ])
+    second = {**{c: "" for c in cols}, "candidate_ref": "WP1000-001", "task": "WP1001",
+              "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z"}
+    _write(ret / "new_candidates_WP1001.csv", cols, [second])
+    bs.build_candidates()
+    row = list(csv.DictReader((seeds / "muse_candidates.csv").open(encoding="utf-8")))[0]
+    assert row["street_address"] == "10 Main St" and row["address_source_url"] == "https://grace.example/contact"
+    assert row["phone"] == "(916) 555-0100"
