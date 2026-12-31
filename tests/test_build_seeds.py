@@ -1060,3 +1060,95 @@ def test_carried_groups_keep_their_own_old_date_when_row_has_a_new_field(tmp_pat
     assert row["website_checked_at"] == "2026-10-20T00:00:00Z"
     assert row["phone_checked_at"] == "2026-12-01T00:00:00Z"
     assert row["kids_checked_at"] == ""
+
+
+def test_carried_holds_survive_benign_followup_notes_and_third_pass(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    raw_cols = [c for c in CARRY_RESULT_COLS if c not in ("call_first_note_blocked", "call_first_pre2023_stale")]
+    r1 = {**CARRY_ROW, "church_id": "1", "notes": "Conflict: different church at this address"}
+    r2 = {**CARRY_ROW, "church_id": "2", "notes": "Last post 2021"}
+    r3 = {**CARRY_ROW, "church_id": "3", "phone": "(650) 555-0100",
+          "notes": "Pastor's personal cell — personal number withheld"}
+    _write(ret / "results_WP1000.csv", raw_cols, [r1, r2, r3])
+    # Pass 2 has benign non-empty notes (standard for unresolved rows) and leaves facts blank;
+    # church 3 supplies a fresh office phone while carrying address.
+    p2 = [
+        {**{c: "" for c in raw_cols}, "church_id": "1", "status": "unresolved",
+         "checked_at": "2026-12-01T00:00:00Z", "notes": "activity checked: website=failed"},
+        {**{c: "" for c in raw_cols}, "church_id": "2", "status": "unresolved",
+         "checked_at": "2026-12-01T00:00:00Z", "notes": "activity checked: website=failed"},
+        {**{c: "" for c in raw_cols}, "church_id": "3", "status": "unresolved",
+         "phone": "(650) 555-0199", "phone_source_url": "https://one.example/contact",
+         "phone_source_type": "own_site", "phone_excerpt": "Office: (650) 555-0199",
+         "checked_at": "2026-12-01T00:00:00Z", "notes": ""},
+    ]
+    _write(ret / "results_WP1001.csv", raw_cols, p2)
+    p3 = [
+        {**{c: "" for c in raw_cols}, "church_id": cid, "status": "unresolved",
+         "checked_at": "2026-12-15T00:00:00Z", "notes": ""}
+        for cid in ("1", "2")
+    ]
+    _write(ret / "results_WP1002.csv", raw_cols, p3)
+    bs.build_results({"1": "WP1000", "2": "WP1000", "3": "WP1000"})
+    rows = {r["church_id"]: r for r in csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8"))}
+    assert rows["1"]["notes_conflict"] == "true" and rows["1"]["call_first_note_blocked"] == "true"
+    assert rows["2"]["call_first_pre2023_stale"] == "true"
+    assert rows["3"]["street_address"] == "100 Main St"
+    assert rows["3"]["phone"] == "(650) 555-0199"  # fresh office phone not wiped by old personal-phone note
+
+
+def test_unreliable_old_checked_at_and_three_pass_replace(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    raw_cols = [c for c in CARRY_RESULT_COLS if c not in ("call_first_note_blocked", "call_first_pre2023_stale")]
+    r1_old = {**CARRY_ROW, "church_id": "1", "checked_at": "2026-10-19T17:40:00Z"}  # UNRELIABLE_STAMPS -> blanked
+    r2_old = {**CARRY_ROW, "church_id": "2"}
+    _write(ret / "results_WP1000.csv", raw_cols, [r1_old, r2_old])
+    _write_check(ret, "results_WP1000.csv", [
+        {"row_key": "2", "group": g, "verdict": "verified", "http_status": "200", "match_mode": "exact",
+         "checked_at": "2026-10-20T00:00:00Z", "fact_fingerprint": bs.fact_fingerprint(r2_old, g)}
+        for g in ("status", "address", "phone", "service", "kids")
+    ])
+    # Pass 2: blank follow-up carries both rows.
+    _write(ret / "results_WP1001.csv", raw_cols, [
+        {**{c: "" for c in raw_cols}, "church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z"},
+        {**{c: "" for c in raw_cols}, "church_id": "2", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z"},
+    ])
+    # Pass 3: church 2 gets a fresh verified address (must clear carried_files from Pass 2).
+    r2_fresh = {**r2_old, "street_address": "200 Oak Ave", "address_excerpt": "200 Oak Ave, San Mateo",
+                "checked_at": "2026-12-15T00:00:00Z"}
+    _write(ret / "results_WP1002.csv", raw_cols, [r2_fresh])
+    _write_check(ret, "results_WP1002.csv", [
+        {"row_key": "2", "group": g, "verdict": "verified", "http_status": "200", "match_mode": "exact",
+         "checked_at": "2026-12-15T00:00:00Z", "fact_fingerprint": bs.fact_fingerprint(r2_fresh, g)}
+        for g in ("status", "address", "phone", "service", "kids")
+    ])
+    carried = {}
+    files, fps = bs.build_results({"1": "WP1000", "2": "WP1000"}, carried_files=carried)
+    bs.build_source_checks(files, {}, fps, carried_files=carried)
+    rows = {r["church_id"]: r for r in csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8"))}
+    assert rows["1"]["checked_at"] == "" and rows["1"]["checked_at_reliable"] == "false"
+    assert rows["1"]["status_checked_at"] == "" and rows["1"]["address_checked_at"] == ""
+    checks = {(r["subject_id"], r["fact_group"]): r
+              for r in csv.DictReader((seeds / "source_checks.csv").open(encoding="utf-8"))}
+    assert checks[("2", "address")]["verdict"] == "verified"
+    assert checks[("2", "address")]["checked_at"] == "2026-12-15T00:00:00Z"
+
+
+@pytest.mark.parametrize("patch", [
+    {"notes": "Website says congregation shut down"},
+    {"status_excerpt": "© 2019 Grace Church"},
+    {"entity_type": "non_christian"},
+    {"duplicate_of_church_id": "99"},
+])
+def test_carry_blocked_on_real_raw_columns_without_computed_flag_headers(tmp_path, monkeypatch, patch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    raw_cols = [c for c in CARRY_RESULT_COLS if c not in ("call_first_note_blocked", "call_first_pre2023_stale")]
+    raw_cols = raw_cols + ["entity_type", "duplicate_of_church_id"]
+    _write(ret / "results_WP1000.csv", raw_cols, [CARRY_ROW])
+    later = {c: "" for c in raw_cols}
+    later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z", **patch})
+    _write(ret / "results_WP1001.csv", raw_cols, [later])
+    bs.build_results({"1": "A"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["status"] != "active"
+    assert row["street_address"] == "" and row["phone"] == ""

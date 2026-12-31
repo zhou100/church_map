@@ -50,6 +50,7 @@ select
     nullif(match_confidence, '')                             as match_confidence,
     found_via,
     personal_phone_withheld,
+    coalesce(notes_conflict, false)                          as notes_conflict,
     website_live_verified,
     checked_at,
     status_checked_at,

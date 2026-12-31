@@ -56,6 +56,7 @@ def make_seeds(tmp_path, results, candidates=(), checks=(), notes=None):
                "street_address", "official_url", "facebook_page_url", "address_source_url", "phone",
                "status_source_type", "address_source_type", "service_source_type", "phone_source_type",
                "service_times_verbatim", "service_languages", "address_is_worship_location",
+               "checked_at", "status_checked_at", "address_checked_at", "service_checked_at",
                "call_first_note_blocked", "call_first_pre2023_stale"],
               results)
     write_csv(seeds / "muse_candidates.csv",
@@ -336,3 +337,22 @@ def test_followup_held_rows_wait_for_second_check_even_if_previously_answered(tm
         now=datetime(2026, 12, 25, tzinfo=timezone.utc))
     assert [i["subject_id"] for i in plan["buckets"]["held_rows"]["verify"]] == ["20"]
     assert "old proof before 2023" in plan["buckets"]["held_rows"]["verify"][0]["why_extra"]
+
+
+def test_carried_old_status_checked_at_is_not_treated_as_fresh(tmp_path, monkeypatch):
+    # Recent package updated phone (checked_at=Dec 20) while status was carried from Oct 20.
+    seeds, returns, metro = make_seeds(
+        tmp_path,
+        [seed_row(church_id="30", last_pass="WP0010", source_file="results_WP0010.csv",
+                  status_source_type="fb_page", checked_at="2026-12-20T00:00:00Z",
+                  status_checked_at="2026-10-20T00:00:00Z")],
+    )
+    write_csv(seeds / "fact_holds.csv", ["church_id", "field", "reason"], [])
+    monkeypatch.setattr(q, "METRO_SEED", str(metro))
+    status = {"WP-0010": {"state": "ingested", "delivered_at": "2026-12-20T12:00:00Z"}}
+    plan = wf.plan_followup(
+        seeds, [readiness(subject_id="30", ready=True)],
+        status, tmp_path / "outbox", [returns], {}, q, recent_days=30,
+        now=datetime(2026, 12, 25, tzinfo=timezone.utc))
+    assert plan["counts"].get("recent_answered_excluded", 0) == 0
+    assert [i["subject_id"] for i in plan["buckets"]["old_sources"]["verify"]] == ["30"]

@@ -481,16 +481,34 @@ def _own_website(seed_row: dict, directory_row: dict, q) -> bool:
     return False
 
 
-def _group_old(check_map: dict[str, dict], group: str, cutoff: str) -> bool:
+_SEED_DATE_COLS = (
+    "status_checked_at", "address_checked_at", "phone_checked_at",
+    "service_checked_at", "kids_checked_at", "website_checked_at", "checked_at",
+)
+
+
+def _seed_old_proof(seed_row: dict, cutoff: str) -> bool:
+    for col in _SEED_DATE_COLS:
+        stamp = (seed_row.get(col) or "")[:10]
+        if stamp and stamp < cutoff:
+            return True
+    return False
+
+
+def _group_old(check_map: dict[str, dict], group: str, cutoff: str,
+               seed_row: dict | None = None) -> bool:
     row = check_map.get(group) or {}
     stamp = (row.get("checked_at") or "")[:10]
-    return bool(stamp and stamp < cutoff)
+    if stamp and stamp < cutoff:
+        return True
+    seed_stamp = ((seed_row or {}).get(f"{group}_checked_at") or "")[:10]
+    return bool(seed_stamp and seed_stamp < cutoff)
 
 
 def _missing_or_stale_facts(seed_row: dict, rd: dict, check_map: dict[str, dict],
                             cutoff: str) -> list[str]:
     gaps = []
-    service_old = _group_old(check_map, "service", cutoff)
+    service_old = _group_old(check_map, "service", cutoff, seed_row)
     service_missing = not rd["service_displayable"]
     languages_missing = not (seed_row.get("service_languages") or "").strip()
     if service_missing:
@@ -503,7 +521,7 @@ def _missing_or_stale_facts(seed_row: dict, rd: dict, check_map: dict[str, dict]
                        or (rd.get("address_is_worship_location") or "") != "yes")
     if address_missing:
         gaps.append("address")
-    elif _group_old(check_map, "address", cutoff):
+    elif _group_old(check_map, "address", cutoff, seed_row):
         gaps.append("stale address")
     return gaps
 
@@ -662,8 +680,8 @@ def plan_followup(seeds: Path, readiness: list[dict], status: dict[str, dict],
         note = notes.get(key, "")
         cn_note = bool(ANSWER_FAILURE_RE.search(note or ""))
         could_not = cn_verdict or cn_note
-        old_proof = bool(not answered or answered < cutoff) or _old_proof(check_map, cutoff)
-        old_source = _old_proof(check_map, cutoff)
+        old_source = _old_proof(check_map, cutoff) or _seed_old_proof(seed_row, cutoff)
+        old_proof = bool(not answered or answered < cutoff) or old_source
         own_website = _own_website(seed_row, directory_row, q)
         missing_gaps = _missing_or_stale_facts(seed_row, rd, check_map, cutoff)
         active_known = (rd["muse_status"] == "active" and own_website and bool(missing_gaps))

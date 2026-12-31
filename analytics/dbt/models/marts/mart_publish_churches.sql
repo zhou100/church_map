@@ -109,8 +109,12 @@ select
     case when in_scope then latitude end             as latitude,
     case when in_scope then longitude end            as longitude,
     checked_at,
-    status_checked_at, address_checked_at, phone_checked_at,
-    service_checked_at, kids_checked_at, website_checked_at,
+    case when in_scope then status_checked_at end                            as status_checked_at,
+    case when in_scope and address is not null then address_checked_at end   as address_checked_at,
+    case when in_scope and phone is not null then phone_checked_at end       as phone_checked_at,
+    case when in_scope and service_times is not null then service_checked_at end as service_checked_at,
+    case when in_scope and kids_program is not null then kids_checked_at end as kids_checked_at,
+    case when in_scope and website is not null then website_checked_at end   as website_checked_at,
     url_evidence, website_verified, directory_city, muse_city, match_confidence, notes_conflict,
     geocode_match_type, proposed_pin_usable, proposed_pin_moves_m, pin_correction_safe, pin_check
 from facts

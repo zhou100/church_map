@@ -170,13 +170,17 @@ def plan_fields(
 
 
 def _group_checked_at(row: dict, group: str):
-    value = row.get(f"{group}_checked_at")
-    return row.get("checked_at") if _blank(value) else value
+    key = f"{group}_checked_at"
+    if key in row:
+        value = row.get(key)
+        return None if _blank(value) else value
+    return row.get("checked_at")
 
 
 def _verified_at(row: dict, fields) -> object:
     """Newest own check date among the groups actually written in this row."""
     dates = []
+    has_group_cols = any(f"{g}_checked_at" in row for g in ("status", "address", "phone", "service", "kids", "website"))
     for field in fields:
         group = FIELD_GROUP.get(field)
         if group:
@@ -185,7 +189,9 @@ def _verified_at(row: dict, fields) -> object:
                 dates.append(str(value))
     if row.get("status_source_url") and not _blank(row.get("status_checked_at")):
         dates.append(str(row.get("status_checked_at")))
-    return max(dates) if dates else row.get("checked_at")
+    if dates:
+        return max(dates)
+    return None if has_group_cols else row.get("checked_at")
 
 
 def _text(value) -> str | None:

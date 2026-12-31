@@ -226,3 +226,23 @@ def test_each_written_fact_uses_its_own_check_date():
     assert publisher._verified_at(row, {"address", "phone"}) == "2026-12-01T00:00:00Z"
     assert publisher._group_checked_at(row, "address") == "2026-09-01T00:00:00Z"
     assert publisher._group_checked_at(row, "phone") == "2026-12-01T00:00:00Z"
+    # Explicitly blank per-group date (unreliable old check) does not inherit a newer row date.
+    unreliable = {**row, "address_checked_at": "", "status_source_url": ""}
+    assert publisher._group_checked_at(unreliable, "address") is None
+    assert publisher._verified_at(unreliable, {"address"}) is None
+
+    recorded = []
+
+    class FakeCursor:
+        def execute(self, sql, params):
+            recorded.append(params)
+
+    full = {**row, "address_source_url": "https://one.example/contact", "address_source_type": "own_site",
+            "phone_source_url": "https://one.example/phone", "phone_source_type": "own_site",
+            "status_source_type": "own_site"}
+    publisher._sources(FakeCursor(), "run-1", 42, full, {"address", "phone"})
+    assert {p[1]: p[4] for p in recorded} == {
+        "address": "2026-09-01T00:00:00Z",
+        "phone": "2026-12-01T00:00:00Z",
+        "active": "2026-09-01T00:00:00Z",
+    }

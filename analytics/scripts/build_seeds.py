@@ -249,6 +249,7 @@ GROUPS = ("status", "address", "phone", "service", "kids")
 CHECKED_AT_COLUMNS = ("status_checked_at", "address_checked_at", "phone_checked_at",
                        "service_checked_at", "kids_checked_at", "website_checked_at")
 HOLD_COLUMNS = ("notes_conflict", "call_first_note_blocked", "call_first_pre2023_stale")
+CARRY_META_COLS = ("entity_type", "duplicate_of_church_id", "possible_match_id", "match_confidence")
 RESULT_COLS = [
     "church_id", "batch", "entity_type", "status", "status_source_url", "status_source_type",
     "current_name", "official_url", "url_evidence", "facebook_page_url", "fb_page_evidence",
@@ -306,10 +307,34 @@ def _carry_blocked(raw: dict) -> bool:
     status = (raw.get("status") or "").strip().lower()
     if status in {"closed", "merged", "moved", "out_of_scope", "not_a_congregation", "duplicate"}:
         return True
+    entity_type = (raw.get("entity_type") or "").strip().lower()
+    if entity_type in {"non_christian", "religious_house", "business"}:
+        return True
+    if (raw.get("duplicate_of_church_id") or "").strip():
+        return True
     flags = _answer_hold_flags(raw)
     if _truthy_text(flags.get("call_first_note_blocked")) or _truthy_text(flags.get("call_first_pre2023_stale")):
         return True
     return _truthy_text(flags.get("notes_conflict"))
+
+
+def _row_has_hold(row: dict) -> bool:
+    if any(_truthy_text(row.get(col)) for col in HOLD_COLUMNS):
+        return True
+    flags = _answer_hold_flags(row)
+    return any(_truthy_text(flags.get(col)) for col in HOLD_COLUMNS)
+
+
+def _merge_notes(prev_notes: str, new_notes: str) -> str:
+    prev_notes = (prev_notes or "").strip()
+    new_notes = (new_notes or "").strip()
+    if not prev_notes:
+        return new_notes
+    if not new_notes or prev_notes in new_notes:
+        return new_notes or prev_notes
+    if new_notes in prev_notes:
+        return prev_notes
+    return f"{prev_notes} | {new_notes}"
 
 
 def _group_missing(raw: dict, group: str) -> bool:
@@ -349,16 +374,48 @@ def _carry_missing_groups(raw: dict, previous: dict | None
             if col in previous:
                 raw[col] = previous.get(col, "")
         carried.append(group)
-    if carried:
-        if previous.get("notes") and not (raw.get("notes") or "").strip():
-            raw["notes"] = previous["notes"]
+    carry_holds = bool(carried) or (not present and _row_has_hold(previous))
+    if carried or not present:
+        for col in CARRY_META_COLS:
+            if col in previous and not (raw.get(col) or "").strip() and (previous.get(col) or "").strip():
+                raw[col] = previous[col]
+    if carry_holds:
+        if not ("phone" in present and _truthy_text(previous.get("personal_phone_withheld"))):
+            raw["notes"] = _merge_notes(previous.get("notes", ""), raw.get("notes", ""))
         for col in HOLD_COLUMNS:
             if _truthy_text(previous.get(col)):
                 raw[col] = "true"
                 holds[col] = "true"
-    if not present and carried and previous.get("checked_at"):
-        raw["checked_at"] = previous["checked_at"]
+        raw["_carry_holds_from_previous"] = True
+    if not present and (carried or _row_has_hold(previous)):
+        raw["checked_at"] = previous.get("checked_at", "")
+        raw["_carried_checked_at_reliable"] = previous.get("checked_at_reliable", "")
     return raw, carried, holds, present
+
+
+def _finalize_carried_row(r: dict, previous: dict | None, carried: list[str],
+                          holds: dict[str, str], present: list[str]) -> None:
+    """Preserve carried hold flags/notes, checked_at reliability and per-group check dates."""
+    carry_holds = r.pop("_carry_holds_from_previous", False)
+    prev_rel = r.pop("_carried_checked_at_reliable", None)
+    if previous and carry_holds:
+        r["notes"] = _merge_notes(previous.get("notes", ""), r.get("notes", ""))
+        r.update(holds)
+        if ("phone" in carried or not (r.get("phone") or "").strip()) and _truthy_text(previous.get("personal_phone_withheld")):
+            r["personal_phone_withheld"] = "true"
+    else:
+        r.update(holds)
+    if prev_rel == "false":
+        r["checked_at"] = ""
+        r["checked_at_reliable"] = "false"
+    for group in CARRY_GROUPS:
+        col = f"{group}_checked_at"
+        if group in carried and previous:
+            r[col] = (previous.get(col) or previous.get("checked_at") or "")
+        elif group in present:
+            r[col] = r.get("checked_at", "")
+        else:
+            r[col] = ""
 
 
 # Candidate files in override order; task E rebuilds A/B rows under the same ref.
@@ -1104,19 +1161,12 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
                     source_of_group[(cid, group)] = old_file
             for group in present:
                 if group in GROUPS:
+                    carried_files.pop(("church", cid, group), None)
                     source_of_group[(cid, group)] = fname
             for g, fp in raw_fingerprints(raw, GROUPS).items():
                 fps[(cid, g)] = fp
             r = sanitize(dict(raw), fname, bulk)
-            r.update(holds)
-            for group in CARRY_GROUPS:
-                col = f"{group}_checked_at"
-                if group in carried:
-                    r[col] = (previous.get(col) or previous.get("checked_at") or "")
-                elif group in present:
-                    r[col] = r.get("checked_at", "")
-                else:
-                    r[col] = ""
+            _finalize_carried_row(r, previous, carried, holds, present)
             r["last_pass"] = label or pilot_passes.get(cid, "A")
             r["source_file"] = fname
             r["batch"] = batch_of.get(cid, "")
@@ -1182,6 +1232,7 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                         source_of_group[(cid, group)] = old_file
                 for group in present:
                     if group in GROUPS:
+                        carried_files.pop(("candidate", cid, group), None)
                         source_of_group[(cid, group)] = fname
                 for g, fp in raw_fingerprints(r, GROUPS).items():
                     fps[(cid, g)] = fp
@@ -1200,15 +1251,7 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                 present = [g for g in CARRY_GROUPS if not _group_missing(r, g)]
                 r = candidate_from_v2(r, cid, task)
             r = sanitize(r, fname, bulk)
-            r.update(holds)
-            for group in CARRY_GROUPS:
-                col = f"{group}_checked_at"
-                if group in carried:
-                    r[col] = (previous.get(col) or previous.get("checked_at") or "")
-                elif group in present:
-                    r[col] = r.get("checked_at", "")
-                else:
-                    r[col] = ""
+            _finalize_carried_row(r, previous, carried, holds, present)
             host = r.get("meets_in_building_of", "")
             r["host_church_id"] = host if host.isdigit() else ""
             r["host_venue_name"] = "" if host.isdigit() else host
