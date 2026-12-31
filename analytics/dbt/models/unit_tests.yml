@@ -528,7 +528,7 @@ unit_tests:
           - {church_id: 2, readiness_status: null}
       - input: ref('int_readiness_grace')
         format: sql
-        rows: "select null::bigint as church_id, null::boolean as keep_visit_ready, null::boolean as move_to_call_first where false"
+        rows: "select null::text as subject_type, null::bigint as church_id, null::boolean as keep_visit_ready, null::boolean as move_to_call_first where false"
     expect:
       rows:
         - {church_id: 1, scope_status: pending, address: null, zip_code: null, address_source_url: null, address_source_type: null, phone: null, phone_source_url: null, phone_source_type: null, service_times: null, service_languages: null, service_source_url: null, service_source_type: null, kids_program: null, kids_source_url: null, kids_source_type: null, website: null, facebook_url: null, latitude: null, longitude: null}
@@ -1244,7 +1244,7 @@ unit_tests:
         rows: []
       - input: ref('int_readiness_grace')
         format: sql
-        rows: "select null::bigint as church_id, null::boolean as keep_visit_ready, null::boolean as move_to_call_first where false"
+        rows: "select null::text as subject_type, null::bigint as church_id, null::boolean as keep_visit_ready, null::boolean as move_to_call_first where false"
     expect:
       rows:
         - {church_id: 1, latitude: null, longitude: null}

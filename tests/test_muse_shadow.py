@@ -271,13 +271,7 @@ def test_real_disposable_dbt_pipeline(tmp_path, setup, monkeypatch):
                 folder, {'identity': captured.identity, 'scope': captured.scope, 'expected_rows': 2}, 'a' * 40)
         try:
             result, work = run_pipeline(tmp_path, setup, real_dbt=dbt, url=disposable)
-            if result['status'] != 'ok':
-                detail = (work / 'private/failure.json').read_text() if (work / 'private/failure.json').exists() else str(result)
-                log_path = work / 'private/dbt/build.log'
-                if log_path.exists():
-                    detail += '\n--- sanitized dbt log tail ---\n' + log_path.read_text(errors='replace').replace(PRIVATE, '[private]')[-5000:]
-                raise AssertionError(detail)
-            assert result['status'] == 'ok'
+            assert result['status'] == 'ok', (work / 'private/failure.json').read_text() if (work / 'private/failure.json').exists() else result
             assert result['directory_rows'] == 2
             assert result['mart_publish_new'] == 0
             assert (result['published_candidates'], result['published_not_current']) == (1, 1)
