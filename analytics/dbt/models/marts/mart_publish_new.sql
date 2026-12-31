@@ -77,14 +77,14 @@ select * from base
 union all
 select
     p.candidate_id,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
+    p.published_name,
+    p.denomination,
+    p.published_street,
+    p.city,
+    p.state,
+    p.zip_code,
+    p.latitude,
+    p.longitude,
     null,
     null,
     null,
@@ -117,4 +117,5 @@ from {{ ref('stg_published_candidates') }} p
 join {{ ref('int_readiness_grace') }} g
     on g.subject_type = 'candidate' and g.subject_id = p.candidate_id
 where (g.keep_visit_ready or g.move_to_call_first)
+  and p.published_street is not null and p.latitude is not null and p.longitude is not null
   and not exists (select 1 from base b where b.external_id = p.candidate_id)
