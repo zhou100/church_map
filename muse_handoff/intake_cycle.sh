@@ -584,9 +584,15 @@ run_build_seeds() {
         "$PY" "$REPO/analytics/scripts/build_seeds.py"
     fi
 }
+seed_rebuild_reason=""
 if [[ ! -f "$REPO/analytics/dbt/seeds/muse_manifest.csv" \
         || ! -f "$REPO/analytics/dbt/seeds/dedup_candidates.csv" ]]; then
-    log "dbt: generated seeds missing; running build_seeds.py"
+    seed_rebuild_reason="generated seeds missing"
+elif ! "$PY" "$REPO/analytics/scripts/build_seeds.py" --check-seed-columns >>"$LOG" 2>&1; then
+    seed_rebuild_reason="generated seed columns do not match build_seeds.py"
+fi
+if [[ -n $seed_rebuild_reason ]]; then
+    log "dbt: $seed_rebuild_reason; running build_seeds.py"
     if ! run_build_seeds 0 >>"$LOG" 2>&1; then
         log "dbt: build_seeds.py failed; see $LOG"
         write_summary "dbt-failed" "$pulled" "$ingested" "${open_work:-0}" 0 0 "seeds-failed"
