@@ -105,6 +105,13 @@ select
     case when g.keep_visit_ready then 'visit_ready'::text else 'call_first'::text end,
     null,
     null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
     null
 from {{ ref('stg_published_candidates') }} p
 join {{ ref('int_readiness_grace') }} g
