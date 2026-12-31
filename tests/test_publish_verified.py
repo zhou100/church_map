@@ -246,3 +246,21 @@ def test_each_written_fact_uses_its_own_check_date():
         "phone": "2026-12-01T00:00:00Z",
         "active": "2026-09-01T00:00:00Z",
     }
+
+
+def test_verified_at_uses_only_the_check_dates_of_written_facts():
+    from scripts import publish_verified as publisher
+    row = {
+        "checked_at": "2026-12-01T00:00:00Z",
+        "status_checked_at": "2026-12-01T00:00:00Z",
+        "status_source_url": "https://one.example/events",
+        "address_checked_at": "2026-09-01T00:00:00Z",
+        "website_checked_at": "2026-12-01T00:00:00Z",
+        "facebook_checked_at": "2026-09-01T00:00:00Z",
+    }
+    # A new status must not date a carried address that is the only field written.
+    assert publisher._verified_at(row, {"address"}) == "2026-09-01T00:00:00Z"
+    # An old Facebook page carries its own date, not the new website's date.
+    assert publisher._verified_at(row, {"facebook_url"}) == "2026-09-01T00:00:00Z"
+    assert publisher._verified_at(row, {"website"}) == "2026-12-01T00:00:00Z"
+    assert publisher._verified_at(row, {"readiness_status"}) == "2026-12-01T00:00:00Z"

@@ -86,6 +86,7 @@ seeds:
         service_checked_at: timestamptz
         kids_checked_at: timestamptz
         website_checked_at: timestamptz
+        facebook_checked_at: timestamptz
         personal_phone_withheld: boolean
         checked_at_reliable: boolean
         service_times_unsupported: boolean
@@ -145,6 +146,7 @@ seeds:
         service_checked_at: timestamptz
         kids_checked_at: timestamptz
         website_checked_at: timestamptz
+        facebook_checked_at: timestamptz
         checked_at_reliable: boolean
         personal_phone_withheld: boolean
         service_times_unsupported: boolean
@@ -171,4 +173,5 @@ seeds:
                       geocoded_street: text, geocoded_city: text, geocoded_zip: text, input_sha256: text}
     source_checks:
       +column_types: {subject_type: text, subject_id: text, fact_group: text, verdict: text,
-                      http_status: text, match_mode: text, checked_at: timestamptz, carried_over: boolean}
+                      http_status: text, match_mode: text, checked_at: timestamptz, carried_over: boolean,
+                      fact_fingerprint: text}

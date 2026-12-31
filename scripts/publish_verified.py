@@ -91,8 +91,8 @@ SOURCES = {"address": "address", "phone": "phone", "service_times": "service", "
 # A fact group carries its own check date (a carried old fact keeps its old date).
 FIELD_GROUP = {"address": "address", "city": "address", "state": "address", "zip_code": "address",
                "phone": "phone", "service_times": "service", "service_languages": "service",
-               "kids_program": "kids", "website": "website", "facebook_url": "website",
-               "latitude": "address", "longitude": "address"}
+               "kids_program": "kids", "website": "website", "facebook_url": "facebook",
+               "latitude": "address", "longitude": "address", "readiness_status": "status"}
 FACTS = set(CHURCH_FIELDS) - {"scope_status", "display_tradition", "readiness_status"}
 # --revert also undoes scripts/restore_denomination.py, which logs this column too.
 REVERT_TYPES = COLUMNS | {"extracted_denomination": "text"}
@@ -180,15 +180,14 @@ def _group_checked_at(row: dict, group: str):
 def _verified_at(row: dict, fields) -> object:
     """Newest own check date among the groups actually written in this row."""
     dates = []
-    has_group_cols = any(f"{g}_checked_at" in row for g in ("status", "address", "phone", "service", "kids", "website"))
+    has_group_cols = any(f"{g}_checked_at" in row for g in
+                         ("status", "address", "phone", "service", "kids", "website", "facebook"))
     for field in fields:
         group = FIELD_GROUP.get(field)
         if group:
             value = row.get(f"{group}_checked_at")
             if not _blank(value):
                 dates.append(str(value))
-    if row.get("status_source_url") and not _blank(row.get("status_checked_at")):
-        dates.append(str(row.get("status_checked_at")))
     if dates:
         return max(dates)
     return None if has_group_cols else row.get("checked_at")

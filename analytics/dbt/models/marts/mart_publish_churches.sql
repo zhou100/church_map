@@ -16,7 +16,7 @@ m as (
            phone_source_type, service_source_type, kids_source_type, url_evidence,
            status_source_url, status_source_type,
            status_checked_at, address_checked_at, phone_checked_at,
-           service_checked_at, kids_checked_at, website_checked_at
+           service_checked_at, kids_checked_at, website_checked_at, facebook_checked_at
     from {{ ref('stg_muse_results') }}
 ),
 r as (
@@ -79,7 +79,7 @@ facts as (
              then d.proposed_longitude end                                  as longitude,
         d.muse_checked_at                                                   as checked_at,
         m.status_checked_at, m.address_checked_at, m.phone_checked_at,
-        m.service_checked_at, m.kids_checked_at, m.website_checked_at
+        m.service_checked_at, m.kids_checked_at, m.website_checked_at, m.facebook_checked_at
     from d
     left join m using (church_id)
     left join r using (church_id)
@@ -115,6 +115,7 @@ select
     case when in_scope and service_times is not null then service_checked_at end as service_checked_at,
     case when in_scope and kids_program is not null then kids_checked_at end as kids_checked_at,
     case when in_scope and website is not null then website_checked_at end   as website_checked_at,
+    case when in_scope and facebook_url is not null then facebook_checked_at end as facebook_checked_at,
     url_evidence, website_verified, directory_city, muse_city, match_confidence, notes_conflict,
     geocode_match_type, proposed_pin_usable, proposed_pin_moves_m, pin_correction_safe, pin_check
 from facts

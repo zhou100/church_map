@@ -42,6 +42,7 @@ select
     service_checked_at,
     kids_checked_at,
     website_checked_at,
+    facebook_checked_at,
     checked_at_reliable,
     coalesce(call_first_note_blocked, false)                 as call_first_note_blocked,
     coalesce(call_first_pre2023_stale, false)                as call_first_pre2023_stale,
