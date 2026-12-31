@@ -1398,3 +1398,148 @@ def test_blank_entity_type_with_new_facts_does_not_unhide_a_church(tmp_path, mon
     bs.build_results({"1": "WP1000"})
     row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
     assert row["entity_type"] == "business"
+
+
+# --- Second review: carried duplicate/identity fields must clear on a clean answer ---
+
+CARRY_ID_COLS = CARRY_RESULT_COLS + ["entity_type", "duplicate_of_church_id", "match_confidence"]
+
+
+def _clean_directory_answer(old):
+    clean = dict(old)
+    clean.update({
+        "status": "active", "status_source_url": "https://one.example/events",
+        "status_source_type": "own_site", "status_excerpt": "Sunday, December 1, 2026 worship",
+        "street_address": "200 Oak Ave", "city": "San Mateo", "state": "CA", "zip": "94401",
+        "address_source_url": "https://one.example/contact", "address_source_type": "own_site",
+        "address_excerpt": "200 Oak Ave, San Mateo", "address_is_worship_location": "yes",
+        "checked_at": "2026-12-01T00:00:00Z", "notes": "",
+        "entity_type": "congregation", "duplicate_of_church_id": "", "match_confidence": "",
+        **{c: "" for c in ("kids_program_verbatim", "kids_source_url", "kids_source_type", "kids_excerpt")},
+    })
+    return clean
+
+
+def test_clean_answer_clears_old_duplicate_and_carried_identity_fields(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    old = {**CARRY_ROW, "entity_type": "congregation", "duplicate_of_church_id": "77",
+           "match_confidence": "low", "notes": ""}
+    _write(ret / "results_WP1000.csv", CARRY_ID_COLS, [old])
+    _write_check(ret, "results_WP1000.csv", [
+        {"row_key": "1", "group": g, "verdict": "verified", "http_status": "200", "match_mode": "exact",
+         "checked_at": "2026-10-20T00:00:00Z", "fact_fingerprint": bs.fact_fingerprint(old, g)}
+        for g in ("status", "address", "phone", "service", "kids")
+    ])
+    clean = _clean_directory_answer(old)
+    _write(ret / "results_WP1001.csv", CARRY_ID_COLS, [clean])
+    _write_check(ret, "results_WP1001.csv", [])
+    bs.build_results({"1": "WP1000"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["status"] == "active" and row["street_address"] == "200 Oak Ave"
+    assert row["entity_type"] == "congregation"
+    assert row["duplicate_of_church_id"] == ""
+    assert row["match_confidence"] == ""
+
+
+@pytest.mark.parametrize("patch", [
+    {"status": "active", "status_source_url": "", "status_excerpt": ""},
+    {"street_address": "200 Oak Ave", "address_source_url": "", "address_excerpt": ""},
+])
+def test_old_duplicate_is_kept_when_new_answer_lacks_status_or_address_proof(tmp_path, monkeypatch, patch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    old = {**CARRY_ROW, "entity_type": "congregation", "duplicate_of_church_id": "77",
+           "match_confidence": "low", "notes": ""}
+    _write(ret / "results_WP1000.csv", CARRY_ID_COLS, [old])
+    later = {c: "" for c in CARRY_ID_COLS}
+    later.update({"church_id": "1", "status": "unresolved", "entity_type": "congregation",
+                  "checked_at": "2026-12-01T00:00:00Z", "notes": ""})
+    later.update(patch)
+    _write(ret / "results_WP1001.csv", CARRY_ID_COLS, [later])
+    bs.build_results({"1": "WP1000"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["duplicate_of_church_id"] == "77"
+    assert row["match_confidence"] == "low"
+
+
+CARRY_CAND_COLS = [
+    "candidate_ref", "task", "candidate_name", "city", "state", "zip", "status",
+    "status_source_url", "status_source_type", "status_excerpt", "street_address",
+    "address_source_url", "address_source_type", "address_excerpt",
+    "address_is_worship_location", "phone", "phone_source_url", "phone_source_type",
+    "phone_excerpt", "service_times_verbatim", "service_source_url", "service_source_type",
+    "service_excerpt", "possible_match_id", "match_confidence", "checked_at", "notes",
+]
+CAND_ROW = {
+    "candidate_ref": "WP9001-001", "task": "WP9001", "candidate_name": "Grace Church",
+    "city": "Sacramento", "state": "CA", "zip": "95814", "status": "active",
+    "status_source_url": "https://grace.example/events", "status_source_type": "own_site",
+    "status_excerpt": "Sunday, November 1, 2026 worship", "street_address": "10 Main St",
+    "address_source_url": "https://grace.example/contact", "address_source_type": "own_site",
+    "address_excerpt": "10 Main St, Sacramento", "address_is_worship_location": "yes",
+    "phone": "(916) 555-0100", "phone_source_url": "https://grace.example/contact",
+    "phone_source_type": "own_site", "phone_excerpt": "Call (916) 555-0100",
+    "service_times_verbatim": "Sunday 10:00 am", "service_source_url": "https://grace.example/visit",
+    "service_source_type": "own_site", "service_excerpt": "Sunday 10:00 am worship",
+    "possible_match_id": "76688", "match_confidence": "high",
+    "checked_at": "2026-10-20T00:00:00Z", "notes": "",
+}
+
+
+def test_clean_candidate_answer_clears_possible_match_and_match_confidence(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    _write(ret / "new_candidates_WP9000.csv", CARRY_CAND_COLS, [dict(CAND_ROW)])
+    clean = {c: "" for c in CARRY_CAND_COLS}
+    clean.update({
+        "candidate_ref": "WP9001-001", "task": "WP9001", "candidate_name": "Grace Church",
+        "city": "Sacramento", "state": "CA", "zip": "95814", "status": "active",
+        "status_source_url": "https://grace.example/events", "status_source_type": "own_site",
+        "status_excerpt": "Sunday, December 1, 2026 worship", "street_address": "10 Main St",
+        "address_source_url": "https://grace.example/contact", "address_source_type": "own_site",
+        "address_excerpt": "10 Main St, Sacramento", "address_is_worship_location": "yes",
+        "possibly_unused_placeholder": "", "checked_at": "2026-12-01T00:00:00Z", "notes": "",
+    })
+    clean.pop("possibly_unused_placeholder")
+    _write(ret / "new_candidates_WP9001.csv", CARRY_CAND_COLS, [clean])
+    bs.build_candidates()
+    row = list(csv.DictReader((seeds / "muse_candidates.csv").open(encoding="utf-8")))[0]
+    assert row["status"] == "active" and row["street_address"] == "10 Main St"
+    assert row["possible_match_church_id"] == "" and row["possible_match_candidate_id"] == ""
+    assert row["match_confidence"] == ""
+
+
+@pytest.mark.parametrize("patch", [
+    {"status": "unresolved", "status_source_url": "", "status_excerpt": ""},
+    {"street_address": "10 Main St", "address_source_url": "", "address_excerpt": ""},
+])
+def test_old_candidate_possible_match_kept_without_status_and_address_proof(tmp_path, monkeypatch, patch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    _write(ret / "new_candidates_WP9000.csv", CARRY_CAND_COLS, [dict(CAND_ROW)])
+    later = {c: "" for c in CARRY_CAND_COLS}
+    later.update({
+        "candidate_ref": "WP9001-001", "task": "WP9001", "candidate_name": "Grace Church",
+        "city": "Sacramento", "state": "CA", "zip": "95814",
+        "checked_at": "2026-12-01T00:00:00Z", "notes": "",
+    })
+    later.update(patch)
+    _write(ret / "new_candidates_WP9001.csv", CARRY_CAND_COLS, [later])
+    bs.build_candidates()
+    row = list(csv.DictReader((seeds / "muse_candidates.csv").open(encoding="utf-8")))[0]
+    assert row["possible_match_church_id"] == "76688"
+    assert row["match_confidence"] == "high"
+
+
+def test_seed_column_check_detects_stale_checked_at_headers(tmp_path, monkeypatch):
+    seeds = tmp_path / "seeds"
+    seeds.mkdir()
+    expected = bs.expected_seed_columns()
+    for name, cols in expected.items():
+        (seeds / name).write_text(",".join(cols) + "\n", encoding="utf-8")
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    assert bs.stale_seed_columns() == []
+    assert bs.main(["--check-seed-columns"]) == 0
+    for name, dropped in (("muse_results.csv", "status_checked_at"),
+                          ("muse_candidates.csv", "facebook_checked_at")):
+        cols = [c for c in expected[name] if c != dropped]
+        (seeds / name).write_text(",".join(cols) + "\n", encoding="utf-8")
+    assert bs.stale_seed_columns() == ["muse_results.csv", "muse_candidates.csv"]
+    assert bs.main(["--check-seed-columns"]) == 1

@@ -251,6 +251,10 @@ CHECKED_AT_COLUMNS = ("status_checked_at", "address_checked_at", "phone_checked_
                        "facebook_checked_at")
 HOLD_COLUMNS = ("notes_conflict", "call_first_note_blocked", "call_first_pre2023_stale")
 CARRY_META_COLS = ("entity_type", "duplicate_of_church_id", "possible_match_id", "match_confidence")
+SOURCE_CHECK_COLS = ["subject_type", "subject_id", "fact_group", "verdict", "http_status",
+                     "match_mode", "checked_at", "carried_over", "fact_fingerprint"]
+QUALITY_REVIEW_COLS = ["review_id", "church_id", "stratum", "field", "auditor_value",
+                       "muse_value", "verdict", "evidence_url", "reviewer", "reviewed_on"]
 RESULT_COLS = [
     "church_id", "batch", "entity_type", "status", "status_source_url", "status_source_type",
     "current_name", "official_url", "url_evidence", "facebook_page_url", "fb_page_evidence",
@@ -408,20 +412,21 @@ def _carry_missing_groups(raw: dict, previous: dict | None, previous_raw: dict |
             if col in source:
                 raw[col] = source.get(col, "")
         carried.append(group)
-    carry_holds = _row_has_hold(previous) and not _new_clean_core(raw, present)
-    if carried or not present:
+    clean_core = _new_clean_core(raw, present)
+    carry_holds = _row_has_hold(previous) and not clean_core
+    # Duplicate/possible-match/confidence metadata is a property of the old answer:
+    # keep it when the new answer does not prove both status and address; a clean
+    # answer with those fields blank clears it instead of sticking forever.
+    if not clean_core:
         for col in CARRY_META_COLS:
             if col in previous and not (raw.get(col) or "").strip() and (previous.get(col) or "").strip():
                 raw[col] = previous[col]
     # 'unknown' (and blank) is not an entity_type verdict: a blank answer must not
-    # turn a hidden church visible. A previous duplicate verdict likewise stays.
+    # turn a hidden church visible. A real entity_type in the new answer still wins.
     if not _decisive_entity_type(raw.get("entity_type")):
         prev_entity = _decisive_entity_type(previous.get("entity_type"))
         if prev_entity:
             raw["entity_type"] = prev_entity
-    if not (raw.get("duplicate_of_church_id") or "").strip() \
-            and (previous.get("duplicate_of_church_id") or "").strip():
-        raw["duplicate_of_church_id"] = previous["duplicate_of_church_id"]
     if carry_holds:
         for col in HOLD_COLUMNS:
             if _truthy_text(previous.get(col)):
@@ -1477,8 +1482,7 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                      "verdict": verdict, "http_status": r["http_status"], "match_mode": r["match_mode"],
                      "checked_at": checked_at, "carried_over": "true" if carried else "false",
                      "fact_fingerprint": fp})
-    write("source_checks.csv", ["subject_type", "subject_id", "fact_group", "verdict", "http_status",
-                                "match_mode", "checked_at", "carried_over", "fact_fingerprint"], rows)
+    write("source_checks.csv", SOURCE_CHECK_COLS, rows)
     if carried_n:
         print(f"  {carried_n} verdicts carried over a transient fetch failure (verified within {CARRY_DAYS} days)")
     if stale:
@@ -1599,8 +1603,7 @@ def build_reviews() -> None:
                 "verdict": verdict, "evidence_url": r.get("evidence_url", ""), "reviewer": "yujun",
                 "reviewed_on": "2026-10-19",
             })
-    write("quality_reviews.csv", ["review_id", "church_id", "stratum", "field", "auditor_value",
-                                  "muse_value", "verdict", "evidence_url", "reviewer", "reviewed_on"], out)
+    write("quality_reviews.csv", QUALITY_REVIEW_COLS, out)
 
 
 GEOCODE_COLS = ["geo_id", "subject_type", "subject_id", "status", "latitude", "longitude", "match_type",
@@ -1660,6 +1663,48 @@ def build_dedup() -> None:
     write("dedup_candidates.csv", list(rows[0]), rows)
 
 
+def expected_seed_columns() -> dict[str, list[str]]:
+    """The CSV header each build_seeds-generated seed file must have."""
+    expected = {
+        "muse_manifest.csv": MANIFEST_COLS,
+        "muse_results.csv": RESULT_COLS,
+        "muse_candidates.csv": CAND_COLS,
+        "source_checks.csv": SOURCE_CHECK_COLS,
+        "quality_reviews.csv": QUALITY_REVIEW_COLS,
+        "geocodes.csv": GEOCODE_COLS,
+    }
+    report = ROOT / "dedup_report.csv"
+    if report.is_file():
+        try:
+            with report.open(encoding="utf-8-sig", newline="") as f:
+                header = next(csv.reader(f), [])
+        except (OSError, UnicodeDecodeError):
+            header = []
+        if header:
+            expected["dedup_candidates.csv"] = header
+    return expected
+
+
+def stale_seed_columns(seeds_dir: Path | None = None) -> list[str]:
+    """Generated seed files missing or whose header differs from what this code writes."""
+    directory = SEEDS if seeds_dir is None else Path(seeds_dir)
+    stale = []
+    for name, cols in expected_seed_columns().items():
+        path = directory / name
+        if not path.is_file():
+            stale.append(name)
+            continue
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as f:
+                header = next(csv.reader(f), [])
+        except (OSError, UnicodeDecodeError):
+            stale.append(name)
+            continue
+        if header != list(cols):
+            stale.append(name)
+    return stale
+
+
 def main(argv: list[str] | None = None) -> int:
     global RET
     global ALLOW_MISSING_INPUTS
@@ -1670,11 +1715,20 @@ def main(argv: list[str] | None = None) -> int:
                     help="override the seed guard and build even when received returns or re-checks are missing")
     ap.add_argument("--check-inputs", action="store_true",
                     help="only run the seed guard; build and publish nothing")
+    ap.add_argument("--check-seed-columns", action="store_true",
+                    help="only verify generated seed headers match this code; build and publish nothing")
     args = ap.parse_args(argv)
     RET = args.returns.resolve()
     previous_allow = ALLOW_MISSING_INPUTS
     ALLOW_MISSING_INPUTS = bool(args.allow_missing_inputs)
     try:
+        if args.check_seed_columns:
+            stale = stale_seed_columns()
+            if stale:
+                print("generated seed columns do not match build_seeds.py: " + ", ".join(stale),
+                      file=sys.stderr)
+                return 1
+            return 0
         if args.check_inputs:
             check_intake_inputs(ALLOW_MISSING_INPUTS)
             return 0

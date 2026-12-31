@@ -49,6 +49,9 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
         "  *intake_counts.py*status*)\n"
         "    printf 'packages=0\\ningested=0\\nopen=0\\n'\n"
         "    exit 0 ;;\n"
+        "  *build_seeds.py*--check-seed-columns*)\n"
+        '    if [[ ${STALE_SEED_COLUMNS:-0} == 1 ]]; then exit 1; fi\n'
+        "    exit 0 ;;\n"
         "  *build_seeds.py*)\n"
         '    if [[ " $* " == *" --check-inputs "* ]]; then\n'
         '        echo "BUILD_SEEDS --check-inputs" >> "$ORDER_LOG"\n'
@@ -184,6 +187,22 @@ def test_cycle_generates_missing_gitignored_seeds_before_dbt(tmp_path):
     assert order == ["BUILD_SEEDS", "DBT_BUILD"]
     assert (repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv").is_file()
     assert (repo / "analytics" / "dbt" / "seeds" / "dedup_candidates.csv").is_file()
+
+
+def test_cycle_rebuilds_seeds_when_seed_columns_are_stale_before_dbt(tmp_path):
+    repo, pgbin, order_log = _stage_repo(tmp_path, seeds=True, check_seeds=True)
+    old_seed = repo / "analytics" / "dbt" / "seeds" / "muse_results.csv"
+    old_seed.write_text("church_id\n1\n", encoding="utf-8")
+
+    proc = _run_cycle(tmp_path, repo, pgbin, env_extra={"STALE_SEED_COLUMNS": "1"})
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    order = order_log.read_text(encoding="utf-8").splitlines()
+    assert order == ["BUILD_SEEDS", "DBT_BUILD"]
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "seed columns do not match" in log
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[1] == "ok"
 
 
 def test_a_seed_guard_stop_stops_dbt_and_publishing(tmp_path):
