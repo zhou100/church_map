@@ -244,6 +244,11 @@ MANIFEST_COLS = ["church_id", "name", "known_city", "state", "latitude", "longit
 RESULT_FILES = [("results_current.csv", None), ("results_E.csv", "E"),
                 ("results_C.csv", "C"), ("results_D.csv", "D"), ("results_F.csv", "F"), ("results_H.csv", "H")]
 GROUPS = ("status", "address", "phone", "service", "kids")
+# Each fact group keeps the return date that produced it. A carried group keeps
+# its old date even when another field in the row is newly checked.
+CHECKED_AT_COLUMNS = ("status_checked_at", "address_checked_at", "phone_checked_at",
+                       "service_checked_at", "kids_checked_at", "website_checked_at")
+HOLD_COLUMNS = ("notes_conflict", "call_first_note_blocked", "call_first_pre2023_stale")
 RESULT_COLS = [
     "church_id", "batch", "entity_type", "status", "status_source_url", "status_source_type",
     "current_name", "official_url", "url_evidence", "facebook_page_url", "fb_page_evidence",
@@ -256,6 +261,7 @@ RESULT_COLS = [
     "address_unsupported", "call_first_note_blocked", "call_first_pre2023_stale",
     "call_first_live_verified", "call_first_live_checked_at",
     "notes_conflict", "website_live_verified", "last_pass", "source_file",
+    *CHECKED_AT_COLUMNS,
 ]
 
 # Fact groups and their proof/value columns. A later answer that leaves a group
@@ -288,14 +294,22 @@ def _truthy_text(value: object) -> bool:
     return str(value or "").strip().lower() in {"true", "1", "yes", "t"}
 
 
+def _answer_hold_flags(raw: dict) -> dict[str, str]:
+    """Computed hold flags for one raw answer (raw returns only carry notes/excerpts)."""
+    flags = call_first_screen_flags(raw)
+    flags["notes_conflict"] = "true" if notes_have_conflict(raw.get("notes") or "") else "false"
+    return flags
+
+
 def _carry_blocked(raw: dict) -> bool:
     """True when the new answer is a real closure/hidden/hold result, not a blank."""
     status = (raw.get("status") or "").strip().lower()
     if status in {"closed", "merged", "moved", "out_of_scope", "not_a_congregation", "duplicate"}:
         return True
-    if _truthy_text(raw.get("call_first_note_blocked")) or _truthy_text(raw.get("call_first_pre2023_stale")):
+    flags = _answer_hold_flags(raw)
+    if _truthy_text(flags.get("call_first_note_blocked")) or _truthy_text(flags.get("call_first_pre2023_stale")):
         return True
-    return notes_have_conflict(raw.get("notes") or "")
+    return _truthy_text(flags.get("notes_conflict"))
 
 
 def _group_missing(raw: dict, group: str) -> bool:
@@ -309,20 +323,25 @@ def _group_missing(raw: dict, group: str) -> bool:
     return not any((raw.get(col) or "").strip() for col in GROUP_VALUE_COLUMNS[group])
 
 
-def _carry_missing_groups(raw: dict, previous: dict | None) -> tuple[dict, list[str]]:
+def _carry_missing_groups(raw: dict, previous: dict | None
+                          ) -> tuple[dict, list[str], dict[str, str], list[str]]:
     """Carry stored fact groups whose value/proof is missing from the new answer.
 
     Values come from the previous return row together with their source URL,
-    source type and excerpt (the re-check builder later attaches the old
-    verdict/date from the file that produced them). A real closure, hidden
-    scope, conflict note or hold flag blocks the carry so those cases stay held.
+    source type, excerpt and group check date (the re-check builder later
+    attaches the old verdict/date from the file that produced them). A real
+    closure, hidden scope, conflict note or computed hold flag blocks the carry,
+    and an old conflict/hold is carried along with the restored facts.
     """
+    missing = {group for group in CARRY_GROUPS if _group_missing(raw, group)}
+    present = [group for group in CARRY_GROUPS if group not in missing]
     if not previous or _carry_blocked(raw):
-        return raw, []
+        return raw, [], {}, present
     raw = dict(raw)
     carried = []
+    holds = {}
     for group in CARRY_GROUPS:
-        if not _group_missing(raw, group):
+        if group not in missing:
             continue
         if not any((previous.get(col) or "").strip() for col in GROUP_VALUE_COLUMNS[group]):
             continue
@@ -330,9 +349,16 @@ def _carry_missing_groups(raw: dict, previous: dict | None) -> tuple[dict, list[
             if col in previous:
                 raw[col] = previous.get(col, "")
         carried.append(group)
-    if len(carried) == len(CARRY_GROUPS) and previous.get("checked_at"):
+    if carried:
+        if previous.get("notes") and not (raw.get("notes") or "").strip():
+            raw["notes"] = previous["notes"]
+        for col in HOLD_COLUMNS:
+            if _truthy_text(previous.get(col)):
+                raw[col] = "true"
+                holds[col] = "true"
+    if not present and carried and previous.get("checked_at"):
         raw["checked_at"] = previous["checked_at"]
-    return raw, carried
+    return raw, carried, holds, present
 
 
 # Candidate files in override order; task E rebuilds A/B rows under the same ref.
@@ -361,7 +387,8 @@ CAND_COLS = [
     "personal_phone_withheld", "service_times_unsupported", "address_unsupported",
     "call_first_note_blocked", "call_first_pre2023_stale",
     "call_first_live_verified", "call_first_live_checked_at",
-    "website_live_verified", "last_pass", "source_file",
+    "notes_conflict", "website_live_verified", "last_pass", "source_file",
+    *CHECKED_AT_COLUMNS,
 ]
 
 # Identity/locality fields a later return for the same candidate_ref must not erase
@@ -1069,18 +1096,27 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
             raw = apply_overlays(raw, "church", raw["church_id"], overlays, used)
             cid = raw["church_id"]
             previous = current.get(cid)
-            raw, carried = _carry_missing_groups(raw, previous)
+            raw, carried, holds, present = _carry_missing_groups(raw, previous)
             for group in carried:
                 old_file = source_of_group.get((cid, group), previous.get("source_file", ""))
                 if old_file:
                     carried_files[("church", cid, group)] = old_file
                     source_of_group[(cid, group)] = old_file
-            for group in CARRY_GROUPS:
-                if group not in carried and group in GROUPS:
+            for group in present:
+                if group in GROUPS:
                     source_of_group[(cid, group)] = fname
             for g, fp in raw_fingerprints(raw, GROUPS).items():
                 fps[(cid, g)] = fp
             r = sanitize(dict(raw), fname, bulk)
+            r.update(holds)
+            for group in CARRY_GROUPS:
+                col = f"{group}_checked_at"
+                if group in carried:
+                    r[col] = (previous.get(col) or previous.get("checked_at") or "")
+                elif group in present:
+                    r[col] = r.get("checked_at", "")
+                else:
+                    r[col] = ""
             r["last_pass"] = label or pilot_passes.get(cid, "A")
             r["source_file"] = fname
             r["batch"] = batch_of.get(cid, "")
@@ -1133,39 +1169,46 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                 cid = r["candidate_ref"]
                 r = apply_overlays(r, "candidate", cid, overlays, used)
                 r = drop_stale_facts(r, cid)
-                if cid in current:
-                    previous = current[cid]
+                previous = current.get(cid)
+                if previous:
                     for col in CANDIDATE_IDENTITY_COLS:
                         if not (r.get(col) or "").strip() and (previous.get(col) or "").strip():
                             r[col] = previous[col]
-                    r, carried = _carry_missing_groups(r, previous)
-                    for group in carried:
-                        old_file = source_of_group.get((cid, group), previous.get("source_file", ""))
-                        if old_file:
-                            carried_files[("candidate", cid, group)] = old_file
-                            source_of_group[(cid, group)] = old_file
-                    for group in CARRY_GROUPS:
-                        if group not in carried and group in GROUPS:
-                            source_of_group[(cid, group)] = fname
-                else:
-                    for group in CARRY_GROUPS:
-                        if group in GROUPS and not _group_missing(r, group):
-                            source_of_group[(cid, group)] = fname
+                r, carried, holds, present = _carry_missing_groups(r, previous)
+                for group in carried:
+                    old_file = source_of_group.get((cid, group), previous.get("source_file", ""))
+                    if old_file:
+                        carried_files[("candidate", cid, group)] = old_file
+                        source_of_group[(cid, group)] = old_file
+                for group in present:
+                    if group in GROUPS:
+                        source_of_group[(cid, group)] = fname
                 for g, fp in raw_fingerprints(r, GROUPS).items():
                     fps[(cid, g)] = fp
                 r = {**r, "candidate_id": cid, "task": r.get("task") or task, "format": "v3"}
                 # A work package that re-delivers a ref is a re-check (refs are permanent, D11):
                 # the region/round the candidate came from stays. Task E's rebuild of A/B is a pass of its own.
-                if cid in current and re.match(r"WP\d{4}$", task):
-                    r["task"] = current[cid]["task"]
+                if previous and re.match(r"WP\d{4}$", task):
+                    r["task"] = previous["task"]
             else:
                 cid = f"{task}-{i:02d}"
                 release(used, "candidate", cid)
                 for g in GROUPS:
                     fps.pop((cid, g), None)
                 fps[(cid, "address")] = fact_fingerprint(r, "candidate")  # v2 source backs the address
+                previous = None; carried = []; holds = {}
+                present = [g for g in CARRY_GROUPS if not _group_missing(r, g)]
                 r = candidate_from_v2(r, cid, task)
             r = sanitize(r, fname, bulk)
+            r.update(holds)
+            for group in CARRY_GROUPS:
+                col = f"{group}_checked_at"
+                if group in carried:
+                    r[col] = (previous.get(col) or previous.get("checked_at") or "")
+                elif group in present:
+                    r[col] = r.get("checked_at", "")
+                else:
+                    r[col] = ""
             host = r.get("meets_in_building_of", "")
             r["host_church_id"] = host if host.isdigit() else ""
             r["host_venue_name"] = "" if host.isdigit() else host

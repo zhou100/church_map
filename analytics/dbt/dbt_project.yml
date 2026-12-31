@@ -80,6 +80,12 @@ seeds:
         match_confidence: text
         duplicate_of_church_id: bigint
         checked_at: timestamptz
+        status_checked_at: timestamptz
+        address_checked_at: timestamptz
+        phone_checked_at: timestamptz
+        service_checked_at: timestamptz
+        kids_checked_at: timestamptz
+        website_checked_at: timestamptz
         personal_phone_withheld: boolean
         checked_at_reliable: boolean
         service_times_unsupported: boolean
@@ -133,6 +139,12 @@ seeds:
         match_confidence: text
         found_via: text
         checked_at: timestamptz
+        status_checked_at: timestamptz
+        address_checked_at: timestamptz
+        phone_checked_at: timestamptz
+        service_checked_at: timestamptz
+        kids_checked_at: timestamptz
+        website_checked_at: timestamptz
         checked_at_reliable: boolean
         personal_phone_withheld: boolean
         service_times_unsupported: boolean

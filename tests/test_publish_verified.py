@@ -210,3 +210,19 @@ def test_rls_that_hides_rows_stops_the_plan():
         with pytest.raises(SystemExit, match='publish_log'):
             check_as_reader()
         con.rollback()
+
+def test_each_written_fact_uses_its_own_check_date():
+    from scripts import publish_verified as publisher
+    row = {
+        "checked_at": "2026-12-01T00:00:00Z",
+        "status_checked_at": "2026-09-01T00:00:00Z",
+        "address_checked_at": "2026-09-01T00:00:00Z",
+        "phone_checked_at": "2026-12-01T00:00:00Z",
+        "status_source_url": "https://one.example/events",
+    }
+    # A carried address keeps its old date; a new phone uses its new date.
+    assert publisher._verified_at(row, {"address"}) == "2026-09-01T00:00:00Z"
+    assert publisher._verified_at(row, {"phone"}) == "2026-12-01T00:00:00Z"
+    assert publisher._verified_at(row, {"address", "phone"}) == "2026-12-01T00:00:00Z"
+    assert publisher._group_checked_at(row, "address") == "2026-09-01T00:00:00Z"
+    assert publisher._group_checked_at(row, "phone") == "2026-12-01T00:00:00Z"

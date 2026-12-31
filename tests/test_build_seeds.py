@@ -981,8 +981,8 @@ def test_good_fields_from_same_row_still_replace_and_are_rechecked(tmp_path, mon
 @pytest.mark.parametrize("patch", [
     {"status": "closed"},
     {"notes": "Conflict: moved to another congregation"},
-    {"call_first_note_blocked": "true"},
-    {"call_first_pre2023_stale": "true"},
+    {"notes": "The church ceased meeting at this location"},          # computed note hold
+    {"notes": "Latest date: 2019"},                           # computed pre-2023 hold
 ])
 def test_true_closed_hidden_and_hold_answers_do_not_carry(tmp_path, monkeypatch, patch):
     ret, seeds = _carry_env(tmp_path, monkeypatch)
@@ -1025,3 +1025,38 @@ def test_candidate_missing_address_carries_stored_group(tmp_path, monkeypatch):
     row = list(csv.DictReader((seeds / "muse_candidates.csv").open(encoding="utf-8")))[0]
     assert row["street_address"] == "10 Main St" and row["address_source_url"] == "https://grace.example/contact"
     assert row["phone"] == "(916) 555-0100"
+
+def test_old_conflict_and_hold_flags_carry_with_the_facts(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    old = dict(CARRY_ROW, notes="Conflict: moved to another congregation")
+    _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
+    later = {c: "" for c in CARRY_RESULT_COLS}
+    later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z"})
+    _write(ret / "results_WP1001.csv", CARRY_RESULT_COLS, [later])
+    bs.build_results({"1": "A"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["street_address"] == "100 Main St"
+    assert row["notes_conflict"] == "true" and row["call_first_note_blocked"] == "true"
+
+
+def test_carried_groups_keep_their_own_old_date_when_row_has_a_new_field(tmp_path, monkeypatch):
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    old = dict(CARRY_ROW)
+    for col in ("kids_program_verbatim", "kids_source_url", "kids_source_type", "kids_excerpt"):
+        old[col] = ""  # old row had no kids group
+    _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
+    new = {c: "" for c in CARRY_RESULT_COLS}
+    new.update({"church_id": "1", "status": "unresolved",
+                "phone": "(650) 555-0199", "phone_source_url": "https://one.example/contact",
+                "phone_source_type": "own_site", "phone_excerpt": "Call (650) 555-0199",
+                "checked_at": "2026-12-01T00:00:00Z"})
+    _write(ret / "results_WP1001.csv", CARRY_RESULT_COLS, [new])
+    bs.build_results({"1": "A"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["checked_at"] == "2026-12-01T00:00:00Z"
+    assert row["status_checked_at"] == "2026-10-20T00:00:00Z"
+    assert row["address_checked_at"] == "2026-10-20T00:00:00Z"
+    assert row["service_checked_at"] == "2026-10-20T00:00:00Z"
+    assert row["website_checked_at"] == "2026-10-20T00:00:00Z"
+    assert row["phone_checked_at"] == "2026-12-01T00:00:00Z"
+    assert row["kids_checked_at"] == ""

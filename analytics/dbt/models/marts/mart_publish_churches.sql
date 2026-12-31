@@ -14,7 +14,9 @@ with d as (
 m as (
     select church_id, address_source_url, phone_source_url, service_source_url, kids_source_url,
            phone_source_type, service_source_type, kids_source_type, url_evidence,
-           status_source_url, status_source_type
+           status_source_url, status_source_type,
+           status_checked_at, address_checked_at, phone_checked_at,
+           service_checked_at, kids_checked_at, website_checked_at
     from {{ ref('stg_muse_results') }}
 ),
 r as (
@@ -75,7 +77,9 @@ facts as (
                   and not (coalesce(r.pin_check, '') = 'matches'
                            and coalesce(d.proposed_pin_moves_m, 0) <= 1000)
              then d.proposed_longitude end                                  as longitude,
-        d.muse_checked_at                                                   as checked_at
+        d.muse_checked_at                                                   as checked_at,
+        m.status_checked_at, m.address_checked_at, m.phone_checked_at,
+        m.service_checked_at, m.kids_checked_at, m.website_checked_at
     from d
     left join m using (church_id)
     left join r using (church_id)
@@ -105,6 +109,8 @@ select
     case when in_scope then latitude end             as latitude,
     case when in_scope then longitude end            as longitude,
     checked_at,
+    status_checked_at, address_checked_at, phone_checked_at,
+    service_checked_at, kids_checked_at, website_checked_at,
     url_evidence, website_verified, directory_city, muse_city, match_confidence, notes_conflict,
     geocode_match_type, proposed_pin_usable, proposed_pin_moves_m, pin_correction_safe, pin_check
 from facts

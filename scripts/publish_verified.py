@@ -88,6 +88,11 @@ NEW_FIELDS = ["name", "denomination", "readiness_status", "address", "city", "st
               "service_languages", "kids_program", "website", "facebook_url", "latitude", "longitude"]
 # A written fact -> the mart columns holding where it was stated.
 SOURCES = {"address": "address", "phone": "phone", "service_times": "service", "kids_program": "kids"}
+# A fact group carries its own check date (a carried old fact keeps its old date).
+FIELD_GROUP = {"address": "address", "city": "address", "state": "address", "zip_code": "address",
+               "phone": "phone", "service_times": "service", "service_languages": "service",
+               "kids_program": "kids", "website": "website", "facebook_url": "website",
+               "latitude": "address", "longitude": "address"}
 FACTS = set(CHURCH_FIELDS) - {"scope_status", "display_tradition", "readiness_status"}
 # --revert also undoes scripts/restore_denomination.py, which logs this column too.
 REVERT_TYPES = COLUMNS | {"extracted_denomination": "text"}
@@ -162,6 +167,25 @@ def plan_fields(
             continue
         out.append((field, "fill" if _blank(old) else "replace", old, new))
     return out
+
+
+def _group_checked_at(row: dict, group: str):
+    value = row.get(f"{group}_checked_at")
+    return row.get("checked_at") if _blank(value) else value
+
+
+def _verified_at(row: dict, fields) -> object:
+    """Newest own check date among the groups actually written in this row."""
+    dates = []
+    for field in fields:
+        group = FIELD_GROUP.get(field)
+        if group:
+            value = row.get(f"{group}_checked_at")
+            if not _blank(value):
+                dates.append(str(value))
+    if row.get("status_source_url") and not _blank(row.get("status_checked_at")):
+        dates.append(str(row.get("status_checked_at")))
+    return max(dates) if dates else row.get("checked_at")
 
 
 def _text(value) -> str | None:
@@ -416,7 +440,7 @@ def _sources(cur, run_id: str, church_id: int, row: dict, written: set[str]) -> 
             "values (%s, %s, %s, %s, %s, %s, %s) on conflict (church_id, field) do update set "
             "source_url = excluded.source_url, source_type = excluded.source_type, checked_at = excluded.checked_at, "
             "recheck_verdict = excluded.recheck_verdict, run_id = excluded.run_id",
-            (church_id, field, url, kind, row.get("checked_at"),
+            (church_id, field, url, kind, _group_checked_at(row, group),
              "facebook_page" if kind == "fb_page" else "verified", run_id))
 
 
@@ -428,8 +452,9 @@ def apply(prod, plan: list[dict], run_id: str) -> dict:
                 row, changes = p["row"], p["changes"]
                 written = {f for f, _, _, _ in changes}
                 stamp = {}
-                if written & (FACTS | set(NEW_FIELDS)) and row.get("checked_at"):
-                    stamp = {"verified_at": row["checked_at"], "verified_by": VERIFIED_BY}
+                stamp_at = _verified_at(row, written)
+                if written & (FACTS | set(NEW_FIELDS)) and not _blank(stamp_at):
+                    stamp = {"verified_at": stamp_at, "verified_by": VERIFIED_BY}
                 if p["kind"] == "insert":
                     values = {f: new for f, _, _, new in changes} | stamp | {"source": "muse", "external_id": row["external_id"]}
                     cols = list(values)
