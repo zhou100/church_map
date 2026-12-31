@@ -14,9 +14,9 @@ Allowed ``readiness_status`` writes:
 Every other value or action is rejected as ``invalid_change`` by the gate.
 Rows whose only change is a valid ``readiness_status`` write are exempt from
 ``FACT_ROW_LIMIT`` (200) so the initial bulk fill never stalls routine
-publishing. If a run would clear or downgrade more than 200 rows, all
-``readiness_status`` writes in that run are held with reason
-``readiness_downgrade_limit``.
+publishing. If a run would clear or downgrade more than 200 rows, the
+clear/downgrade rows are held with reason ``readiness_downgrade_limit`` while
+upgrade and fill rows keep their normal section-R path.
 """
 from __future__ import annotations
 

@@ -28,7 +28,7 @@ r as (
         x.verified_active,
         x.address_displayable,
         x.kids_displayable,
-        x.visit_ready,
+        coalesce(rs.readiness_status = 'visit_ready', false) as visit_ready,
         coalesce(rs.readiness_status = 'call_first', false) as call_first
     from {{ ref('int_location_readiness') }} x
     left join {{ ref('stg_readiness_status') }} rs using (church_id)
@@ -47,7 +47,7 @@ r as (
         p.verified_active,
         p.address_displayable,
         p.kids_displayable,
-        p.visit_ready,
+        coalesce(rs.readiness_status = 'visit_ready', false) as visit_ready,
         coalesce(rs.readiness_status = 'call_first', false) as call_first
     from {{ ref('int_published_candidate_readiness') }} p
     left join {{ ref('stg_readiness_status') }} rs using (church_id)
@@ -66,7 +66,7 @@ r as (
         x.verified_active,
         x.address_displayable,
         x.kids_displayable,
-        x.visit_ready,
+        coalesce(rs.readiness_status = 'visit_ready', false) as visit_ready,
         coalesce(rs.readiness_status = 'call_first', false) as call_first
     from {{ ref('int_location_readiness') }} x
     left join {{ ref('stg_readiness_status') }} rs using (church_id)

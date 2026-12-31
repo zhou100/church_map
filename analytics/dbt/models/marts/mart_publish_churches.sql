@@ -25,6 +25,11 @@ r as (
 cf as (
     select church_id, readiness_status from {{ ref('int_call_first_readiness') }}
 ),
+keep as (
+    select church_id, keep_visit_ready, move_to_call_first
+    from {{ ref('int_readiness_grace') }}
+    where subject_type = 'church'
+),
 holds as (
     select church_id from {{ ref('stg_reviewed_holds') }}
 ),
@@ -33,7 +38,11 @@ facts as (
         d.church_id,
         nullif(d.scope_status, 'in_scope')                                  as scope_status,
         d.display_tradition,
-        cf.readiness_status,
+        case
+            when k.keep_visit_ready then 'visit_ready'
+            when k.move_to_call_first then 'call_first'
+            else cf.readiness_status
+        end as readiness_status,
         d.scope_status in ('in_scope', 'in_scope_labeled')                  as in_scope,
         d.display_street_address                                            as address,
         d.display_city                                                      as city,
@@ -84,6 +93,7 @@ facts as (
     left join m using (church_id)
     left join r using (church_id)
     left join cf using (church_id)
+    left join keep k using (church_id)
 )
 select
     church_id, scope_status, display_tradition,

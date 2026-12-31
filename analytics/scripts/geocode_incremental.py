@@ -64,6 +64,15 @@ INPUT_SQL = """
          'new_congregation' as reason, profile_ready
     from analytics.mart_new_congregations where address_displayable
   union all
+  select 'candidate:'||p.candidate_id, p.published_name, p.published_street, p.city, p.state,
+         p.zip_code, p.latitude, p.longitude, 'published_candidate' as reason, true
+    from analytics.stg_published_candidates p
+   where p.published_street is not null and btrim(p.published_street) <> ''
+     and not exists (
+         select 1 from analytics.mart_new_congregations n
+          where n.candidate_id = p.candidate_id
+     )
+  union all
   select 'church:'||d.church_id, d.display_name, d.display_street_address, d.city, d.state,
          d.display_zip, d.latitude, d.longitude,
          case when r.pin_check = 'off' then 'pin_off' else 'verify_pin' end, d.visit_ready
@@ -487,8 +496,25 @@ def main() -> int:
         # longer show in the ledger: forget their reviews and let review_directions redo them.
         forget_reviews(raw_path.name)
     known = {key(r): r for r in ledger}
+    index_by_key = {key(r): i for i, r in enumerate(ledger)}
+
+    def upsert(entry: dict) -> None:
+        k = key(entry)
+        if k in index_by_key:
+            ledger[index_by_key[k]] = entry
+        else:
+            index_by_key[k] = len(ledger)
+            ledger.append(entry)
+        known[k] = entry
+
+    # A row without a city cannot be placed reliably; set that row aside alone
+    # with a row-level failure instead of submitting it or failing its batch.
+    set_aside = [row for row in rows if not str(row.get("city") or "").strip()]
+    set_aside_ids = {row["geo_id"] for row in set_aside}
     pending = []
     for row in rows:
+        if row["geo_id"] in set_aside_ids:
+            continue
         entry = known.get(key(row))
         if entry is None or retryable(entry):
             pending.append(row)
@@ -508,20 +534,30 @@ def main() -> int:
     failed_batch_ids = set()
     failed_batches = 0
     failed_rows = 0
+    if set_aside:
+        changed = False
+        for row in set_aside:
+            previous = known.get(key(row))
+            if previous and previous.get("status") == "ok":
+                continue
+            entry = row_failure_entry(row, "missing_city",
+                                      "Missing city; set aside without Census submission",
+                                      MAX_BATCH_RETRIES)
+            entry["source"] = "missing_city"
+            upsert(entry)
+            new_ids.add(row["geo_id"])
+            failed_rows += 1
+            changed = True
+        if changed and (args.fetch or not LEDGER.exists()):
+            try:
+                write_ledger(ledger)
+            except OSError as exc:
+                print(f"geocode: failed to persist ledger {LEDGER} after missing-city set-aside: {exc}", file=sys.stderr)
+                return 1
     retry_rows = sum(1 for row in pending if key(row) in known)
     if pending:
         HISTORY.mkdir(exist_ok=True)
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        index_by_key = {key(r): i for i, r in enumerate(ledger)}
-
-        def upsert(entry: dict) -> None:
-            k = key(entry)
-            if k in index_by_key:
-                ledger[index_by_key[k]] = entry
-            else:
-                index_by_key[k] = len(ledger)
-                ledger.append(entry)
-            known[k] = entry
 
         recovered, remaining = _recover_archived_responses(pending, digest, known)
         if recovered:

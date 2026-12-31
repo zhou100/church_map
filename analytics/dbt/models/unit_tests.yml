@@ -205,6 +205,9 @@ unit_tests:
       - input: ref('stg_churches')
         rows:
           - {church_id: 7, city: Pacifica}
+      - input: ref('stg_published_candidates')
+        format: sql
+        rows: "select null::text as candidate_id, null::text as published_street, null::text as city, null::text as zip_code where false"
     expect:
       rows:
         - {geo_id: 'candidate:X-1', address_unchanged: true, pin_usable: true}
@@ -523,6 +526,9 @@ unit_tests:
         rows:
           - {church_id: 1, readiness_status: null}
           - {church_id: 2, readiness_status: null}
+      - input: ref('int_readiness_grace')
+        format: sql
+        rows: "select null::bigint as church_id, null::boolean as keep_visit_ready, null::boolean as move_to_call_first where false"
     expect:
       rows:
         - {church_id: 1, scope_status: pending, address: null, zip_code: null, address_source_url: null, address_source_type: null, phone: null, phone_source_url: null, phone_source_type: null, service_times: null, service_languages: null, service_source_url: null, service_source_type: null, kids_program: null, kids_source_url: null, kids_source_type: null, website: null, facebook_url: null, latitude: null, longitude: null}
@@ -1236,6 +1242,9 @@ unit_tests:
           - {church_id: 3, pin_check: 'off'}
       - input: ref('int_call_first_readiness')
         rows: []
+      - input: ref('int_readiness_grace')
+        format: sql
+        rows: "select null::bigint as church_id, null::boolean as keep_visit_ready, null::boolean as move_to_call_first where false"
     expect:
       rows:
         - {church_id: 1, latitude: null, longitude: null}

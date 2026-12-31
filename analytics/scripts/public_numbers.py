@@ -51,7 +51,7 @@ CITY_SQL = f"""
 with all_churches as (
     select c.city, c.state,
            r.is_in_scope, r.verified_active, r.address_displayable,
-           r.coords_ok, r.visit_ready,
+           r.coords_ok, coalesce(rs.readiness_status = 'visit_ready', false) as visit_ready,
            coalesce(rs.readiness_status = 'call_first', false) as call_first
     from analytics.int_location_readiness r
     join analytics.stg_churches c using (church_id)
@@ -60,7 +60,7 @@ with all_churches as (
     union all
     select p.city, p.state,
            p.is_in_scope, p.verified_active, p.address_displayable,
-           p.coords_ok, p.visit_ready,
+           p.coords_ok, coalesce(rs.readiness_status = 'visit_ready', false) as visit_ready,
            coalesce(rs.readiness_status = 'call_first', false) as call_first
     from analytics.int_published_candidate_readiness p
     left join analytics.stg_readiness_status rs using (church_id)

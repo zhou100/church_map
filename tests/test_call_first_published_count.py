@@ -21,18 +21,21 @@ def test_snapshot_carries_published_readiness_status():
     assert 'ADD COLUMN IF NOT EXISTS readiness_status text' in loader
 
 
-def test_public_call_first_counts_come_from_published_status_only():
+def test_public_readiness_counts_come_from_published_status_only():
     coverage = (ROOT / 'analytics/dbt/models/marts/mart_coverage_snapshot.sql').read_text(encoding='utf-8')
+    assert coverage.count("coalesce(rs.readiness_status = 'visit_ready', false) as visit_ready") == 3
     assert coverage.count("coalesce(rs.readiness_status = 'call_first', false) as call_first") == 3
     assert "int_call_first_readiness" not in coverage
     assert "int_published_call_first_readiness" not in coverage
     assert coverage.count("left join {{ ref('stg_readiness_status') }} rs using (church_id)") == 3
 
     numbers = (ROOT / 'analytics/scripts/public_numbers.py').read_text(encoding='utf-8')
+    assert numbers.count("coalesce(rs.readiness_status = 'visit_ready', false) as visit_ready") == 2
     assert numbers.count("coalesce(rs.readiness_status = 'call_first', false) as call_first") == 2
     assert "int_call_first_readiness" not in numbers
     assert "int_published_call_first_readiness" not in numbers
     assert numbers.count('left join analytics.stg_readiness_status rs using (church_id)') == 2
+    assert (ROOT / 'analytics/dbt/tests/assert_visit_ready_count_matches_published.sql').exists()
 
 
 def test_reviewed_holds_are_keyed_only_by_church_id_and_leave_directory_marts():

@@ -5,8 +5,13 @@ with g as (
     select * from {{ ref('stg_geocodes') }}
 ),
 current_address as (
-    select 'candidate' as subject_type, candidate_id as subject_id, street_address, city, zip
-    from {{ ref('stg_muse_candidates') }}
+    select 'candidate' as subject_type,
+           c.candidate_id as subject_id,
+           coalesce(p.published_street, c.street_address) as street_address,
+           coalesce(p.city, c.city) as city,
+           coalesce(p.zip_code, c.zip) as zip
+    from {{ ref('stg_muse_candidates') }} c
+    left join {{ ref('stg_published_candidates') }} p using (candidate_id)
     union all
     select 'church', m.church_id::text, m.street_address, coalesce(m.city, c.city), m.zip
     from {{ ref('stg_muse_results') }} m

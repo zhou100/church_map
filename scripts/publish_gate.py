@@ -26,7 +26,6 @@ from scripts.call_first_publish import (
     READINESS_DOWNGRADE_LIMIT,
     READINESS_DOWNGRADE_REASON,
     READINESS_FIELD,
-    has_readiness_write,
     is_readiness_downgrade_or_clear,
     is_readiness_only_row,
     is_readiness_transition,
@@ -339,12 +338,13 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
         global_reasons.add('auto_limit')
     if sum(any(is_pending_fill(r['kind'], c) for c in r['changes']) for r in decisions) > PENDING_FILL_LIMIT:
         global_reasons.add('pending_fill_limit')
-    # Stop all status writes in this run when it would clear or downgrade more
-    # than 200 rows; unrelated routine rows without a status write still proceed.
+    # Hold only the clear/downgrade batch when it exceeds 200 rows. Upgrades and
+    # fills keep their normal R review path, so a held downgrade batch can never
+    # block them.
     if sum(any(is_readiness_downgrade_or_clear(c) for c in r['changes'])
            for r in decisions) > READINESS_DOWNGRADE_LIMIT:
         for r in decisions:
-            if has_readiness_write(r):
+            if any(is_readiness_downgrade_or_clear(c) for c in r['changes']):
                 r['reasons'] = sorted(set(r['reasons']) | {READINESS_DOWNGRADE_REASON})
     for r in decisions:
         r['reasons'] = sorted(set(r['reasons']) | global_reasons)

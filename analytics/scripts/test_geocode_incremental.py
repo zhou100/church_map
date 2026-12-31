@@ -379,6 +379,19 @@ class BatchAndRetryTests(unittest.TestCase):
     def ledger(self):
         return list(csv.DictReader(gi.LEDGER.open(encoding="utf-8")))
 
+    def test_row_without_city_is_set_aside_alone(self):
+        input_path, rows = self.make_input(2)
+        rows[0]["city"] = ""
+        gi.write_csv(input_path, gi.INPUT_COLS, rows)
+        self.run_main(input_path, "--fetch")
+        # The city-less row is not submitted; the other row goes to Census alone.
+        self.assertEqual(self.calls, [[rows[1]["geo_id"]]])
+        output = {r["geo_id"]: r for r in self.output()}
+        self.assertEqual(output[rows[0]["geo_id"]]["status"], "failed")
+        self.assertEqual(output[rows[0]["geo_id"]]["match_type"], gi.ROW_ERROR_MATCH_TYPE)
+        self.assertIn("Missing city", output[rows[0]["geo_id"]]["notes"])
+        self.assertEqual(output[rows[1]["geo_id"]]["status"], "ok")
+
     def test_zero_pending_does_not_call_census(self):
         input_path, _ = self.make_input(0)
         gi.write_csv(gi.LEDGER, gi.LEDGER_COLS, [])

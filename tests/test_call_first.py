@@ -892,7 +892,7 @@ def test_can_clear_readiness_requires_positive_reason_for_call_first():
     assert can_clear_readiness("visit_ready", {})
 
 
-def test_gate_stops_all_status_writes_when_downgrades_or_clears_exceed_200():
+def test_held_downgrades_do_not_block_upgrades_and_remain_pending():
     now = dt.datetime(2026, 12, 17, 10, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
     ok_results = {"results": [{"status": "success"}]}
     health = {"read_only": False}
@@ -910,17 +910,23 @@ def test_gate_stops_all_status_writes_when_downgrades_or_clears_exceed_200():
     res_ok = gate.evaluate(base, ok_results, "2026-12-17", [], health, now=now)
     assert res_ok["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 0
 
-    # 201st clear/downgrade stops ALL status writes (including upgrades), leaving plain phone fills auto.
+    # 201st clear/downgrade holds only the 211 downgrade/clear rows; upgrades and
+    # plain phone fills keep their normal path.
     over = base + [_upd(999, [("readiness_status", "clear", "call_first", None)], readiness_clear_reason="closed")]
     res_over = gate.evaluate(over, ok_results, "2026-12-17", [], health, now=now)
     assert res_over["run_reasons"] == []
     by_id = {r["church_id"]: r for r in res_over["rows"]}
-    assert res_over["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 211
-    for cid in (*range(1, 211), 999):
+    assert res_over["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 201
+    for cid in (*range(1, 101), *range(101, 201), 999):
         assert READINESS_DOWNGRADE_REASON in by_id[cid]["reasons"]
         assert by_id[cid]["decision"] == "pending"
         assert pa.section(by_id[cid], set()) is None
         assert intake_counts._section(by_id[cid], set()) == "full_review"
+    for cid in range(201, 211):
+        assert READINESS_DOWNGRADE_REASON not in by_id[cid]["reasons"]
+        assert by_id[cid]["reasons"] == []
+        assert by_id[cid]["decision"] == "auto"
+        assert pa.section(by_id[cid], set()) == "R"
     for cid in range(301, 306):
         assert by_id[cid]["reasons"] == []
         assert by_id[cid]["decision"] == "auto"

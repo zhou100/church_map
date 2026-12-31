@@ -62,7 +62,6 @@ from scripts.call_first_publish import (
     READINESS_FIELD,
     READINESS_VALUES,
     can_clear_readiness,
-    has_readiness_write,
     is_readiness_downgrade_or_clear,
 )
 
@@ -557,8 +556,8 @@ def main(argv: list[str] | None = None) -> int:
         plan = [p for p in plan if not d1_held(p)]
         held_readiness = 0
         if sum(any(is_readiness_downgrade_or_clear(c) for c in p["changes"]) for p in plan) > READINESS_DOWNGRADE_LIMIT:
-            held_readiness = sum(has_readiness_write(p) for p in plan)
-            plan = [p for p in plan if not has_readiness_write(p)]
+            held_readiness = sum(any(is_readiness_downgrade_or_clear(c) for c in p["changes"]) for p in plan)
+            plan = [p for p in plan if not any(is_readiness_downgrade_or_clear(c) for c in p["changes"])]
         diff = write_diff(plan, run_id, args.diff_dir)
         counts = {"mart_churches": len(churches), "mart_new": len(new),
                   "update_rows": sum(p["kind"] == "update" for p in plan),
