@@ -20,6 +20,7 @@ with r as materialized (
         muse_status,
         scope_status,
         address_source_type,
+        has_street_text,
         address_displayable,
         address_is_worship_location,
         service_source_type,
@@ -28,6 +29,7 @@ with r as materialized (
         phone_displayable,
         phone_source_type,
         coords_ok,
+        identity_conflict,
         pin_check,
         proposed_pin_usable,
         proposed_pin_moves_m
@@ -54,18 +56,22 @@ eligible as (
         r.in_visit_ready_coverage
             and r.is_in_scope
             and not r.visit_ready
-            and not r.verified_active
-            and coalesce(r.muse_status, '') = 'unresolved'
-            and r.address_source_type = 'own_site'
+            -- R6: a church marked active may be call_first as long as it is not
+            -- visit ready and not closed; unresolved is the other eligible state.
+            and coalesce(r.muse_status, '') in ('unresolved', 'active')
+            and coalesce(r.address_source_type, '') in ('own_site', 'denomination')
+            and coalesce(r.has_street_text, false)
             and r.address_displayable
             and coalesce(r.address_is_worship_location, '') = 'yes'
-            and r.service_source_type = 'own_site'
+            and coalesce(r.service_source_type, '') in ('own_site', 'denomination')
             and r.service_displayable
             and (
                 r.website_verified
-                or (r.phone_displayable and r.phone_source_type = 'own_site')
+                or (r.phone_displayable
+                    and coalesce(r.phone_source_type, '') in ('own_site', 'denomination'))
             )
             and r.coords_ok
+            and not coalesce(r.identity_conflict, false)
             -- Follow int_location_readiness: a usable Census pin supersedes
             -- pin_check='off', and any pin move > 1,000 m stays excluded.
             and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))

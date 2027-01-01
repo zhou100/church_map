@@ -100,6 +100,16 @@ joined as (
             and lower(btrim(c.city)) = lower(btrim(m.city))
             and not coalesce(m.notes_conflict, false)                 as pin_correction_safe,
         m.address_is_worship_location,
+        -- R6/R7 wrong-identity guard: Muse's official site disagrees with the
+        -- directory's published site and its address also disagrees with the
+        -- published address (e.g. two different churches with the same name).
+        (
+            c.website is not null and m.official_url is not null
+            and {{ url_host('c.website') }} <> ''
+            and {{ url_host('m.official_url') }} <> ''
+            and {{ url_host('c.website') }} <> {{ url_host('m.official_url') }}
+            and {{ street_name_key('c.street_text') }} <> {{ street_name_key('m.street_address') }}
+        )                                                             as identity_conflict,
         coalesce(m.fb_last_post_date >= a.as_of_date - 365, false)    as fb_page_fresh,
         m.street_address is not null                                  as muse_has_address,
         m.address_source_type,
@@ -111,13 +121,32 @@ joined as (
         m.kids_source_type,
         coalesce(h.hold_address, false)                               as hold_address,
         coalesce(h.hold_service, false)                               as hold_service,
+        (
+            c.street_text is not null
+            and (
+                c.has_house_number
+                or (coalesce(c.has_google_address, false)
+                    and (coalesce(m.pin_check, '') = 'matches'
+                         or coalesce(pin.pin_usable, false)))
+            )
+        )                                                             as published_address_ok,
         coalesce(k.address_source_verified, false)                    as address_source_verified,
         coalesce(k.phone_source_verified, false)                      as phone_source_verified,
         coalesce(k.service_source_verified, false)                    as service_source_verified,
         coalesce(k.kids_source_verified, false)                       as kids_source_verified,
         m.official_url is not null
             and (coalesce(m.url_evidence, 'name_only') <> 'name_only'
-                 or coalesce(m.website_live_verified, false))         as website_verified,
+                 or coalesce(m.website_live_verified, false)
+                 or (coalesce(k.status_source_verified, false) and {{ url_host('m.official_url') }} <> ''
+                     and {{ url_host('m.official_url') }} = {{ url_host('m.status_source_url') }})
+                 or (coalesce(k.address_source_verified, false) and {{ url_host('m.official_url') }} <> ''
+                     and {{ url_host('m.official_url') }} = {{ url_host('m.address_source_url') }})
+                 or (coalesce(k.phone_source_verified, false) and {{ url_host('m.official_url') }} <> ''
+                     and {{ url_host('m.official_url') }} = {{ url_host('m.phone_source_url') }})
+                 or (coalesce(k.service_source_verified, false) and {{ url_host('m.official_url') }} <> ''
+                     and {{ url_host('m.official_url') }} = {{ url_host('m.service_source_url') }})
+                 or (coalesce(k.kids_source_verified, false) and {{ url_host('m.official_url') }} <> ''
+                     and {{ url_host('m.official_url') }} = {{ url_host('m.kids_source_url') }})) as website_verified,
         coalesce(m.website_live_verified, false)                      as website_live_verified,
         m.facebook_page_url is not null and m.fb_page_evidence is not null as fb_page_linkable,
         -- A Census pin for the verified address: proposed only. How it replaces the
@@ -151,6 +180,8 @@ select
         and is_in_scope
         and verified_active
         and address_displayable
+        and published_address_ok
+        and not identity_conflict
         -- The address must be where they meet. "no" (office, mailing) and "unknown"
         -- stay contact addresses: shown on the profile, not offered as a place to visit.
         and coalesce(address_is_worship_location, '') = 'yes'

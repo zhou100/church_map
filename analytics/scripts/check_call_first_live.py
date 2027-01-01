@@ -321,18 +321,18 @@ def _verified_groups(seeds_dir: Path) -> set[tuple[str, str, str]]:
 
 
 def _seed_row_eligible(row: Mapping[str, str], subject_type: str, sid: str, verified: set[tuple[str, str, str]]) -> bool:
-    if (row.get("status") or "").strip() != "unresolved":
+    if (row.get("status") or "").strip() not in ("unresolved", "active"):
         return False
-    if (row.get("address_source_type") or "").strip() != "own_site":
+    if (row.get("address_source_type") or "").strip() not in ("own_site", "denomination"):
         return False
-    if (row.get("service_source_type") or "").strip() != "own_site":
+    if (row.get("service_source_type") or "").strip() not in ("own_site", "denomination"):
         return False
     if (row.get("address_is_worship_location") or "").strip().lower() != "yes":
         return False
     if (row.get("call_first_note_blocked") or "").strip().lower() == "true":
         return False
-    if (row.get("call_first_pre2023_stale") or "").strip().lower() == "true":
-        return False
+    # Old Facebook dates do not block a live check: the live page decides
+    # whether the own website is current (R6).
     has_website = (
         bool((row.get("official_url") or "").strip())
         and (
@@ -342,7 +342,7 @@ def _seed_row_eligible(row: Mapping[str, str], subject_type: str, sid: str, veri
     )
     has_phone = (
         bool((row.get("phone") or "").strip())
-        and (row.get("phone_source_type") or "").strip() == "own_site"
+        and (row.get("phone_source_type") or "").strip() in ("own_site", "denomination")
         and (subject_type, sid, "phone") in verified
     )
     if not (has_website or has_phone):

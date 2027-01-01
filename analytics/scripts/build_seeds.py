@@ -58,6 +58,7 @@ import re
 import secrets
 import shutil
 import sys
+from urllib.parse import urlparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -985,6 +986,84 @@ def bulk_stamps(rows: list[dict]) -> set[str]:
     return {ts for ts, n in counts.items() if n > BULK_STAMP_ROWS}
 
 
+SOURCE_FACT_GROUPS = (
+    ("status", "status_source_type", "status_source_url"),
+    ("address", "address_source_type", "address_source_url"),
+    ("phone", "phone_source_type", "phone_source_url"),
+    ("service", "service_source_type", "service_source_url"),
+    ("kids", "kids_source_type", "kids_source_url"),
+)
+# Official denomination pages named in owner rule R5; a source here is typed
+# denomination rather than other. A host already carrying a denomination-typed
+# fact on the same row is treated the same way.
+DENOMINATION_OFFICIAL_HOSTS = (
+    "local.churchofjesuschrist.org",
+    "churchofjesuschrist.org",
+    "lds.org",
+)
+# Directories, bulletin hosts and list aggregators stay "other" (R5).
+SOURCE_OTHER_HOSTS = (
+    "parishesonline.com", "ecatholic.com", "discovermass.com",
+    "church-bulletin.org", "constantcontact.com", "mailchi.mp",
+    "mcusercontent.com", "wsimg.com", "subsplash.com", "subspla.sh",
+    "churchcenter.com", "dq5pwpg1q8ru0.cloudfront.net",
+    "catholicconnect.io", "masstimesnearme.org", "joyproject.com",
+    "sunbiz.org",
+)
+
+
+def _source_host(url: object) -> str:
+    try:
+        host = (urlparse(str(url or "").strip()).netloc or "").lower()
+    except ValueError:
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host.split(":")[0]
+
+
+def _host_matches(host: str, suffix: str) -> bool:
+    return bool(host) and (host == suffix or host.endswith("." + suffix))
+
+
+def classify_source_types(row: dict) -> dict:
+    """Classify an `other` source on the church's own/denomination site (R5).
+
+    A source URL whose host is the official_url host (or a known official
+    denomination host, or a host another fact on this row already typed as
+    denomination) is own_site/denomination, never `other`. Hosts that are list
+    aggregators or bulletin/directory services stay `other`.
+    """
+    official = _source_host(row.get("official_url"))
+    declared_denomination_hosts = {
+        _source_host(row.get(url_col))
+        for _, type_col, url_col in SOURCE_FACT_GROUPS
+        if (row.get(type_col) or "").strip() == "denomination"
+    }
+    out: dict[str, str] = {}
+    for _, type_col, url_col in SOURCE_FACT_GROUPS:
+        current = (row.get(type_col) or "").strip()
+        if current != "other":
+            continue
+        host = _source_host(row.get(url_col))
+        if not host or any(_host_matches(host, suffix) for suffix in SOURCE_OTHER_HOSTS):
+            continue
+        if any(_host_matches(host, suffix) for suffix in DENOMINATION_OFFICIAL_HOSTS) or host in declared_denomination_hosts:
+            out[type_col] = "denomination"
+        elif official and host == official:
+            out[type_col] = "own_site"
+    return out
+
+
+def attach_call_first_live_flags(row: dict, subject_type: str, subject_id: str,
+                                 receipts: dict | None) -> dict:
+    """Attach live-page flags; a verified current page clears an old FB stale flag (R6)."""
+    row.update(call_first_live_flags(subject_type, str(subject_id), row, receipts))
+    if _truthy_text(row.get("call_first_live_verified")):
+        row["call_first_pre2023_stale"] = "false"
+    return row
+
+
 def sanitize(r: dict, fname: str = "", bulk: frozenset = frozenset()) -> dict:
     """D-2 personal phones, unreliable timestamps, unsupported times, language format."""
     ctx = NEGATED_PERSONAL_RE.sub("", r.get("notes", "") + " " + r.get("phone_excerpt", ""))
@@ -1023,6 +1102,7 @@ def sanitize(r: dict, fname: str = "", bulk: frozenset = frozenset()) -> dict:
     wl = (r.get("address_is_worship_location") or "").strip().lower()
     r["address_is_worship_location"] = {"true": "yes", "false": "no"}.get(wl, wl)  # agent wrote True/False
     r["service_languages"] = normalize_languages(r.get("service_languages", ""))
+    r.update(classify_source_types(r))
     r.update(call_first_screen_flags(r))
     r["notes_conflict"] = "true" if notes_have_conflict(r.get("notes", "")) else "false"
     return r
@@ -1227,7 +1307,7 @@ def build_results(batch_of: dict[str, str], overlays: tuple[dict, dict] = ({}, {
             r["last_pass"] = label or pilot_passes.get(cid, "A")
             r["source_file"] = fname
             r["batch"] = batch_of.get(cid, "")
-            r.update(call_first_live_flags("church", cid, r, live_receipts))
+            attach_call_first_live_flags(r, "church", cid, live_receipts)
             r["website_live_verified"] = website_probe_verified("church", r, "church_id", "current_name", probes)
             current[cid] = r
             current_raw[cid] = raw_snapshot
@@ -1323,7 +1403,7 @@ def build_candidates(overlays: tuple[dict, dict] = ({}, {}), used: dict | None =
                                            or CANDIDATE_DUPLICATES_BY_NAME.get((task, r["candidate_name"]), ""))
             r["last_pass"] = task
             r["source_file"] = fname
-            r.update(call_first_live_flags("candidate", cid, r, live_receipts))
+            attach_call_first_live_flags(r, "candidate", cid, live_receipts)
             r["website_live_verified"] = website_probe_verified(
                 "candidate", r, "candidate_id", "candidate_name", probes)
             current[cid] = r

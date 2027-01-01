@@ -32,7 +32,7 @@ _NEGATED_NOTE_RE = re.compile(
 
 # Notes indicating a conflict, closure, merge, duplicate, or wrong entity.
 CONFLICT_OR_CLOSURE_RE = re.compile(
-    r"\b(?:conflict|different\s+church|closed|merged|dissolved|disbanded|"
+    r"\b(?:different\s+church|closed|merged|dissolved|disbanded|"
     r"duplicate|wrong\s+entity|not\s+proven|permanently\s+closed|shut\s+down|"
     r"ceased|no\s+longer\s+meet\w*|defunct)\b",
     re.I,
@@ -146,19 +146,17 @@ def is_pre_2023_stale(notes: str, excerpts: str = "") -> bool:
     the highest year in the clause.
     """
     notes_text = notes or ""
-    date_years = [int(y) for y in LATEST_DATE_YEAR_RE.findall(notes_text)]
-    if date_years:
-        return max(date_years) < CALL_FIRST_MIN_YEAR
-
+    # Old Facebook dates in notes must not make a current own website stale: keep
+    # every date/copyright year found and judge by the newest one (R6).
+    years = [int(y) for y in LATEST_DATE_YEAR_RE.findall(notes_text)]
     combined = f"{notes_text}\n{excerpts or ''}"
-    copyright_years: list[int] = []
     for match in _COPYRIGHT_AFTER_RE.finditer(combined):
-        copyright_years.extend(int(y) for y in _YEAR_RE.findall(match.group(0)))
+        years.extend(int(y) for y in _YEAR_RE.findall(match.group(0)))
     for year in _COPYRIGHT_BEFORE_RE.findall(combined):
-        copyright_years.append(int(year))
-    if copyright_years:
-        return max(copyright_years) < CALL_FIRST_MIN_YEAR
-    return False
+        years.append(int(year))
+    if not years:
+        return False
+    return max(years) < CALL_FIRST_MIN_YEAR
 
 
 def call_first_screen_flags(row: Mapping[str, str]) -> dict[str, str]:

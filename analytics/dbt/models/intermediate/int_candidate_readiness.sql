@@ -48,7 +48,17 @@ joined as (
         coalesce(k.kids_source_verified, false)                          as kids_source_verified,
         cand.official_url is not null
             and (coalesce(cand.url_evidence, 'name_only') <> 'name_only'
-                 or coalesce(cand.website_live_verified, false))       as website_verified,
+                 or coalesce(cand.website_live_verified, false)
+                 or (coalesce(k.status_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
+                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.status_source_url') }})
+                 or (coalesce(k.address_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
+                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.address_source_url') }})
+                 or (coalesce(k.phone_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
+                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.phone_source_url') }})
+                 or (coalesce(k.service_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
+                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.service_source_url') }})
+                 or (coalesce(k.kids_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
+                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.kids_source_url') }})) as website_verified,
         cand.facebook_page_url is not null and cand.fb_page_evidence is not null as fb_page_linkable
     from cand
     left join checks k using (candidate_id)
@@ -72,6 +82,7 @@ ready as (
             and verified_active
             and address_displayable
             and coalesce(address_is_worship_location, '') = 'yes'   -- where they meet, not an office
+            and (street_address ~ '^\s*[0-9]' or pin_usable)        -- house number, or rural with a checked pin
             and (website_verified or (fb_page_linkable and fb_page_fresh) or phone_displayable)
                                                                          as profile_ready
     from rules

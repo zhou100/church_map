@@ -1012,7 +1012,7 @@ def test_good_fields_from_same_row_still_replace_and_are_rechecked(tmp_path, mon
 
 @pytest.mark.parametrize("patch", [
     {"status": "closed"},
-    {"notes": "Conflict: moved to another congregation"},
+    {"notes": "Church merged: moved to another congregation"},
     {"notes": "The church ceased meeting at this location"},          # computed note hold
     {"notes": "Latest date: 2019"},                           # computed pre-2023 hold
 ])
@@ -1060,7 +1060,7 @@ def test_candidate_missing_address_carries_stored_group(tmp_path, monkeypatch):
 
 def test_old_conflict_and_hold_flags_carry_with_the_facts(tmp_path, monkeypatch):
     ret, seeds = _carry_env(tmp_path, monkeypatch)
-    old = dict(CARRY_ROW, notes="Conflict: moved to another congregation")
+    old = dict(CARRY_ROW, notes="Conflict: church merged into another congregation")
     _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
     later = {c: "" for c in CARRY_RESULT_COLS}
     later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z"})
@@ -1257,7 +1257,7 @@ def test_carried_verdict_fallback_still_uses_a_matching_fingerprint(tmp_path, mo
 
 def test_later_clean_answer_clearing_old_hold_when_only_kids_missing(tmp_path, monkeypatch):
     ret, seeds = _carry_env(tmp_path, monkeypatch)
-    old = dict(CARRY_ROW, notes="Conflict: moved to another congregation")
+    old = dict(CARRY_ROW, notes="Conflict: church merged into another congregation")
     _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
     _write_check(ret, "results_WP1000.csv", [
         {"row_key": "1", "group": g, "verdict": "verified", "http_status": "200", "match_mode": "exact",
@@ -1590,3 +1590,33 @@ def test_history_bounds_keep_the_first_failure_after_the_last_success():
                           ("2026-12-10T12:00:00Z", "not_found")]
     assert bs._history_bounds(entries2, "not_found") == (
         "2026-12-10T12:00:00Z", "2026-12-01T12:00:00Z")
+
+
+def test_classify_source_types_own_denomination_and_aggregator():
+    own = bs.classify_source_types({
+        "official_url": "https://www.church.example/",
+        "address_source_type": "other",
+        "address_source_url": "https://church.example/visit",
+        "status_source_type": "own_site",
+        "status_source_url": "https://www.church.example/",
+    })
+    assert own == {"address_source_type": "own_site"}
+    denom = bs.classify_source_types({
+        "official_url": "https://local.churchofjesuschrist.org/en/us/tx/fort-worth",
+        "address_source_type": "other",
+        "address_source_url": "https://local.churchofjesuschrist.org/en/units/us/tx/fort-worth",
+        "status_source_type": "denomination",
+        "status_source_url": "https://local.churchofjesuschrist.org/en/units/us/tx/fort-worth",
+    })
+    assert denom == {"address_source_type": "denomination"}
+    aggregator = bs.classify_source_types({
+        "official_url": "https://church.example/",
+        "address_source_type": "other",
+        "address_source_url": "https://catholicconnect.io/church",
+    })
+    assert aggregator == {}
+    assert bs.classify_source_types({
+        "official_url": "https://church.example/",
+        "address_source_type": "other",
+        "address_source_url": "https://mn.gov/adresources/church",
+    }) == {}

@@ -9,8 +9,8 @@
 #}
 
 {% macro url_host(url) -%}
-lower(substring(regexp_replace(regexp_replace(trim(coalesce({{ url }}, '')),
-  '^[a-zA-Z][a-zA-Z0-9+.-]*://', ''), '^www[.]', '') from '^([^/?#:]+)'))
+coalesce(lower(substring(regexp_replace(regexp_replace(trim(coalesce({{ url }}, '')),
+  '^[a-zA-Z][a-zA-Z0-9+.-]*://', ''), '^www[.]', '') from '^([^/?#:]+)')), '')
 {%- endmacro %}
 
 {% macro church_host_allowed(url) -%}

@@ -30,6 +30,11 @@ keep as (
     from {{ ref('int_readiness_grace') }}
     where subject_type = 'church'
 ),
+cf_keep as (
+    select church_id, keep_call_first
+    from {{ ref('int_call_first_grace') }}
+    where subject_type = 'church'
+),
 holds as (
     select church_id from {{ ref('stg_reviewed_holds') }}
 ),
@@ -43,7 +48,7 @@ facts as (
                  and (coalesce(r.visit_ready, false) or coalesce(k.keep_visit_ready, false))
             then 'visit_ready'
             when d.scope_status in ('in_scope', 'in_scope_labeled')
-                 and cf.readiness_status = 'call_first'
+                 and (cf.readiness_status = 'call_first' or coalesce(ck.keep_call_first, false))
             then 'call_first'
         end as readiness_status,
         d.scope_status in ('in_scope', 'in_scope_labeled')                  as in_scope,
@@ -97,6 +102,7 @@ facts as (
     left join r using (church_id)
     left join cf using (church_id)
     left join keep k using (church_id)
+    left join cf_keep ck using (church_id)
 )
 select
     church_id, scope_status, display_tradition,

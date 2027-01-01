@@ -63,7 +63,8 @@ def test_call_first_toggle_is_off_by_default():
     ("", False),
     ("Static site with address and Sunday 10am service times; no dates.", False),
     ("No conflict found; not closed.", False),
-    ("Conflict: two different addresses listed on site.", True),
+    ("Address conflict: directory lists a second street; own site used.", False),
+    ("Church meets in a school and has a separate mailing address.", False),
     ("Appears permanently closed per county notice.", True),
     ("Church merged with neighboring parish in 2024.", True),
     ("Different church now meets at this street address.", True),
@@ -94,6 +95,33 @@ def test_pre_2023_stale_screen(notes, excerpts, expected):
     assert is_pre_2023_stale(notes, excerpts) is expected
 
 
+def test_old_facebook_date_does_not_make_current_own_site_stale():
+    notes = "Facebook Page checked; newest post March 30, 2018. Own site copyright \u00a9 2027."
+    assert is_pre_2023_stale(notes, "Sunday worship 10:00 AM") is False
+    assert is_pre_2023_stale("Newest date seen = 2019", "\u00a9 2018") is True
+
+
+def test_verified_current_live_page_clears_carried_facebook_stale_flag():
+    row = {
+        "street_address": "100 Main St",
+        "service_times_verbatim": "Sunday 10:00 AM",
+        "address_source_url": "https://church.example/visit",
+        "service_source_url": "https://church.example/visit",
+        "call_first_pre2023_stale": "true",
+    }
+    fp = call_first_live_fingerprint(
+        "100 Main St", "Sunday 10:00 AM",
+        "https://church.example/visit", "https://church.example/visit",
+    )
+    receipts = {("church", "1"): {
+        "subject_type": "church", "subject_id": "1", "fingerprint": fp,
+        "verdict": "verified", "checked_at": "2026-12-20T00:00:00Z",
+    }}
+    out = build_seeds.attach_call_first_live_flags(row, "church", "1", receipts)
+    assert out["call_first_live_verified"] == "true"
+    assert out["call_first_pre2023_stale"] == "false"
+
+
 def test_build_seeds_sanitize_emits_call_first_screen_flags():
     clean = build_seeds.sanitize({
         "notes": "Static own site with clear Sunday schedule.",
@@ -103,7 +131,7 @@ def test_build_seeds_sanitize_emits_call_first_screen_flags():
     assert clean["call_first_pre2023_stale"] == "false"
 
     stale_conflict = build_seeds.sanitize({
-        "notes": "Conflict with another church; newest date seen = 2018",
+        "notes": "Conflict: church closed; newest date seen = 2018",
         "address_excerpt": "© 2017 Example Church",
     })
     assert stale_conflict["call_first_note_blocked"] == "true"

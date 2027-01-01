@@ -1,6 +1,10 @@
 -- Grain: one geocoded subject (church or candidate). A pin counts only while the
 -- record still has the address it was geocoded from: a pin for 100 Main St says
--- nothing about 200 Main St, so a later correction needs a new geocode.
+-- nothing about 200 Main St, so a later correction needs a new geocode. Street
+-- punctuation/suffix/direction spelling is normalized (St/Street, Ave/Avenue,
+-- N/North, ...), but house number, street name and city or ZIP must agree.
+-- Distance is always computed now from the present production pin, never read
+-- from a stored old distance.
 with g as (
     select * from {{ ref('stg_geocodes') }}
 ),
@@ -9,22 +13,69 @@ current_address as (
            c.candidate_id as subject_id,
            coalesce(p.published_street, c.street_address) as street_address,
            coalesce(p.city, c.city) as city,
-           coalesce(p.zip_code, c.zip) as zip
+           coalesce(p.zip_code, c.zip) as zip,
+           p.latitude as current_lat,
+           p.longitude as current_lon
     from {{ ref('stg_muse_candidates') }} c
     left join {{ ref('stg_published_candidates') }} p using (candidate_id)
     union all
-    select 'church', m.church_id::text, m.street_address, coalesce(m.city, c.city), m.zip
-    from {{ ref('stg_muse_results') }} m
-    join {{ ref('stg_churches') }} c using (church_id)
+    select 'church', c.church_id::text, c.street_text, c.city, c.zip,
+           c.latitude, c.longitude
+    from {{ ref('stg_churches') }} c
+),
+normalized as (
+    select
+        g.*,
+        a.street_address,
+        a.current_lat,
+        a.current_lon,
+        {{ street_key('g.geocoded_street') }}                        as geocoded_street_key,
+        {{ street_key('a.street_address') }}                         as current_street_key,
+        {{ city_key('g.geocoded_city') }}                            as geocoded_city_key,
+        {{ city_key('a.city') }}                                     as current_city_key,
+        {{ zip_key('g.geocoded_zip') }}                              as geocoded_zip_key,
+        {{ zip_key('a.zip') }}                                       as current_zip_key
+    from g
+    left join current_address a using (subject_type, subject_id)
 )
 select
-    g.*,
-    a.street_address                                                    as current_street,
-    coalesce({{ address_key('g.geocoded_street', 'g.geocoded_city', 'g.geocoded_zip') }}
-             = {{ address_key('a.street_address', 'a.city', 'a.zip') }}, false) as address_unchanged,
-    g.geocode_status = 'ok'
-        and g.latitude is not null and g.longitude is not null
-        and coalesce({{ address_key('g.geocoded_street', 'g.geocoded_city', 'g.geocoded_zip') }}
-                     = {{ address_key('a.street_address', 'a.city', 'a.zip') }}, false) as pin_usable
-from g
-left join current_address a using (subject_type, subject_id)
+    geo_id,
+    subject_type,
+    subject_id,
+    geocode_status,
+    latitude,
+    longitude,
+    match_type,
+    matched_address,
+    tiger_line_id,
+    case
+        when latitude is not null and longitude is not null
+             and current_lat is not null and current_lon is not null
+        then 6371000.0 * 2 * asin(sqrt(least(1.0,
+             power(sin(radians((latitude - current_lat) / 2.0)), 2)
+             + cos(radians(current_lat)) * cos(radians(latitude))
+               * power(sin(radians((longitude - current_lon) / 2.0)), 2))))
+    end                                                                 as distance_from_current_pin_m,
+    geocoded_at,
+    geocoded_street,
+    geocoded_city,
+    geocoded_zip,
+    input_sha256,
+    street_address                                                      as current_street,
+    (
+        geocoded_street_key <> ''
+        and geocoded_street_key = current_street_key
+        and (
+            (geocoded_zip_key <> '' and geocoded_zip_key = current_zip_key)
+            or (geocoded_city_key <> '' and geocoded_city_key = current_city_key)
+        )
+    )                                                                   as address_unchanged,
+    geocode_status = 'ok'
+        and latitude is not null and longitude is not null
+        and geocoded_street_key <> ''
+        and geocoded_street_key = current_street_key
+        and (
+            (geocoded_zip_key <> '' and geocoded_zip_key = current_zip_key)
+            or (geocoded_city_key <> '' and geocoded_city_key = current_city_key)
+        )                                                               as pin_usable
+from normalized
