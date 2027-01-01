@@ -13,7 +13,11 @@ output-reuse terms are open (plan §12).
                         replace the A/B rows they rebuild
   source_checks.csv     re-verification verdict per (subject, fact group), taken
                         from returns/recheck/<file that produced the row>.csv; a verdict
-                        whose fact fingerprint no longer matches the row is "stale"
+                        whose fact fingerprint no longer matches the row is "stale";
+                        first_failure_at is the first failed check after the last
+                        successful check of the current fact fingerprint
+  check_history.csv     per-fact check history dates for fallback label verification
+                        dates (no excerpts); written from returns/recheck/history
   quality_reviews.csv   the owner's blind audit, scored against Muse's answers
   dedup_candidates.csv  May dedup report (OSM duplicate pairs)
   geocodes.csv          Census pins from analytics/exports/geocode_output.csv, each with
@@ -252,7 +256,10 @@ CHECKED_AT_COLUMNS = ("status_checked_at", "address_checked_at", "phone_checked_
 HOLD_COLUMNS = ("notes_conflict", "call_first_note_blocked", "call_first_pre2023_stale")
 CARRY_META_COLS = ("entity_type", "duplicate_of_church_id", "possible_match_id", "match_confidence")
 SOURCE_CHECK_COLS = ["subject_type", "subject_id", "fact_group", "verdict", "http_status",
-                     "match_mode", "checked_at", "carried_over", "fact_fingerprint"]
+                     "match_mode", "checked_at", "carried_over", "fact_fingerprint",
+                     "first_failure_at", "last_success_at"]
+CHECK_HISTORY_COLS = ["subject_type", "subject_id", "fact_group", "fact_fingerprint",
+                      "latest_checked_at", "latest_verdict", "first_failure_at", "last_success_at"]
 QUALITY_REVIEW_COLS = ["review_id", "church_id", "stratum", "field", "auditor_value",
                        "muse_value", "verdict", "evidence_url", "reviewer", "reviewed_on"]
 RESULT_COLS = [
@@ -609,7 +616,7 @@ STAGED_STORE: dict[str, tuple[list[str], list[dict]]] = {}
 MANIFEST = "muse_manifest.csv"
 STORE_SEED_NAMES = frozenset({
     "muse_results.csv", "muse_candidates.csv", "source_checks.csv",
-    "quality_reviews.csv", "geocodes.csv", "dedup_auto.csv",
+    "check_history.csv", "quality_reviews.csv", "geocodes.csv", "dedup_auto.csv",
 })
 STORE_META = ".generations"
 STORE_CURRENT = ".current"
@@ -1373,6 +1380,33 @@ def carry_over(verdict: str, http_status: str, checked_at: str, key: tuple[str, 
     return verdict, checked_at, False
 
 
+def _history_bounds(entries: list[tuple[str, str]], emitted_verdict: str) -> tuple[str, str]:
+    """(first_failure_at, last_success_at) for one fact's check history.
+
+    The 60-day readiness keep starts at the first failed check after the last
+    successful check of this exact fact fingerprint; a later repeat failure
+    never moves that date. If the current check is verified there is no active
+    failure date.
+    """
+    points = sorted({(str(t), str(v)) for t, v in entries if t and v})
+    last_success = max((t for t, v in points if v == "verified"), default="")
+    if emitted_verdict == "verified":
+        return "", last_success
+    failures = [t for t, v in points if v != "verified" and (not last_success or t > last_success)]
+    return (min(failures) if failures else ""), last_success
+
+
+def _history_latest(entries: list[tuple[str, str]]) -> tuple[str, str]:
+    points = sorted({(str(t), str(v)) for t, v in entries if t and v})
+    return (points[-1] if points else ("", ""))
+
+
+def _candidate_subject_id(fname: str, key: str) -> str:
+    if key.startswith("row"):  # v2 rows are numbered
+        return f"{fname.split('_')[-1][0]}-{int(key[3:]):02d}"
+    return key
+
+
 def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str],
                         fps: dict[tuple[str, str], str], used: dict | None = None,
                         carried_files: dict[tuple[str, str, str], str] | None = None) -> None:
@@ -1383,6 +1417,7 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
     correction made after the check must be re-checked, not inherit "verified".
     """
     rows, missing, stale, carried_n = [], set(), 0, 0
+    history_out: dict[tuple[str, str, str, str], set[tuple[str, str]]] = {}
     carried_files = carried_files or {}
     seen_carried = set()
     previous_checks = {}
@@ -1407,6 +1442,13 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                 continue
             wanted = set(wanted_groups)
             history = load_history(Path(fname).stem)
+            for (hkey, hgroup, hfp), entries in history.items():
+                subject_id = hkey if subject_type == "church" else _candidate_subject_id(fname, hkey)
+                if not subject_id or not hfp:
+                    continue
+                group = "address" if hgroup == "candidate" else hgroup
+                history_out.setdefault((subject_type, subject_id, group, hfp), set()).update(
+                    (str(t), str(v)) for t, v in entries if t and v)
             with path.open(encoding="utf-8") as f:
                 for r in csv.DictReader(f):
                     key = r["row_key"]
@@ -1422,18 +1464,25 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                     current_fp = fps.get((key, group))
                     if current_fp is None:  # that fact is no longer in the row
                         continue
-                    verdict, checked_at, carried = r["verdict"], r["checked_at"], False
+                    raw_verdict, raw_checked_at = r["verdict"], r["checked_at"]
+                    verdict, checked_at, carried = raw_verdict, raw_checked_at, False
+                    entries = list(history.get((r["row_key"], r["group"], current_fp), []))
                     if r.get("fact_fingerprint") != current_fp:
                         verdict, stale = "stale", stale + 1
+                        entries = []
                     else:
+                        entries.append((raw_checked_at, raw_verdict))
                         verdict, checked_at, carried = carry_over(
                             verdict, r.get("http_status", ""), checked_at, (r["row_key"], r["group"], current_fp), history)
                         carried_n += carried
+                    first_failure_at, last_success_at = _history_bounds(entries, verdict)
                     rows.append({"subject_type": subject_type, "subject_id": key, "fact_group": group,
                                  "verdict": verdict, "http_status": r["http_status"],
                                  "match_mode": r["match_mode"], "checked_at": checked_at,
                                  "carried_over": "true" if carried else "false",
-                                 "fact_fingerprint": current_fp})
+                                 "fact_fingerprint": current_fp,
+                                 "first_failure_at": first_failure_at,
+                                 "last_success_at": last_success_at})
                     if (subject_type, key, group) in carried_files:
                         seen_carried.add((subject_type, key, group))
     # If a carried group's old re-check file is unavailable (or its proof came
@@ -1454,7 +1503,9 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                      "verdict": previous.get("verdict", ""), "http_status": previous.get("http_status", ""),
                      "match_mode": previous.get("match_mode", ""), "checked_at": previous.get("checked_at", ""),
                      "carried_over": previous.get("carried_over", "false"),
-                     "fact_fingerprint": current_fp})
+                     "fact_fingerprint": current_fp,
+                     "first_failure_at": previous.get("first_failure_at", ""),
+                     "last_success_at": previous.get("last_success_at", "")})
     # Facts owned by an S/W answer: verdict from that file's own check, bound to the answer.
     overlay_checks: dict[str, dict] = {}
     for (subject_type, sid, group), (fname, check_group, o) in sorted((used or {}).items()):
@@ -1471,17 +1522,35 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
         if r is None:
             continue
         fp = fact_fingerprint(o, check_group)
-        verdict, checked_at, carried = r["verdict"], r["checked_at"], False
+        raw_verdict, raw_checked_at = r["verdict"], r["checked_at"]
+        verdict, checked_at, carried = raw_verdict, raw_checked_at, False
+        entries = list(load_history(stem).get((r["row_key"], r["group"], fp), []))
         if r.get("fact_fingerprint") != fp:
             verdict, stale = "stale", stale + 1
+            entries = []
         else:
+            entries.append((raw_checked_at, raw_verdict))
             verdict, checked_at, carried = carry_over(verdict, r.get("http_status", ""), checked_at,
-                                                      (sid, check_group, fp), load_history(stem))
+                                                      (r["row_key"], r["group"], fp), load_history(stem))
             carried_n += carried
+        first_failure_at, last_success_at = _history_bounds(entries, verdict)
         rows.append({"subject_type": subject_type, "subject_id": sid, "fact_group": group,
                      "verdict": verdict, "http_status": r["http_status"], "match_mode": r["match_mode"],
                      "checked_at": checked_at, "carried_over": "true" if carried else "false",
-                     "fact_fingerprint": fp})
+                     "fact_fingerprint": fp,
+                     "first_failure_at": first_failure_at,
+                     "last_success_at": last_success_at})
+    history_rows = []
+    for (subject_type, subject_id, fact_group, fp), entries in sorted(history_out.items()):
+        first_failure_at, last_success_at = _history_bounds(list(entries), _history_latest(list(entries))[1])
+        latest_checked_at, latest_verdict = _history_latest(list(entries))
+        history_rows.append({
+            "subject_type": subject_type, "subject_id": subject_id, "fact_group": fact_group,
+            "fact_fingerprint": fp, "latest_checked_at": latest_checked_at,
+            "latest_verdict": latest_verdict, "first_failure_at": first_failure_at,
+            "last_success_at": last_success_at,
+        })
+    write("check_history.csv", CHECK_HISTORY_COLS, history_rows)
     write("source_checks.csv", SOURCE_CHECK_COLS, rows)
     if carried_n:
         print(f"  {carried_n} verdicts carried over a transient fetch failure (verified within {CARRY_DAYS} days)")
@@ -1670,6 +1739,7 @@ def expected_seed_columns() -> dict[str, list[str]]:
         "muse_results.csv": RESULT_COLS,
         "muse_candidates.csv": CAND_COLS,
         "source_checks.csv": SOURCE_CHECK_COLS,
+        "check_history.csv": CHECK_HISTORY_COLS,
         "quality_reviews.csv": QUALITY_REVIEW_COLS,
         "geocodes.csv": GEOCODE_COLS,
     }

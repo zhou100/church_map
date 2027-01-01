@@ -23,12 +23,20 @@ from zoneinfo import ZoneInfo
 
 from scripts import scope_clear
 from scripts.call_first_publish import (
+    READINESS_CLEAR_REASON_FIELD,
     READINESS_DOWNGRADE_LIMIT,
     READINESS_DOWNGRADE_REASON,
     READINESS_FIELD,
-    is_readiness_downgrade_or_clear,
+    READINESS_REMOVE_LIMIT,
+    READINESS_REMOVE_REASON,
+    READINESS_UPGRADE_LIMIT,
+    READINESS_UPGRADE_REASON,
+    is_readiness_ordinary_downgrade_or_clear,
+    is_readiness_positive_removal,
     is_readiness_only_row,
     is_readiness_transition,
+    is_readiness_upgrade,
+    positive_clear_reason,
 )
 from scripts.publish_verified import COLUMNS, _blank
 from muse_handoff.validate_returns import STREET_SUFFIX, notes_have_conflict
@@ -42,7 +50,7 @@ REASONS = frozenset({
     'auto_limit', 'd1_write',
     'stale_as_of_date', 'revert_since_publish', 'dbt_not_passed',
     'read_only', 'health_unavailable', 'scope_clear_held', 'pending_fill_limit',
-    READINESS_DOWNGRADE_REASON,
+    READINESS_DOWNGRADE_REASON, READINESS_REMOVE_REASON, READINESS_UPGRADE_REASON,
 })
 D1_FIELDS = frozenset({'scope_status', 'display_tradition'})
 FACT_ROW_LIMIT = 200
@@ -324,13 +332,22 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
             reasons.add(scope_clear.HELD_REASON)
         elif any(c[0] in D1_FIELDS and not is_allowed_d1_fill(p, c) for c in changes):
             reasons.add('d1_write')
+        clear_row = dict(row or {})
+        if READINESS_CLEAR_REASON_FIELD not in clear_row:
+            reason = positive_clear_reason(clear_row)
+            if reason:
+                clear_row[READINESS_CLEAR_REASON_FIELD] = reason
         decisions.append({'kind': p['kind'], 'subject': p['subject'], 'church_id': p['church_id'],
                           'changes': changes, 'prior_coordinates': {k: prior.get(k) for k in ('latitude', 'longitude')},
                           'evidence': {k: row.get(k) for k in (
                               'possible_match_church_id', 'possible_match_candidate_id',
                               'match_confidence', 'personal_phone_withheld',
                               'name', 'address', 'city', 'state', 'zip_code')},
-                          'reasons': sorted(reasons)})
+                          'reasons': sorted(reasons),
+                          '_readiness_upgrade': any(is_readiness_upgrade(c) for c in changes),
+                          '_readiness_positive': any(is_readiness_positive_removal(c, clear_row) for c in changes),
+                          '_readiness_ordinary': any(
+                              is_readiness_ordinary_downgrade_or_clear(c, clear_row) for c in changes)})
     # The fact limit counts a row unless a pending fill or readiness-status write is all it writes.
     if sum(not r['reasons'] and not all(is_pending_fill(r['kind'], c) for c in r['changes'])
            and not is_readiness_only_row(r)
@@ -338,14 +355,21 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
         global_reasons.add('auto_limit')
     if sum(any(is_pending_fill(r['kind'], c) for c in r['changes']) for r in decisions) > PENDING_FILL_LIMIT:
         global_reasons.add('pending_fill_limit')
-    # Hold only the clear/downgrade batch when it exceeds 200 rows. Upgrades and
-    # fills keep their normal R review path, so a held downgrade batch can never
-    # block them.
-    if sum(any(is_readiness_downgrade_or_clear(c) for c in r['changes'])
-           for r in decisions) > READINESS_DOWNGRADE_LIMIT:
+    # Three separate 200-row readiness limits: ordinary downgrades/clears,
+    # positive removals (closed/out-of-scope/duplicate), and upgrades/fills.
+    # Over a limit only that batch is held and listed; the others keep their path.
+    if sum(r.get('_readiness_ordinary', False) for r in decisions) > READINESS_DOWNGRADE_LIMIT:
         for r in decisions:
-            if any(is_readiness_downgrade_or_clear(c) for c in r['changes']):
+            if r.get('_readiness_ordinary'):
                 r['reasons'] = sorted(set(r['reasons']) | {READINESS_DOWNGRADE_REASON})
+    if sum(r.get('_readiness_positive', False) for r in decisions) > READINESS_REMOVE_LIMIT:
+        for r in decisions:
+            if r.get('_readiness_positive'):
+                r['reasons'] = sorted(set(r['reasons']) | {READINESS_REMOVE_REASON})
+    if sum(r.get('_readiness_upgrade', False) for r in decisions) > READINESS_UPGRADE_LIMIT:
+        for r in decisions:
+            if r.get('_readiness_upgrade'):
+                r['reasons'] = sorted(set(r['reasons']) | {READINESS_UPGRADE_REASON})
     for r in decisions:
         r['reasons'] = sorted(set(r['reasons']) | global_reasons)
         r['decision'] = 'pending' if r['reasons'] else 'auto'
@@ -360,6 +384,10 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
                            and not is_allowed_d1_fill(r, c)],
                 'reason': 'd1_write'}
                for r in decisions if 'd1_write' in r['reasons']]
+    for r in decisions:
+        r.pop('_readiness_upgrade', None)
+        r.pop('_readiness_positive', None)
+        r.pop('_readiness_ordinary', None)
     return {'rows': decisions, 'summary': summary, 'run_reasons': sorted(global_reasons),
             'd1_held': d1_held}
 

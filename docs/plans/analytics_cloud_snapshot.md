@@ -81,8 +81,8 @@ service by the job, not an owner-provided hosted database secret. --baseline is 
 needed when accepted.json does not exist. The job performs, serially:
 
 Before source/database work, inventory every `analytics/dbt/seeds/*.csv` by basename
-and SHA-256. All five private seeds (muse_results, muse_candidates, quality_reviews,
-source_checks, geocodes) are required. Missing files fail with public fixed error
+and SHA-256. All six private seeds (muse_results, muse_candidates, quality_reviews,
+source_checks, check_history, geocodes) are required. Missing files fail with public fixed error
 code `seed_missing`; invalid/symlink files use `seed_invalid`. Hashes are rechecked
 after dbt, and changes fail with `seed_changed` before accepting the run. Run in an
 exclusive checkout: this check detects persistent changes, not a malicious writer

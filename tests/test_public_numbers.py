@@ -112,6 +112,23 @@ def test_schema_rejects_anything_beyond_the_aggregate(damage):
         schema.validate(r)
 
 
+
+def test_funnel_check_rejects_counts_beyond_in_scope_or_records():
+    for field, value in (("visit_ready", 200000), ("call_first", 200000)):
+        r = json.loads(json.dumps(record()))
+        r["funnel"][0][field] = value
+        with pytest.raises(schema.InvalidPublicNumbers):
+            schema.validate(r)
+    r = json.loads(json.dumps(record()))
+    r["funnel"][0]["in_scope"] = 200000
+    with pytest.raises(schema.InvalidPublicNumbers):
+        schema.validate(r)
+    # Published labels may exceed verified_active (bounded keeps), but stay in scope.
+    r = json.loads(json.dumps(record()))
+    r["funnel"][0]["verified_active"] = 10
+    r["funnel"][0]["visit_ready"] = 20
+    assert schema.validate(r) is r
+
 def test_receipt_must_be_a_valid_accepted_record():
     with pytest.raises(GateError):
         record(dbt_status="failed")

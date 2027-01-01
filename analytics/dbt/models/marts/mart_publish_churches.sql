@@ -20,13 +20,13 @@ m as (
     from {{ ref('stg_muse_results') }}
 ),
 r as (
-    select church_id, pin_check from {{ ref('int_location_readiness') }}
+    select church_id, pin_check, visit_ready from {{ ref('int_location_readiness') }}
 ),
 cf as (
     select church_id, readiness_status from {{ ref('int_call_first_readiness') }}
 ),
 keep as (
-    select church_id, keep_visit_ready, move_to_call_first
+    select church_id, keep_visit_ready
     from {{ ref('int_readiness_grace') }}
     where subject_type = 'church'
 ),
@@ -39,9 +39,12 @@ facts as (
         nullif(d.scope_status, 'in_scope')                                  as scope_status,
         d.display_tradition,
         case
-            when k.keep_visit_ready then 'visit_ready'
-            when k.move_to_call_first then 'call_first'
-            else cf.readiness_status
+            when d.scope_status in ('in_scope', 'in_scope_labeled')
+                 and (coalesce(r.visit_ready, false) or coalesce(k.keep_visit_ready, false))
+            then 'visit_ready'
+            when d.scope_status in ('in_scope', 'in_scope_labeled')
+                 and cf.readiness_status = 'call_first'
+            then 'call_first'
         end as readiness_status,
         d.scope_status in ('in_scope', 'in_scope_labeled')                  as in_scope,
         d.display_street_address                                            as address,

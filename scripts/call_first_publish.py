@@ -6,17 +6,17 @@ Kept in its own module so edits to ``scripts/publish_gate.py``,
 Allowed ``readiness_status`` writes:
   * ``fill``:    blank -> 'call_first' | 'visit_ready'
   * ``replace``: 'call_first' <-> 'visit_ready' (updates only)
-  * ``clear``:   'call_first' | 'visit_ready' -> blank/None (updates only)
-                 Clearing 'call_first' requires a positive reason (closed,
-                 out_of_scope, not_a_congregation, or duplicate); missing,
-                 expired, or failed evidence preserves 'call_first'.
+  * ``clear``:   'call_first' | 'visit_ready' -> blank/None (updates only).
+                 A label whose own conditions no longer hold is cleared; positive
+                 reasons (closed/out_of_scope/duplicate) are recorded separately
+                 so their removals have their own 200-row limit.
 
 Every other value or action is rejected as ``invalid_change`` by the gate.
 Rows whose only change is a valid ``readiness_status`` write are exempt from
 ``FACT_ROW_LIMIT`` (200) so the initial bulk fill never stalls routine
-publishing. If a run would clear or downgrade more than 200 rows, the
-clear/downgrade rows are held with reason ``readiness_downgrade_limit`` while
-upgrade and fill rows keep their normal section-R path.
+publishing. The gate applies separate 200-row limits to ordinary downgrades/
+clears, positive removals (closed/out-of-scope/duplicate), and upgrades; over a
+limit those rows are held and reported for manual review/publish.
 """
 from __future__ import annotations
 
@@ -28,8 +28,12 @@ READINESS_VALUES = frozenset({"call_first", "visit_ready"})
 HIDDEN_SCOPE_STATUSES = frozenset({"out_of_scope", "not_a_congregation", "duplicate"})
 POSITIVE_CLEAR_REASONS = frozenset({"closed", "out_of_scope", "not_a_congregation", "duplicate"})
 READINESS_DOWNGRADE_LIMIT = 200
-READINESS_AUTO_LIMIT = 200
+READINESS_REMOVE_LIMIT = 200
+READINESS_UPGRADE_LIMIT = 200
+READINESS_AUTO_LIMIT = READINESS_UPGRADE_LIMIT
 READINESS_DOWNGRADE_REASON = "readiness_downgrade_limit"
+READINESS_REMOVE_REASON = "readiness_remove_limit"
+READINESS_UPGRADE_REASON = "readiness_upgrade_limit"
 
 
 def _is_blank(value: object) -> bool:
@@ -52,19 +56,14 @@ def positive_clear_reason(row: Mapping[str, object] | None) -> str | None:
 
 
 def can_clear_readiness(old: object, desired: Mapping[str, object] | None) -> bool:
-    """Whether ``old`` readiness_status may be cleared to NULL given ``desired``.
+    """Whether ``old`` readiness_status may be cleared to NULL.
 
-    * ``visit_ready`` whose proof expired is replaced by ``call_first`` when it
-      qualifies, or cleared to NULL otherwise.
-    * ``call_first`` is cleared ONLY when there is a positive reason (closed,
-      out_of_scope, not_a_congregation, or duplicate). Missing, expired, or
-      failed evidence keeps ``call_first``.
+    Every keep ends: an expired visit_ready or a call_first whose own
+    conditions no longer hold is cleared (or falls back to call_first when it
+    qualifies). ``positive_clear_reason`` is still used to separate closed,
+    out-of-scope and duplicate removals into their own limit.
     """
-    if old == "visit_ready":
-        return True
-    if old == "call_first":
-        return positive_clear_reason(desired) is not None
-    return False
+    return old in READINESS_VALUES
 
 
 def is_readiness_transition(
@@ -96,6 +95,18 @@ def is_readiness_transition(
     return False
 
 
+def is_readiness_upgrade(change: Sequence[object]) -> bool:
+    """Fill a blank label, or replace call_first with visit_ready."""
+    if len(change) != 4:
+        return False
+    field, action, old, new = change
+    if field != READINESS_FIELD:
+        return False
+    if action == "fill":
+        return _is_blank(old) and new in READINESS_VALUES
+    return action == "replace" and old == "call_first" and new == "visit_ready"
+
+
 def is_readiness_downgrade_or_clear(change: Sequence[object]) -> bool:
     """True for any clear of readiness_status or downgrade visit_ready -> call_first."""
     if len(change) != 4:
@@ -106,6 +117,23 @@ def is_readiness_downgrade_or_clear(change: Sequence[object]) -> bool:
     if action == "clear" and old in READINESS_VALUES and _is_blank(new):
         return True
     return action == "replace" and old == "visit_ready" and new == "call_first"
+
+
+def is_readiness_positive_removal(change: Sequence[object],
+                                  row: Mapping[str, object] | None = None) -> bool:
+    """Closed, out-of-scope or duplicate removal: its own 200-row limit."""
+    if len(change) != 4:
+        return False
+    field, action, old, new = change
+    return (field == READINESS_FIELD and action == "clear"
+            and old in READINESS_VALUES and _is_blank(new)
+            and positive_clear_reason(row) is not None)
+
+
+def is_readiness_ordinary_downgrade_or_clear(change: Sequence[object],
+                                             row: Mapping[str, object] | None = None) -> bool:
+    return (is_readiness_downgrade_or_clear(change)
+            and not is_readiness_positive_removal(change, row))
 
 
 def has_readiness_write(entry: Mapping[str, object]) -> bool:

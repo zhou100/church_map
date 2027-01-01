@@ -32,7 +32,6 @@ select
     n.facebook_page_url                                              as facebook_url,
     case
         when coalesce(g.keep_visit_ready, false) then 'visit_ready'::text
-        when coalesce(g.move_to_call_first, false) then 'call_first'::text
         when pub.candidate_id is not null then
             case
                 when coalesce(pr.visit_ready, false) then 'visit_ready'::text
@@ -77,45 +76,23 @@ select * from base
 union all
 select
     p.candidate_id,
-    p.published_name,
-    p.denomination,
-    p.published_street,
-    p.city,
-    p.state,
-    p.zip_code,
-    p.latitude,
-    p.longitude,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    case when g.keep_visit_ready then 'visit_ready'::text else 'call_first'::text end,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null
+    null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null,
+    case
+        when coalesce(g.keep_visit_ready, false) or coalesce(pr.visit_ready, false) then 'visit_ready'::text
+        when coalesce(pcf.call_first, false) then 'call_first'::text
+    end,
+    null, null, null, null, null, null, null, null, null, null
 from {{ ref('stg_published_candidates') }} p
-join {{ ref('int_readiness_grace') }} g
+left join {{ ref('int_readiness_grace') }} g
     on g.subject_type = 'candidate' and g.subject_id = p.candidate_id
-where (g.keep_visit_ready or g.move_to_call_first)
+left join {{ ref('int_published_candidate_readiness') }} pr using (candidate_id)
+left join {{ ref('int_published_call_first_readiness') }} pcf using (candidate_id)
+left join {{ ref('stg_reviewed_holds') }} h on h.church_id = p.church_id
+where (coalesce(pr.visit_ready, false)
+       or coalesce(pcf.call_first, false)
+       or coalesce(g.keep_visit_ready, false))
   and p.published_street is not null and p.latitude is not null and p.longitude is not null
+  and h.church_id is null
   and not exists (select 1 from base b where b.external_id = p.candidate_id)

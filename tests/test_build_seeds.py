@@ -1543,3 +1543,18 @@ def test_seed_column_check_detects_stale_checked_at_headers(tmp_path, monkeypatc
         (seeds / name).write_text(",".join(cols) + "\n", encoding="utf-8")
     assert bs.stale_seed_columns() == ["muse_results.csv", "muse_candidates.csv"]
     assert bs.main(["--check-seed-columns"]) == 1
+
+def test_history_bounds_keep_the_first_failure_after_the_last_success():
+    entries = [
+        ("2026-10-01T12:00:00Z", "verified"),
+        ("2026-11-01T12:00:00Z", "fetch_failed"),
+        ("2026-11-15T12:00:00Z", "fetch_failed"),
+    ]
+    assert bs._history_bounds(entries, "fetch_failed") == (
+        "2026-11-01T12:00:00Z", "2026-10-01T12:00:00Z")
+    assert bs._history_bounds(entries, "verified") == ("", "2026-10-01T12:00:00Z")
+    # A new success resets the streak for a later failure.
+    entries2 = entries + [("2026-12-01T12:00:00Z", "verified"),
+                          ("2026-12-10T12:00:00Z", "not_found")]
+    assert bs._history_bounds(entries2, "not_found") == (
+        "2026-12-10T12:00:00Z", "2026-12-01T12:00:00Z")

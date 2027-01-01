@@ -26,7 +26,7 @@ from backend.public_numbers import InvalidPublicNumbers, coverage_from_env
 from backend.scrapers_v2.r2 import R2Client
 
 PROJECT = Path(__file__).resolve().parents[1] / 'dbt'
-PRIVATE_SEEDS = frozenset({'muse_results.csv', 'muse_candidates.csv',
+PRIVATE_SEEDS = frozenset({'muse_results.csv', 'muse_candidates.csv', 'check_history.csv',
                            'quality_reviews.csv', 'source_checks.csv', 'geocodes.csv'})
 STAGES = frozenset({
     'setup', 'arguments', 'private_dir', 'private_store', 'r2_client', 'job',

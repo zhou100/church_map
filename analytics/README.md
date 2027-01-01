@@ -150,7 +150,7 @@ the Google Drive mirrored at `/mnt/g`, **outside** `churchmap-handoff` so Muse c
 Layout:
 
 - `123/`, `127/`, `133/`, `muse-pools-*/` — the moved `~/churchmap-private` inputs;
-- `seeds/` — the private dbt seeds (`muse_results.csv`, `muse_candidates.csv`, `source_checks.csv`,
+- `seeds/` — the private dbt seeds (`muse_results.csv`, `muse_candidates.csv`, `source_checks.csv`, `check_history.csv`,
   `quality_reviews.csv`, `geocodes.csv`) plus the generated public seeds
   (`muse_manifest.csv`, `dedup_candidates.csv`); the repo copies are gitignored and rebuilt by
   `build_seeds.py` (the manifest generation is also published to the store);
@@ -176,7 +176,7 @@ historical repo paths keep working. The local analytics Postgres is rebuilt from
 
 A fresh Mac rebuilds the sidecar with
 [`muse_handoff/mac/rebuild_sidecar.sh`](../muse_handoff/mac/rebuild_sidecar.sh): it links the
-store's five private seeds into `analytics/dbt/seeds` in place, installs
+store's six private seeds into `analytics/dbt/seeds` in place, installs
 `124-analytics/churches-snapshot.db` as the gitignored `holyhub.db`, restores the store's
 `returns/`, `outbox/` and `exports/`, and runs `dbt build --full-refresh` from the store's
 prebuilt seeds over the cluster's Unix socket (`--rebuild-seeds` regenerates them first). The

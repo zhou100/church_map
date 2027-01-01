@@ -59,19 +59,31 @@ LEDGER_COLS = ["geo_id", *ADDRESS, *FIELDS[1:], "source", "retry_count"]
 DEFAULT_URL = "postgresql://analytics@localhost:5433/churchmap_analytics"
 # docs/plans/geocode_and_publish_plan.md, appendix: every verified address that needs a pin.
 INPUT_SQL = """
-  select 'candidate:'||candidate_id as geo_id, candidate_name as name, display_street_address as street,
-         city, state, display_zip as zip, null::float8 as current_lat, null::float8 as current_lon,
-         'new_congregation' as reason, profile_ready
-    from analytics.mart_new_congregations where address_displayable
-  union all
-  select 'candidate:'||p.candidate_id, p.published_name, p.published_street, p.city, p.state,
-         p.zip_code, p.latitude, p.longitude, 'published_candidate' as reason, true
-    from analytics.stg_published_candidates p
-   where p.published_street is not null and btrim(p.published_street) <> ''
+  select 'candidate:'||n.candidate_id as geo_id, n.candidate_name as name, n.display_street_address as street,
+         n.city, n.state, n.display_zip as zip, null::float8 as current_lat, null::float8 as current_lon,
+         'new_congregation' as reason, n.profile_ready
+    from analytics.mart_new_congregations n
+   where n.address_displayable
      and not exists (
-         select 1 from analytics.mart_new_congregations n
-          where n.candidate_id = p.candidate_id
+         select 1 from analytics.stg_published_candidates p
+          where p.candidate_id = n.candidate_id
      )
+  union all
+  -- A published row is geocoded from its published address, not from a changed
+  -- research address: the pin must match the address on the site. If the
+  -- published street is blank, fall back to the research address only when it
+  -- is displayable. This branch is deliberately independent of
+  -- mart_new_congregations so a published candidate there never loses its pin.
+  select 'candidate:'||p.candidate_id, coalesce(nullif(btrim(p.published_name), ''), n.candidate_name),
+         coalesce(nullif(btrim(p.published_street), ''), n.display_street_address),
+         coalesce(nullif(btrim(p.city), ''), n.city),
+         coalesce(nullif(btrim(p.state), ''), n.state),
+         coalesce(nullif(btrim(p.zip_code), ''), n.display_zip),
+         p.latitude, p.longitude, 'published_candidate' as reason, true
+    from analytics.stg_published_candidates p
+    left join analytics.mart_new_congregations n using (candidate_id)
+   where (p.published_street is not null and btrim(p.published_street) <> '')
+      or (n.candidate_id is not null and n.address_displayable)
   union all
   select 'church:'||d.church_id, d.display_name, d.display_street_address, d.city, d.state,
          d.display_zip, d.latitude, d.longitude,
@@ -539,6 +551,11 @@ def main() -> int:
         for row in set_aside:
             previous = known.get(key(row))
             if previous and previous.get("status") == "ok":
+                continue
+            # Record a missing-city failure once. Later runs reuse the same
+            # set-aside entry instead of writing/counting/listing it as new again.
+            if (previous and previous.get("status") == "failed"
+                    and previous.get("source") == "missing_city"):
                 continue
             entry = row_failure_entry(row, "missing_city",
                                       "Missing city; set aside without Census submission",

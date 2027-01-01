@@ -383,7 +383,7 @@ class BatchAndRetryTests(unittest.TestCase):
         input_path, rows = self.make_input(2)
         rows[0]["city"] = ""
         gi.write_csv(input_path, gi.INPUT_COLS, rows)
-        self.run_main(input_path, "--fetch")
+        first = self.run_main(input_path, "--fetch")
         # The city-less row is not submitted; the other row goes to Census alone.
         self.assertEqual(self.calls, [[rows[1]["geo_id"]]])
         output = {r["geo_id"]: r for r in self.output()}
@@ -391,6 +391,19 @@ class BatchAndRetryTests(unittest.TestCase):
         self.assertEqual(output[rows[0]["geo_id"]]["match_type"], gi.ROW_ERROR_MATCH_TYPE)
         self.assertIn("Missing city", output[rows[0]["geo_id"]]["notes"])
         self.assertEqual(output[rows[1]["geo_id"]]["status"], "ok")
+        ledger_before = gi.LEDGER.read_bytes()
+        # A later run reuses the same set-aside entry: no rewrite, no failed_rows,
+        # no repeat under New results.
+        self.calls.clear()
+        second = self.run_main(input_path, "--fetch")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(gi.LEDGER.read_bytes(), ledger_before)
+        summary = json.loads(second.strip().splitlines()[-1])
+        self.assertEqual((summary["failed_rows"], summary["new_requests"]), (0, 0))
+        log = (gi.EXPORTS / "geocode_run_log.md").read_text(encoding="utf-8")
+        new_results = log.split("## New results", 1)[1].split("## Direction-only", 1)[0]
+        self.assertNotIn(rows[0]["geo_id"], new_results)
+        self.assertEqual(collections.Counter(r["status"] for r in self.output()), {"ok": 1, "failed": 1})
 
     def test_zero_pending_does_not_call_census(self):
         input_path, _ = self.make_input(0)

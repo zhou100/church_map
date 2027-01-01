@@ -53,7 +53,7 @@ LATEST_INPUTS_KEYS = {"schema", "run_id", "manifest_sha256", "inventory_sha256",
                       "revision", "created_at", "files", "bytes"}
 MAX_LATEST_INPUTS = 16 * 1024
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
-PRIVATE_SEEDS = ("geocodes.csv", "muse_candidates.csv", "muse_results.csv",
+PRIVATE_SEEDS = ("check_history.csv", "geocodes.csv", "muse_candidates.csv", "muse_results.csv",
                  "quality_reviews.csv", "source_checks.csv")
 GEOCODE_OUTPUT = "analytics/exports/geocode_output.csv"
 GEOCODE_RECONCILIATION = "analytics/exports/geocode_reconciliation.json"

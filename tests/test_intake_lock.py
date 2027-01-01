@@ -28,6 +28,7 @@ PRIVATE_SEEDS = (
     "muse_results.csv",
     "muse_candidates.csv",
     "source_checks.csv",
+    "check_history.csv",
     "quality_reviews.csv",
     "geocodes.csv",
 )

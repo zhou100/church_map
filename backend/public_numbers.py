@@ -68,6 +68,24 @@ def _counts(row: dict, fields: tuple[str, ...]) -> None:
             _fail("invalid_count")
 
 
+def _funnel_nesting(row: dict) -> None:
+    """Bounds the public funnel still guarantees.
+
+    Published visit_ready/call_first labels include bounded keeps, so visit_ready
+    may legitimately exceed verified_active; it can never exceed in_scope or
+    records, and call_first is likewise in scope.
+    """
+    records, in_scope = row["records"], row["in_scope"]
+    if in_scope > records:
+        _fail("invalid_funnel_nesting")
+    for field in ("verified_active", "verified_address", "coords_ok", "visit_ready", "call_first"):
+        if field in row and row[field] > records:
+            _fail("invalid_funnel_nesting")
+    for field in ("visit_ready", "call_first"):
+        if field in row and row[field] > in_scope:
+            _fail("invalid_funnel_nesting")
+
+
 def _timestamp(value: Any) -> None:
     if not isinstance(value, str):
         _fail("invalid_time")
@@ -114,6 +132,7 @@ def validate(record: Any) -> dict:
         for opt in OPTIONAL_FUNNEL_FIELDS:
             if opt in row:
                 _counts(row, (opt,))
+        _funnel_nesting(row)
     if "national" not in scopes:
         _fail("missing_national")
 
@@ -137,6 +156,7 @@ def validate(record: Any) -> dict:
         for opt in OPTIONAL_FUNNEL_FIELDS:
             if opt in row:
                 _counts(row, (opt,))
+        _funnel_nesting(row)
 
     languages = record["languages"]
     if not isinstance(languages, list):

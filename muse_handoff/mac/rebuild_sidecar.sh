@@ -414,7 +414,7 @@ ensure_store_pairing() {
 # in CHURCHMAP_SEEDS_DIR; either source is fine, but one of them must have them.
 resolve_store_base
 missing=()
-for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv; do
+for name in muse_results.csv muse_candidates.csv source_checks.csv check_history.csv quality_reviews.csv geocodes.csv; do
     [[ -f $SEED_SRC/$name ]] || missing+=("$name")
 done
 if ((${#missing[@]})); then
@@ -594,7 +594,7 @@ verify_installed_snapshot() {
 # --- install the private seeds for dbt --------------------------------------
 link_private_seeds() {
     local name src dst existing
-    for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv dedup_auto.csv; do
+    for name in muse_results.csv muse_candidates.csv source_checks.csv check_history.csv quality_reviews.csv geocodes.csv dedup_auto.csv; do
         src="$SEED_SRC/$name"
         dst="$DEFAULT_SEEDS/$name"
         [[ -f $src ]] || continue
@@ -630,7 +630,7 @@ link_private_seeds() {
         fi
     done
     if ((DRY_RUN == 0)); then
-        for name in muse_results.csv muse_candidates.csv source_checks.csv quality_reviews.csv geocodes.csv; do
+        for name in muse_results.csv muse_candidates.csv source_checks.csv check_history.csv quality_reviews.csv geocodes.csv; do
             [[ -f $DEFAULT_SEEDS/$name ]] \
                 || die "required seed link does not resolve: $DEFAULT_SEEDS/$name -> $(readlink "$DEFAULT_SEEDS/$name" 2>/dev/null || true)"
         done

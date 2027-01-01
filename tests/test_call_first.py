@@ -36,6 +36,8 @@ from scripts import publish_gate as gate
 from scripts import publish_verified as publisher
 from scripts.call_first_publish import (
     READINESS_DOWNGRADE_REASON,
+    READINESS_REMOVE_REASON,
+    READINESS_UPGRADE_REASON,
     can_clear_readiness,
     is_readiness_only_row,
     is_readiness_transition,
@@ -416,15 +418,16 @@ def test_db_call_first_publisher_gating_transitions_and_clear(monkeypatch):
                 "SELECT readiness_status FROM churches WHERE church_id = %s", (dir_cf_id,)
             ).fetchone()[0] == "visit_ready"
 
-            # 5. Dropped call_first with NO positive reason keeps call_first (never cleared on expiry/drop).
+            # 5. Every keep ends: dropped call_first whose conditions no longer hold is
+            # cleared even without a positive reason; a positive reason still logs.
             cleared_mart = [{**mart_churches[0], "readiness_status": None}]  # dir_vr_id dropped, mart_new dropped
             plan_no_reason = publisher.build_plan(con, cleared_mart, [], call_first_enabled=True)
             by_subj_nr = {p["subject"]: p["changes"] for p in plan_no_reason}
             assert by_subj_nr[str(dir_cf_id)] == [("readiness_status", "clear", "visit_ready", None)]
             assert by_subj_nr[str(dir_vr_id)] == [("readiness_status", "clear", "visit_ready", None)]
-            assert "CF-TEST-NEW-1" not in by_subj_nr
+            assert by_subj_nr["CF-TEST-NEW-1"] == [("readiness_status", "clear", "call_first", None)]
 
-            # With a positive reason (closed), call_first IS cleared and old_value is logged.
+            # With a positive reason (closed), call_first is also cleared and old_value is logged.
             plan_clear = publisher.build_plan(
                 con, cleared_mart, [], call_first_enabled=True,
                 clear_reasons={("candidate", "CF-TEST-NEW-1"): "closed"},
@@ -705,9 +708,11 @@ def test_readiness_transition_rules_and_plan_fields_clear():
     current = {"readiness_status": "call_first", "phone": "555-0100", "website": "https://a.example.org"}
     desired = {"readiness_status": None, "phone": None, "website": None}
     assert publisher.plan_fields(current, desired, ["readiness_status", "phone", "website"]) == []
-    # Without a positive reason, call_first is NOT cleared even with clear_readiness=True.
-    assert publisher.plan_fields(current, desired, ["readiness_status", "phone", "website"], clear_readiness=True) == []
-    # With a positive reason (closed / out_of_scope / not_a_congregation / duplicate), call_first IS cleared.
+    # call_first whose conditions no longer hold is cleared without needing a positive reason.
+    assert publisher.plan_fields(current, desired, ["readiness_status", "phone", "website"], clear_readiness=True) == [
+        ("readiness_status", "clear", "call_first", None)
+    ]
+    # A positive reason (closed / out_of_scope / not_a_congregation / duplicate) also clears it.
     desired_closed = {**desired, "readiness_clear_reason": "closed"}
     assert publisher.plan_fields(current, desired_closed, ["readiness_status", "phone", "website"], clear_readiness=True) == [
         ("readiness_status", "clear", "call_first", None)
@@ -743,7 +748,7 @@ def test_gate_allows_readiness_moves_and_exempts_from_fact_limit():
         _upd(4, [("readiness_status", "fill", None, "bogus")]),
         _upd(5, [("phone", "replace", "555-0100", "555-0200")]),
         _upd(6, [("phone", "clear", "555-0100", None)]),
-        _upd(7, [("readiness_status", "clear", "call_first", None)]),  # missing positive reason
+        _upd(7, [("readiness_status", "clear", "call_first", None)]),  # conditions no longer hold
         _upd(8, [("readiness_status", "clear", "visit_ready", None)]),
     ]
     res = gate.evaluate(plan, ok_results, "2026-12-17", [], health, now=now)
@@ -754,10 +759,10 @@ def test_gate_allows_readiness_moves_and_exempts_from_fact_limit():
     assert "invalid_change" in by_id[4]["reasons"]
     assert "replace" in by_id[5]["reasons"]
     assert "invalid_change" in by_id[6]["reasons"]
-    assert "invalid_change" in by_id[7]["reasons"]
+    assert by_id[7]["reasons"] == [] and by_id[7]["decision"] == "auto"
     assert by_id[8]["reasons"] == [] and by_id[8]["decision"] == "auto"
 
-    for cid in (1, 2, 3):
+    for cid in (1, 2, 3, 7, 8):
         assert pa.section(by_id[cid], set()) == "R"
         assert intake_counts._section(by_id[cid], set()) == "R"
     assert pa.section(by_id[4], set()) is None
@@ -879,20 +884,19 @@ def test_db_section_r_batched_bulk_fill_and_revert(tmp_path, monkeypatch):
 # Final round: safe clear rules, 200-row downgrade stop, auto R, probe parity
 # ---------------------------------------------------------------------------
 
-def test_can_clear_readiness_requires_positive_reason_for_call_first():
-    assert not can_clear_readiness("call_first", None)
-    assert not can_clear_readiness("call_first", {})
-    assert not can_clear_readiness("call_first", {"scope_status": "in_scope", "muse_status": "unresolved"})
+def test_can_clear_readiness_ends_every_keep():
+    assert can_clear_readiness("call_first", None)
+    assert can_clear_readiness("call_first", {})
+    assert can_clear_readiness("call_first", {"scope_status": "in_scope", "muse_status": "unresolved"})
     for reason in ("closed", "out_of_scope", "not_a_congregation", "duplicate"):
         assert can_clear_readiness("call_first", {"readiness_clear_reason": reason})
-    assert can_clear_readiness("call_first", {"muse_status": "closed"})
-    assert can_clear_readiness("call_first", {"scope_status": "out_of_scope"})
-    assert can_clear_readiness("call_first", {"scope_status": "duplicate"})
     assert can_clear_readiness("visit_ready", None)
     assert can_clear_readiness("visit_ready", {})
+    assert not can_clear_readiness(None, {})
+    assert not can_clear_readiness("bogus", {})
 
 
-def test_held_downgrades_do_not_block_upgrades_and_remain_pending():
+def test_held_readiness_limits_are_separate_and_reported():
     now = dt.datetime(2026, 12, 17, 10, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
     ok_results = {"results": [{"status": "success"}]}
     health = {"read_only": False}
@@ -900,7 +904,7 @@ def test_held_downgrades_do_not_block_upgrades_and_remain_pending():
     def _upd(i, changes, **extra):
         return {"kind": "update", "church_id": i, "subject": str(i), "changes": changes, "row": {"church_id": i, **extra}}
 
-    # Exactly 200 clears/downgrades + 10 upgrades + 5 plain phone fills -> allowed.
+    # Exactly 200 ordinary downgrades/clears + 10 upgrades + 5 phone fills.
     base = (
         [_upd(i, [("readiness_status", "replace", "visit_ready", "call_first")]) for i in range(1, 101)]
         + [_upd(100 + i, [("readiness_status", "clear", "visit_ready", None)]) for i in range(1, 101)]
@@ -908,28 +912,80 @@ def test_held_downgrades_do_not_block_upgrades_and_remain_pending():
         + [_upd(300 + i, [("phone", "fill", None, f"555-010-{i:04d}")]) for i in range(1, 6)]
     )
     res_ok = gate.evaluate(base, ok_results, "2026-12-17", [], health, now=now)
+    assert res_ok["run_reasons"] == []
     assert res_ok["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 0
+    assert res_ok["summary"][f"publish_reason_{READINESS_UPGRADE_REASON}"] == 0
 
-    # 201st clear/downgrade holds only the 211 downgrade/clear rows; upgrades and
-    # plain phone fills keep their normal path.
-    over = base + [_upd(999, [("readiness_status", "clear", "call_first", None)], readiness_clear_reason="closed")]
+    # 201st ordinary clear holds the 201 ordinary rows; upgrades and phone fills stay auto.
+    over = base + [_upd(999, [("readiness_status", "clear", "visit_ready", None)])]
     res_over = gate.evaluate(over, ok_results, "2026-12-17", [], health, now=now)
-    assert res_over["run_reasons"] == []
     by_id = {r["church_id"]: r for r in res_over["rows"]}
     assert res_over["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 201
-    for cid in (*range(1, 101), *range(101, 201), 999):
+    assert res_over["summary"][f"publish_reason_{READINESS_REMOVE_REASON}"] == 0
+    for cid in [*range(1, 101), *range(101, 201), 999]:
         assert READINESS_DOWNGRADE_REASON in by_id[cid]["reasons"]
-        assert by_id[cid]["decision"] == "pending"
         assert pa.section(by_id[cid], set()) is None
         assert intake_counts._section(by_id[cid], set()) == "full_review"
-    for cid in range(201, 211):
-        assert READINESS_DOWNGRADE_REASON not in by_id[cid]["reasons"]
-        assert by_id[cid]["reasons"] == []
-        assert by_id[cid]["decision"] == "auto"
-        assert pa.section(by_id[cid], set()) == "R"
-    for cid in range(301, 306):
-        assert by_id[cid]["reasons"] == []
-        assert by_id[cid]["decision"] == "auto"
+    for cid in [*range(201, 211), *range(301, 306)]:
+        assert by_id[cid]["reasons"] == [] and by_id[cid]["decision"] == "auto"
+
+    # Positive removals (closed/out-of-scope/duplicate) have their own 200 limit:
+    # 201 held removals do not hold back the ordinary downgrade or the upgrade.
+    positive = [
+        _upd(i, [("readiness_status", "clear", "visit_ready", None)], readiness_clear_reason="closed")
+        for i in range(1, 202)
+    ] + [
+        _upd(300, [("readiness_status", "replace", "visit_ready", "call_first")]),
+        _upd(301, [("readiness_status", "replace", "call_first", "visit_ready")]),
+    ]
+    res_remove = gate.evaluate(positive, ok_results, "2026-12-17", [], health, now=now)
+    by_id = {r["church_id"]: r for r in res_remove["rows"]}
+    assert res_remove["summary"][f"publish_reason_{READINESS_REMOVE_REASON}"] == 201
+    assert res_remove["summary"][f"publish_reason_{READINESS_DOWNGRADE_REASON}"] == 0
+    for cid in range(1, 202):
+        assert READINESS_REMOVE_REASON in by_id[cid]["reasons"]
+        assert intake_counts._section(by_id[cid], set()) == "full_review"
+    assert by_id[300]["reasons"] == [] and by_id[300]["decision"] == "auto"
+    assert by_id[301]["reasons"] == [] and by_id[301]["decision"] == "auto"
+
+    # Upgrades have their own 200 limit in the gate; 201 held upgrades leave the
+    # ordinary clear and phone fill auto.
+    upgrades = [
+        _upd(i, [("readiness_status", "replace", "call_first", "visit_ready")])
+        for i in range(1, 202)
+    ] + [
+        _upd(300, [("readiness_status", "clear", "visit_ready", None)]),
+        _upd(301, [("phone", "fill", None, "555-010-0301")]),
+    ]
+    res_upgrade = gate.evaluate(upgrades, ok_results, "2026-12-17", [], health, now=now)
+    by_id = {r["church_id"]: r for r in res_upgrade["rows"]}
+    assert res_upgrade["summary"][f"publish_reason_{READINESS_UPGRADE_REASON}"] == 201
+    for cid in range(1, 202):
+        assert READINESS_UPGRADE_REASON in by_id[cid]["reasons"]
+        assert pa.section(by_id[cid], set()) is None
+        assert intake_counts._section(by_id[cid], set()) == "full_review"
+    assert by_id[300]["reasons"] == [] and by_id[300]["decision"] == "auto"
+    assert by_id[301]["reasons"] == [] and by_id[301]["decision"] == "auto"
+
+
+def test_direct_publisher_partition_names_every_set_aside_row():
+    def _upd(i, changes, **extra):
+        return {"kind": "update", "church_id": i, "subject": str(i), "changes": changes,
+                "row": {"church_id": i, **extra}}
+    plan = (
+        [_upd(i, [("readiness_status", "clear", "visit_ready", None)]) for i in range(1, 202)]
+        + [_upd(1000 + i, [("readiness_status", "clear", "call_first", None)],
+                readiness_clear_reason="closed") for i in range(1, 202)]
+        + [_upd(2000 + i, [("readiness_status", "replace", "call_first", "visit_ready")]) for i in range(1, 202)]
+        + [_upd(3000, [("phone", "fill", None, "555-010-3000")])]
+    )
+    kept, set_aside = publisher.partition_plan(plan)
+    assert [p["subject"] for p in kept] == ["3000"]
+    side = {row["reason"] for row in set_aside}
+    assert side == {READINESS_DOWNGRADE_REASON, READINESS_REMOVE_REASON, READINESS_UPGRADE_REASON}
+    assert len(set_aside) == 603
+    assert len({row["subject"] for row in set_aside}) == 603
+    assert all(row["fields"] for row in set_aside)
 
 
 def test_intake_counts_verify_approval_includes_r_up_to_200_only(tmp_path):

@@ -32,7 +32,11 @@ Write rules:
     `display_tradition` write) is likewise set aside and counted; it needs a
     person's approval by name. A directory church's fill from no label to a
     visible label (including `pending`) stays routine in section E and is not
-    set aside here.
+    set aside here;
+  * readiness status writes are limited per run: 200 ordinary downgrades/clears,
+    200 positive removals (closed/out_of_scope/duplicate), and 200 upgrades/fills;
+    every row over a limit is set aside, named in the output and listed in
+    publish_set_aside_<run>.json beside the diff.
 
 This is an out-of-band script like scripts/migrate_data.py, so it uses psycopg
 directly; routers never do.
@@ -59,10 +63,18 @@ from scripts import scope_clear
 from scripts.call_first_publish import (
     READINESS_CLEAR_REASON_FIELD,
     READINESS_DOWNGRADE_LIMIT,
+    READINESS_DOWNGRADE_REASON,
     READINESS_FIELD,
+    READINESS_REMOVE_LIMIT,
+    READINESS_REMOVE_REASON,
+    READINESS_UPGRADE_LIMIT,
+    READINESS_UPGRADE_REASON,
     READINESS_VALUES,
     can_clear_readiness,
     is_readiness_downgrade_or_clear,
+    is_readiness_ordinary_downgrade_or_clear,
+    is_readiness_positive_removal,
+    is_readiness_upgrade,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -346,10 +358,10 @@ def build_plan(
             plan.append({"kind": "update", "church_id": existing["church_id"], "subject": n["external_id"],
                          "changes": changes, "row": row_n, "current": existing or {}})
     if enabled and has_readiness:
-        # Clear readiness_status on production rows dropped from the publish marts
-        # only when allowed: visit_ready whose proof expired is cleared; call_first
-        # is cleared ONLY on a positive reason (closed / out_of_scope / duplicate).
-        # Missing, expired, or failed evidence keeps call_first intact.
+        # Clear readiness_status on production rows dropped from the publish marts.
+        # Every keep ends: visit_ready whose grace expired and call_first whose
+        # own conditions no longer hold are cleared here (or fall through to the
+        # desired call_first/visit_ready write above).
         mart_church_ids = {c["church_id"] for c in churches}
         mart_new_ids = {n["external_id"] for n in new}
         with prod.cursor(row_factory=dict_row) as cur:
@@ -525,6 +537,75 @@ def revert(prod, run_id: str) -> dict:
     return dict(counts)
 
 
+def _set_aside_entry(entry: dict, reason: str) -> dict:
+    return {
+        "subject": entry.get("subject"),
+        "church_id": entry.get("church_id"),
+        "reason": reason,
+        "fields": [c[0] for c in entry.get("changes") or []],
+    }
+
+
+def _readiness_category(entry: dict) -> str | None:
+    """One limit category per row: upgrade, positive removal, or ordinary downgrade/clear."""
+    changes = entry.get("changes") or []
+    row = entry.get("row") or {}
+    if any(is_readiness_upgrade(c) for c in changes):
+        return "upgrade"
+    if any(is_readiness_positive_removal(c, row) for c in changes):
+        return "remove"
+    if any(is_readiness_ordinary_downgrade_or_clear(c, row) for c in changes):
+        return "downgrade"
+    return None
+
+
+def partition_plan(plan: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Apply hiding/D-1 set-asides and the three 200-row readiness limits.
+
+    Returns (plan_to_write, rows_set_aside). Every set-aside row is named.
+    """
+    set_aside = []
+    active = []
+    for p in plan:
+        if scope_clear.hides_visible(p):
+            set_aside.append(_set_aside_entry(p, "hiding"))
+        elif d1_held(p):
+            set_aside.append(_set_aside_entry(p, "d1_write"))
+        else:
+            active.append(p)
+    categories = [_readiness_category(p) for p in active]
+    groups = {"upgrade": [], "remove": [], "downgrade": []}
+    for i, cat in enumerate(categories):
+        if cat:
+            groups[cat].append(i)
+    over = {}
+    if len(groups["downgrade"]) > READINESS_DOWNGRADE_LIMIT:
+        over["downgrade"] = READINESS_DOWNGRADE_REASON
+    if len(groups["remove"]) > READINESS_REMOVE_LIMIT:
+        over["remove"] = READINESS_REMOVE_REASON
+    if len(groups["upgrade"]) > READINESS_UPGRADE_LIMIT:
+        over["upgrade"] = READINESS_UPGRADE_REASON
+    held_indices = {i for cat, reason in over.items() for i in groups[cat]}
+    kept = []
+    for i, p in enumerate(active):
+        cat = categories[i]
+        if i in held_indices:
+            set_aside.append(_set_aside_entry(p, over[cat]))
+        else:
+            kept.append(p)
+    return kept, set_aside
+
+
+def write_set_aside(set_aside: list[dict], run_id: str, diff_dir: Path | None = None) -> Path:
+    directory = diff_dir if diff_dir is not None else EXPORTS
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = directory / f"publish_set_aside_{run_id}.json"
+    path.write_text(json.dumps({"run_id": run_id, "rows": set_aside}, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8")
+    os.chmod(path, 0o600)
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     mode = ap.add_mutually_exclusive_group()
@@ -550,24 +631,26 @@ def main(argv: list[str] | None = None) -> int:
             clear_reasons = load_readiness_clear_reasons(ana) if call_first_enabled_from_env() else None
         run_id = "pub-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         plan = build_plan(prod, churches, new, clear_reasons=clear_reasons)
-        hiding = sum(scope_clear.hides_visible(p) for p in plan)
-        plan = [p for p in plan if not scope_clear.hides_visible(p)]
-        held_d1 = sum(d1_held(p) for p in plan)
-        plan = [p for p in plan if not d1_held(p)]
-        held_readiness = 0
-        if sum(any(is_readiness_downgrade_or_clear(c) for c in p["changes"]) for p in plan) > READINESS_DOWNGRADE_LIMIT:
-            held_readiness = sum(any(is_readiness_downgrade_or_clear(c) for c in p["changes"]) for p in plan)
-            plan = [p for p in plan if not any(is_readiness_downgrade_or_clear(c) for c in p["changes"])]
+        plan, set_aside = partition_plan(plan)
         diff = write_diff(plan, run_id, args.diff_dir)
+        set_aside_path = write_set_aside(set_aside, run_id, args.diff_dir)
+        side_counts = collections.Counter(row["reason"] for row in set_aside)
         counts = {"mart_churches": len(churches), "mart_new": len(new),
                   "update_rows": sum(p["kind"] == "update" for p in plan),
                   "insert_rows": sum(p["kind"] == "insert" for p in plan),
-                  "set_aside_hiding": hiding, "set_aside_d1": held_d1,
-                  "set_aside_readiness_downgrade": held_readiness}
+                  "set_aside_hiding": side_counts["hiding"],
+                  "set_aside_d1": side_counts["d1_write"],
+                  "set_aside_readiness_downgrade": side_counts[READINESS_DOWNGRADE_REASON],
+                  "set_aside_readiness_remove": side_counts[READINESS_REMOVE_REASON],
+                  "set_aside_readiness_upgrade": side_counts[READINESS_UPGRADE_REASON]}
         if not args.json_summary:
             print(f"{'APPLY' if args.apply else 'DRY RUN'} {run_id}: marts {len(churches)} churches, {len(new)} new\n"
-                  f"{summarize(plan)}\nset aside, would hide a visible church: {hiding}\n"
-                  f"set aside, D-1 write needs approval by name: {held_d1}\ndiff: {diff}")
+                  f"{summarize(plan)}")
+            for row in set_aside:
+                print(f"set aside {row['reason']}: subject={row['subject']} church_id={row['church_id']} "
+                      f"fields={','.join(row['fields'])}")
+            print(f"set aside rows: {len(set_aside)} ({', '.join(f'{k}={v}' for k, v in sorted(side_counts.items())) or 'none'})\n"
+                  f"set aside list: {set_aside_path}\ndiff: {diff}")
         if args.apply:
             result = apply(prod, plan, run_id)
             counts.update(result)

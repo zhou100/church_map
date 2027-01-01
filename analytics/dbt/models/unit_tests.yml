@@ -194,11 +194,13 @@ unit_tests:
           - {geo_id: 'candidate:X-3', subject_type: candidate, subject_id: X-3, geocode_status: needs_review, geocoded_street: 100 Main St, geocoded_city: San Mateo, geocoded_zip: '94401'}
           - {geo_id: 'candidate:X-9', subject_type: candidate, subject_id: X-9, geocode_status: ok, latitude: 37.5, longitude: -122.3, geocoded_street: 100 Main St, geocoded_city: San Mateo, geocoded_zip: '94401'}
           - {geo_id: 'church:7', subject_type: church, subject_id: '7', geocode_status: ok, latitude: 37.5, longitude: -122.3, geocoded_street: 5 Oak Ave, geocoded_city: Pacifica, geocoded_zip: '94044'}
+          - {geo_id: 'candidate:X-4', subject_type: candidate, subject_id: X-4, geocode_status: ok, latitude: 37.5, longitude: -122.3, geocoded_street: 50 Old St, geocoded_city: San Mateo, geocoded_zip: '94401'}
       - input: ref('stg_muse_candidates')
         rows:
           - {candidate_id: X-1, street_address: 100  MAIN st, city: San Mateo, zip: '94401'}
           - {candidate_id: X-2, street_address: 200 Main St, city: San Mateo, zip: '94401'}
           - {candidate_id: X-3, street_address: 100 Main St, city: San Mateo, zip: '94401'}
+          - {candidate_id: X-4, street_address: 99 New St, city: San Mateo, zip: '94401'}
       - input: ref('stg_muse_results')
         rows:
           - {church_id: 7, street_address: 5 Oak Ave, city: null, zip: '94044'}
@@ -206,13 +208,14 @@ unit_tests:
         rows:
           - {church_id: 7, city: Pacifica}
       - input: ref('stg_published_candidates')
-        format: sql
-        rows: "select null::text as candidate_id, null::text as published_street, null::text as city, null::text as zip_code where false"
+        rows:
+          - {candidate_id: X-4, published_street: 50 Old St, city: San Mateo, zip_code: '94401'}
     expect:
       rows:
         - {geo_id: 'candidate:X-1', address_unchanged: true, pin_usable: true}
         - {geo_id: 'candidate:X-2', address_unchanged: false, pin_usable: false}
         - {geo_id: 'candidate:X-3', address_unchanged: true, pin_usable: false}
+        - {geo_id: 'candidate:X-4', address_unchanged: true, pin_usable: true}
         - {geo_id: 'candidate:X-9', address_unchanged: false, pin_usable: false}
         - {geo_id: 'church:7', address_unchanged: true, pin_usable: true}
 
@@ -520,8 +523,8 @@ unit_tests:
           - {church_id: 2, address_source_url: 'https://in-scope.example/address', phone_source_url: 'https://in-scope.example/phone', service_source_url: 'https://in-scope.example/service', kids_source_url: 'https://in-scope.example/kids', phone_source_type: own_site, service_source_type: own_site, kids_source_type: own_site}
       - input: ref('int_location_readiness')
         rows:
-          - {church_id: 1, pin_check: matches}
-          - {church_id: 2, pin_check: matches}
+          - {church_id: 1, pin_check: matches, visit_ready: false}
+          - {church_id: 2, pin_check: matches, visit_ready: false}
       - input: ref('int_call_first_readiness')
         rows:
           - {church_id: 1, readiness_status: null}
@@ -1237,9 +1240,9 @@ unit_tests:
           - {church_id: 3}
       - input: ref('int_location_readiness')
         rows:
-          - {church_id: 1, pin_check: matches}
-          - {church_id: 2, pin_check: matches}
-          - {church_id: 3, pin_check: 'off'}
+          - {church_id: 1, pin_check: matches, visit_ready: false}
+          - {church_id: 2, pin_check: matches, visit_ready: false}
+          - {church_id: 3, pin_check: 'off', visit_ready: false}
       - input: ref('int_call_first_readiness')
         rows: []
       - input: ref('int_readiness_grace')
@@ -1250,3 +1253,160 @@ unit_tests:
         - {church_id: 1, latitude: null, longitude: null}
         - {church_id: 2, latitude: 45.1, longitude: -122.1}
         - {church_id: 3, latitude: 45.2, longitude: -122.2}
+
+  - name: readiness_grace_60_day_window_and_disqualifiers
+    description: >
+      Every keep ends at first_failure_at + 60 days: 59 and 60 days ago keep,
+      61 days ago expires, a recent repeated failed check does not restart an
+      old first failure, missing dates are held for review (never keep), office
+      address and closed rows never keep, and a rule-qualified row is visit ready
+      again (no keep needed).
+    model: int_readiness_grace
+    overrides:
+      vars:
+        as_of_date: '2026-12-31'
+    given:
+      - input: ref('stg_source_checks')
+        rows:
+          - {subject_type: church, subject_id: '1', fact_group: status, verdict: fetch_failed, is_verified: false, is_technical_failure: true, first_failure_at: '2026-11-02T12:00:00Z', last_success_at: null}
+          - {subject_type: church, subject_id: '2', fact_group: status, verdict: fetch_failed, is_verified: false, is_technical_failure: true, first_failure_at: '2026-11-01T12:00:00Z', last_success_at: null}
+          - {subject_type: church, subject_id: '3', fact_group: status, verdict: fetch_failed, is_verified: false, is_technical_failure: true, first_failure_at: '2026-10-31T12:00:00Z', last_success_at: null}
+          - {subject_type: church, subject_id: '4', fact_group: status, verdict: fetch_failed, is_verified: false, is_technical_failure: true, first_failure_at: '2026-10-01T12:00:00Z', last_success_at: null}
+          - {subject_type: church, subject_id: '5', fact_group: status, verdict: fetch_failed, is_verified: false, is_technical_failure: true, first_failure_at: null, last_success_at: null}
+          - {subject_type: church, subject_id: '6', fact_group: status, verdict: fetch_failed, is_verified: false, is_technical_failure: true, first_failure_at: '2026-11-20T12:00:00Z', last_success_at: null}
+          - {subject_type: church, subject_id: '7', fact_group: status, verdict: fetch_failed, is_verified: false, is_technical_failure: true, first_failure_at: '2026-11-20T12:00:00Z', last_success_at: null}
+          - {subject_type: church, subject_id: '8', fact_group: status, verdict: verified, is_verified: true, is_technical_failure: false, first_failure_at: null, last_success_at: '2026-12-20T12:00:00Z'}
+      - input: ref('stg_check_history')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as fact_group, null::timestamptz as last_success_at where false"
+      - input: ref('stg_reviewed_holds')
+        format: sql
+        rows: "select null::bigint as church_id where false"
+      - input: ref('stg_churches')
+        rows:
+          - {church_id: 1}
+          - {church_id: 2}
+          - {church_id: 3}
+          - {church_id: 4}
+          - {church_id: 5}
+          - {church_id: 6}
+          - {church_id: 7}
+          - {church_id: 8}
+          - {church_id: 9}
+      - input: ref('stg_muse_results')
+        rows:
+          - {church_id: 1, status_source_type: own_site}
+          - {church_id: 2, status_source_type: own_site}
+          - {church_id: 3, status_source_type: own_site}
+          - {church_id: 4, status_source_type: own_site}
+          - {church_id: 5, status_source_type: own_site}
+          - {church_id: 6, status_source_type: own_site}
+          - {church_id: 7, status_source_type: own_site}
+          - {church_id: 8, status_source_type: own_site}
+          - {church_id: 9, status_source_type: null}
+      - input: ref('stg_readiness_status')
+        rows:
+          - {church_id: 1, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 2, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 3, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 4, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 5, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 6, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 7, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 8, readiness_status: visit_ready, verified_at: null, label_verified_at: null}
+          - {church_id: 9, readiness_status: visit_ready, verified_at: null, label_verified_at: '2026-12-20T12:00:00Z'}
+      - input: ref('int_location_readiness')
+        rows:
+          - {church_id: 1, visit_ready: false, muse_status: active, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 2, visit_ready: false, muse_status: active, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 3, visit_ready: false, muse_status: active, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 4, visit_ready: false, muse_status: active, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 5, visit_ready: false, muse_status: active, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 6, visit_ready: false, muse_status: active, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'no', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 7, visit_ready: false, muse_status: closed, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 8, visit_ready: true, muse_status: active, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: true, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+          - {church_id: 9, visit_ready: false, muse_status: unresolved, address_source_type: own_site, muse_has_address: true, address_is_worship_location: 'yes', in_visit_ready_coverage: true, is_in_scope: true, verified_active: false, address_displayable: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, muse_has_phone: false, phone_source_type: null, website_verified: true, fb_page_linkable: false, fb_page_fresh: false, phone_displayable: false}
+      - input: ref('stg_published_candidates')
+        format: sql
+        rows: "select null::text as candidate_id, null::bigint as church_id where false"
+      - input: ref('int_published_candidate_readiness')
+        format: sql
+        rows: "select null::text as candidate_id, null::boolean as visit_ready, null::boolean as in_visit_ready_coverage, null::boolean as is_in_scope, null::boolean as verified_active, null::boolean as address_displayable, null::boolean as coords_ok, null::float8 as proposed_pin_moves_m where false"
+      - input: ref('int_candidate_readiness')
+        format: sql
+        rows: "select null::text as candidate_id, null::text as muse_status, null::text as status_source_type, null::text as address_source_type, null::text as street_address, null::text as address_is_worship_location, null::text as phone, null::text as phone_source_type, null::boolean as website_verified, null::boolean as fb_page_linkable, null::boolean as fb_page_fresh, null::boolean as phone_displayable, null::boolean as pin_usable where false"
+    expect:
+      rows:
+        - {subject_type: church, subject_id: '1', keep_visit_ready: true, keep_reason: technical_status_failure, grace_until: '2027-01-01', held_for_review: false, rule_visit_ready: false}
+        - {subject_type: church, subject_id: '2', keep_visit_ready: true, keep_reason: technical_status_failure, grace_until: '2026-12-31', held_for_review: false, rule_visit_ready: false}
+        - {subject_type: church, subject_id: '3', keep_visit_ready: false, keep_reason: null, grace_until: null, held_for_review: false, rule_visit_ready: false}
+        - {subject_type: church, subject_id: '4', keep_visit_ready: false, keep_reason: null, grace_until: null, held_for_review: false, rule_visit_ready: false}
+        - {subject_type: church, subject_id: '5', keep_visit_ready: false, keep_reason: null, grace_until: null, held_for_review: true, rule_visit_ready: false}
+        - {subject_type: church, subject_id: '6', keep_visit_ready: false, keep_reason: null, grace_until: null, held_for_review: false, rule_visit_ready: false}
+        - {subject_type: church, subject_id: '7', keep_visit_ready: false, keep_reason: null, grace_until: null, held_for_review: false, rule_visit_ready: false}
+        - {subject_type: church, subject_id: '8', keep_visit_ready: false, keep_reason: null, grace_until: null, held_for_review: false, rule_visit_ready: true}
+        - {subject_type: church, subject_id: '9', keep_visit_ready: true, keep_reason: unresolved_or_blank_status, grace_until: '2027-02-18', held_for_review: false, rule_visit_ready: false}
+
+  - name: publish_new_rule_and_preserved_label_branches
+    description: >
+      New candidates use map_ready/coords for visit_ready and the call-first
+      rules for call_first; a published candidate appears as a factless
+      label-only row when its rule status or an active keep keeps it. Excluded
+      rows stay out.
+    model: mart_publish_new
+    overrides:
+      vars:
+        as_of_date: '2026-12-31'
+    given:
+      - input: ref('mart_new_congregations')
+        rows:
+          - {candidate_id: N1, candidate_name: New One, display_street_address: 1 Main St, city: Alpha, state: CA, display_zip: '90001', latitude: 37.0, longitude: -122.0, display_phone: null, display_service_times: null, service_languages: null, display_kids_program: null, verified_website: 'https://n1.example/', facebook_page_url: null, map_ready: true}
+          - {candidate_id: N2, candidate_name: New Two, display_street_address: 2 Main St, city: Alpha, state: CA, display_zip: '90002', latitude: 37.1, longitude: -122.1, display_phone: null, display_service_times: null, service_languages: null, display_kids_program: null, verified_website: 'https://n2.example/', facebook_page_url: null, map_ready: false}
+          - {candidate_id: N3, candidate_name: New Three, display_street_address: 3 Main St, city: Alpha, state: CA, display_zip: '90003', latitude: 37.2, longitude: -122.2, display_phone: null, display_service_times: null, service_languages: null, display_kids_program: null, verified_website: 'https://n3.example/', facebook_page_url: null, map_ready: false}
+      - input: ref('stg_muse_candidates')
+        rows:
+          - {candidate_id: N1, denomination_stated: Test, address_source_url: 'https://n1.example/address', address_source_type: own_site, phone_source_url: null, phone_source_type: null, service_source_url: null, service_source_type: null, kids_source_url: null, kids_source_type: null, url_evidence: excerpt, match_confidence: high, status_source_url: 'https://n1.example/', status_source_type: own_site, checked_at: '2026-12-20T00:00:00Z', status_checked_at: '2026-12-20T00:00:00Z', address_checked_at: '2026-12-20T00:00:00Z', phone_checked_at: null, service_checked_at: null, kids_checked_at: null, website_checked_at: '2026-12-20T00:00:00Z', facebook_checked_at: null}
+          - {candidate_id: N2, denomination_stated: Test, address_source_url: 'https://n2.example/address', address_source_type: own_site, phone_source_url: null, phone_source_type: null, service_source_url: null, service_source_type: null, kids_source_url: null, kids_source_type: null, url_evidence: excerpt, match_confidence: high, status_source_url: 'https://n2.example/', status_source_type: own_site, checked_at: '2026-12-20T00:00:00Z', status_checked_at: '2026-12-20T00:00:00Z', address_checked_at: '2026-12-20T00:00:00Z', phone_checked_at: null, service_checked_at: null, kids_checked_at: null, website_checked_at: '2026-12-20T00:00:00Z', facebook_checked_at: null}
+          - {candidate_id: N3, denomination_stated: Test, address_source_url: 'https://n3.example/address', address_source_type: own_site, phone_source_url: null, phone_source_type: null, service_source_url: null, service_source_type: null, kids_source_url: null, kids_source_type: null, url_evidence: excerpt, match_confidence: high, status_source_url: 'https://n3.example/', status_source_type: own_site, checked_at: '2026-12-20T00:00:00Z', status_checked_at: '2026-12-20T00:00:00Z', address_checked_at: '2026-12-20T00:00:00Z', phone_checked_at: null, service_checked_at: null, kids_checked_at: null, website_checked_at: '2026-12-20T00:00:00Z', facebook_checked_at: null}
+      - input: ref('int_call_first_candidates')
+        rows:
+          - {candidate_id: N1, call_first_map_ready: false}
+          - {candidate_id: N2, call_first_map_ready: true}
+          - {candidate_id: N3, call_first_map_ready: false}
+      - input: ref('stg_published_candidates')
+        rows:
+          - {church_id: 11, candidate_id: P1, published_name: Pub One, published_street: 11 Main St, city: Alpha, state: CA, latitude: 37.3, longitude: -122.3, coords_ok: true, denomination: Test, zip_code: '90011'}
+          - {church_id: 12, candidate_id: P2, published_name: Pub Two, published_street: 12 Main St, city: Alpha, state: CA, latitude: 37.4, longitude: -122.4, coords_ok: true, denomination: Test, zip_code: '90012'}
+          - {church_id: 13, candidate_id: P3, published_name: Pub Three, published_street: 13 Main St, city: Alpha, state: CA, latitude: 37.5, longitude: -122.5, coords_ok: true, denomination: Test, zip_code: '90013'}
+          - {church_id: 14, candidate_id: P4, published_name: Pub Four, published_street: 14 Main St, city: Alpha, state: CA, latitude: 37.6, longitude: -122.6, coords_ok: true, denomination: Test, zip_code: '90014'}
+      - input: ref('int_published_candidate_readiness')
+        rows:
+          - {candidate_id: P1, visit_ready: true}
+          - {candidate_id: P2, visit_ready: false}
+          - {candidate_id: P3, visit_ready: false}
+          - {candidate_id: P4, visit_ready: false}
+      - input: ref('int_published_call_first_readiness')
+        rows:
+          - {candidate_id: P1, call_first: false}
+          - {candidate_id: P2, call_first: true}
+          - {candidate_id: P3, call_first: false}
+          - {candidate_id: P4, call_first: false}
+      - input: ref('int_readiness_grace')
+        rows:
+          - {subject_type: candidate, subject_id: P1, keep_visit_ready: false}
+          - {subject_type: candidate, subject_id: P2, keep_visit_ready: false}
+          - {subject_type: candidate, subject_id: P3, keep_visit_ready: true}
+          - {subject_type: candidate, subject_id: P4, keep_visit_ready: false}
+      - input: ref('denomination_scope')
+        rows:
+          - {denomination_key: test, scope_status: in_scope}
+      - input: ref('stg_reviewed_holds')
+        format: sql
+        rows: "select null::bigint as church_id where false"
+    expect:
+      rows:
+        - {external_id: N1, readiness_status: visit_ready, address: 1 Main St, latitude: 37.0}
+        - {external_id: N2, readiness_status: call_first, address: 2 Main St, latitude: 37.1}
+        - {external_id: P1, readiness_status: visit_ready, address: null, latitude: null}
+        - {external_id: P2, readiness_status: call_first, address: null, latitude: null}
+        - {external_id: P3, readiness_status: visit_ready, address: null, latitude: null}

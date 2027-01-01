@@ -19,7 +19,7 @@ import uuid
 
 
 def snap(n=10):
-    return s.Snapshot(tuple((i, 'fixture', *([None] * 11), False, None) for i in range(n)),
+    return s.Snapshot(tuple((i, 'fixture', *([None] * 11), False, None, None, None) for i in range(n)),
                       'source-fixture', datetime.now(timezone.utc), 'a' * 64, n * 100)
 
 
@@ -119,8 +119,8 @@ def db():
     admin.execute('CREATE TABLE churchmap_snapshot.fixture (' + ','.join(
         ["church_id bigint", *[f'{n} text' for n in s.FIELDS[1:6]],
          'latitude double precision','longitude double precision',
-         *[f'{n} text' for n in s.FIELDS[8:-2]],'has_google_address boolean',
-         f'{s.FIELDS[-1]} text']) + ')')
+         *[f'{n} text' for n in s.FIELDS[8:-4]],'has_google_address boolean',
+         *[f'{n} text' for n in s.FIELDS[-3:]]]) + ')')
     admin.execute('CREATE VIEW churchmap_snapshot.churches AS SELECT * FROM churchmap_snapshot.fixture')
     admin.execute('GRANT USAGE ON SCHEMA churchmap_snapshot TO churchmap_snapshot_reader')
     admin.execute('GRANT SELECT ON churchmap_snapshot.churches TO churchmap_snapshot_reader')
@@ -156,6 +156,8 @@ def test_real_capture_and_disposable_install(fresh, disposable):
     x = s.capture(urls['churchmap_snapshot_reader'])
     google_address_index = s.FIELDS.index('has_google_address')
     assert len(x.rows) == 10 and all(r[google_address_index] is False for r in x.rows)
+    assert s.FIELDS[-3:] == ('readiness_status', 'verified_at', 'label_verified_at')
+    assert all(r[-3:] == (None, None, None) for r in x.rows)
     d.install(disposable, x)
     with s.connect(disposable) as con:
         assert con.execute('SELECT count(*) FROM raw.churches').fetchone() == (10,)
