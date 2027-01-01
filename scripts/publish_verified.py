@@ -159,6 +159,14 @@ def plan_fields(
     """
     address_changes = _address_changes(current, desired, fields)
     if address_changes and ("city" not in fields or _blank(desired.get("city"))):
+        # Hold the address/contact row rather than guessing a city, but a
+        # readiness_status clear is independent and still removes a label
+        # whose rule no longer qualifies (R7).
+        if (clear_readiness and READINESS_FIELD in fields
+                and READINESS_FIELD in desired and _blank(desired.get(READINESS_FIELD))):
+            old = (current or {}).get(READINESS_FIELD)
+            if can_clear_readiness(old, desired):
+                return [(READINESS_FIELD, "clear", old, None)]
         return []
     out = []
     for field in fields:
