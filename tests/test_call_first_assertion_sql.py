@@ -21,14 +21,16 @@ where cf.call_first_eligible
   and not (
       r.is_in_scope
       and not r.visit_ready
-      and not r.verified_active
-      and coalesce(r.muse_status, '') = 'unresolved'
-      and r.address_source_type = 'own_site'
+      and coalesce(r.muse_status, '') in ('unresolved', 'active')
+      and coalesce(r.address_source_type, '') in ('own_site', 'denomination')
+      and coalesce(r.has_street_text, false)
+      and not coalesce(r.identity_conflict, false)
       and r.address_displayable
       and coalesce(r.address_is_worship_location, '') = 'yes'
-      and r.service_source_type = 'own_site'
+      and coalesce(r.service_source_type, '') in ('own_site', 'denomination')
       and r.service_displayable
-      and (r.website_verified or (r.phone_displayable and r.phone_source_type = 'own_site'))
+      and (r.website_verified
+           or (r.phone_displayable and coalesce(r.phone_source_type, '') in ('own_site', 'denomination')))
       and r.coords_ok
       and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
       and coalesce(r.proposed_pin_moves_m, 0) <= 1000
@@ -49,14 +51,14 @@ where cf.call_first_map_eligible
   and not (
       c.is_new_congregation
       and not c.map_ready
-      and not c.verified_active
-      and coalesce(c.muse_status, '') = 'unresolved'
-      and c.address_source_type = 'own_site'
+      and coalesce(c.muse_status, '') in ('unresolved', 'active')
+      and coalesce(c.address_source_type, '') in ('own_site', 'denomination')
       and c.address_displayable
       and coalesce(c.address_is_worship_location, '') = 'yes'
-      and c.service_source_type = 'own_site'
+      and coalesce(c.service_source_type, '') in ('own_site', 'denomination')
       and c.service_displayable
-      and (c.website_verified or (c.phone_displayable and c.phone_source_type = 'own_site'))
+      and (c.website_verified
+           or (c.phone_displayable and coalesce(c.phone_source_type, '') in ('own_site', 'denomination')))
       and c.pin_usable
       and not coalesce(m.call_first_note_blocked, false)
       and not coalesce(m.call_first_pre2023_stale, false)
@@ -97,7 +99,8 @@ def _fixture(con):
             address_is_worship_location text, service_source_type text,
             service_displayable boolean, website_verified boolean,
             phone_displayable boolean, phone_source_type text, coords_ok boolean,
-            pin_check text, proposed_pin_usable boolean, proposed_pin_moves_m double precision
+            pin_check text, proposed_pin_usable boolean, proposed_pin_moves_m double precision,
+            has_street_text boolean, identity_conflict boolean
         );
         create temp table m_src (
             church_id bigint, call_first_note_blocked boolean,
@@ -126,34 +129,35 @@ def _fixture(con):
                   service_displayable=True, website_verified=True,
                   phone_displayable=False, phone_source_type=None, coords_ok=True,
                   pin_check="matches", proposed_pin_usable=False,
-                  proposed_pin_moves_m=100.0)
+                  proposed_pin_moves_m=100.0, has_street_text=True,
+                  identity_conflict=False)
     base_m = dict(call_first_note_blocked=False, call_first_pre2023_stale=False,
                   call_first_live_verified=True,
                   call_first_live_checked_at="2026-12-15T12:00:00Z")
     def add_church(cid, r_over=None, m_over=None, eligible=True):
         r = dict(base_r, **(r_over or {})); m = dict(base_m, **(m_over or {}))
         con.execute("insert into cf_church_src values (%s, %s)", (cid, eligible))
-        con.execute("insert into r_src values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        con.execute("insert into r_src values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (cid, r["in_visit_ready_coverage"], r["is_in_scope"], r["visit_ready"],
                      r["verified_active"], r["muse_status"], r["address_source_type"],
                      r["address_displayable"], r["address_is_worship_location"],
                      r["service_source_type"], r["service_displayable"],
                      r["website_verified"], r["phone_displayable"], r["phone_source_type"],
                      r["coords_ok"], r["pin_check"], r["proposed_pin_usable"],
-                     r["proposed_pin_moves_m"]))
+                     r["proposed_pin_moves_m"], r["has_street_text"], r["identity_conflict"]))
         con.execute("insert into m_src values (%s,%s,%s,%s,%s)",
                     (cid, m["call_first_note_blocked"], m["call_first_pre2023_stale"],
                      m["call_first_live_verified"], m["call_first_live_checked_at"]))
     add_church(1)
+    add_church(2, r_over=dict(verified_active=True, muse_status="active"))
+    add_church(3, r_over=dict(address_source_type="denomination", service_source_type="denomination"))
+    add_church(4, r_over=dict(website_verified=False, phone_displayable=True, phone_source_type="denomination"))
     failing_church = {
         101: dict(r_over=dict(visit_ready=True)),
         103: dict(r_over=dict(is_in_scope=False)),
-        104: dict(r_over=dict(verified_active=True)),
         105: dict(r_over=dict(muse_status="closed")),
-        106: dict(r_over=dict(address_source_type="denomination")),
         107: dict(r_over=dict(address_displayable=False)),
         108: dict(r_over=dict(address_is_worship_location="no")),
-        109: dict(r_over=dict(service_source_type="denomination")),
         110: dict(r_over=dict(service_displayable=False)),
         111: dict(r_over=dict(website_verified=False, phone_displayable=True, phone_source_type="fb_page")),
         112: dict(r_over=dict(coords_ok=False)),
@@ -165,6 +169,10 @@ def _fixture(con):
         118: dict(m_over=dict(call_first_live_checked_at=None)),
         119: dict(m_over=dict(call_first_live_checked_at="2026-10-01T00:00:00Z")),
         120: dict(m_over=dict(call_first_live_checked_at="2026-12-19T00:00:00Z")),
+        121: dict(r_over=dict(has_street_text=False)),
+        122: dict(r_over=dict(identity_conflict=True)),
+        123: dict(r_over=dict(address_source_type="other")),
+        124: dict(r_over=dict(service_source_type="other")),
     }
     for cid, kw in failing_church.items():
         add_church(cid, **kw)
@@ -190,18 +198,19 @@ def _fixture(con):
                     (cid, mc["call_first_note_blocked"], mc["call_first_pre2023_stale"],
                      mc["call_first_live_verified"], mc["call_first_live_checked_at"]))
     add_cand("C-OK")
+    add_cand("C-ACTIVE", c_over=dict(verified_active=True, muse_status="active"))
+    add_cand("C-DENOM", c_over=dict(address_source_type="denomination", service_source_type="denomination"))
     failing_cand = {
         "C-101": dict(c_over=dict(is_new_congregation=False)),
         "C-102": dict(c_over=dict(map_ready=True)),
-        "C-103": dict(c_over=dict(verified_active=True)),
-        "C-104": dict(c_over=dict(muse_status="active")),
-        "C-105": dict(c_over=dict(address_source_type="denomination")),
+        "C-104": dict(c_over=dict(muse_status="closed")),
         "C-106": dict(c_over=dict(address_displayable=False)),
         "C-107": dict(c_over=dict(address_is_worship_location="no")),
-        "C-108": dict(c_over=dict(service_source_type="denomination")),
         "C-109": dict(c_over=dict(service_displayable=False)),
         "C-110": dict(c_over=dict(website_verified=False, phone_displayable=True, phone_source_type="fb_page")),
         "C-111": dict(c_over=dict(pin_usable=False)),
+        "C-118": dict(c_over=dict(address_source_type="other")),
+        "C-119": dict(c_over=dict(service_source_type="other")),
         "C-112": dict(mc_over=dict(call_first_note_blocked=True)),
         "C-113": dict(mc_over=dict(call_first_pre2023_stale=True)),
         "C-114": dict(mc_over=dict(call_first_live_verified=False)),
