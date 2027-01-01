@@ -162,6 +162,10 @@ class Snapshot:
     bytes: int
     scope: str = SCOPE
     database: str = ''
+    # False while the production view still has the pre-migration 15-column
+    # shape (no verified_at/label_verified_at). The snapshot is accepted, but
+    # the build must not propose or publish any readiness change from it.
+    readiness_dates_available: bool = True
 
 
 def capture(url):
@@ -181,22 +185,34 @@ def capture(url):
         # is rejected even though the SELECT below never requests it.
         names = con.execute('SELECT attname FROM pg_attribute WHERE attrelid=%s::regclass '
                             'AND attnum>0 AND NOT attisdropped ORDER BY attnum', (VIEW,)).fetchall()
-        if tuple(n[0] for n in names) != FIELDS:
+        present = tuple(n[0] for n in names)
+        if present == FIELDS:
+            dates_available = True
+            query_fields = FIELDS
+        elif present == FIELDS[:len(FIELDS) - 2]:
+            # Transition window between merging and the Render migration: the
+            # old view has the 15 published columns but neither date column.
+            dates_available = False
+            query_fields = present
+        else:
             raise GateError('source_shape_changed')
-        google_address_index = FIELDS.index('has_google_address')
-        readiness_index = FIELDS.index('readiness_status')
+        google_address_index = query_fields.index('has_google_address')
+        readiness_index = query_fields.index('readiness_status')
         verified_index = FIELDS.index('verified_at')
         label_verified_index = FIELDS.index('label_verified_at')
         with con.cursor(name='sanitized_snapshot') as cur:
-            cur.execute('SELECT ' + ','.join(FIELDS) + ' FROM ' + VIEW + ' ORDER BY church_id')
+            cur.execute('SELECT ' + ','.join(query_fields) + ' FROM ' + VIEW + ' ORDER BY church_id')
             while batch := cur.fetchmany(1000):
                 for row in batch:
                     if (type(row[0]) is not int or row[0] in seen
                             or type(row[google_address_index]) is not bool
                             or row[readiness_index] not in (None, 'visit_ready', 'call_first')
-                            or (row[verified_index] is not None and type(row[verified_index]) is not str)
-                            or (row[label_verified_index] is not None and type(row[label_verified_index]) is not str)):
+                            or (dates_available and (
+                                (row[verified_index] is not None and type(row[verified_index]) is not str)
+                                or (row[label_verified_index] is not None and type(row[label_verified_index]) is not str)))):
                         raise GateError('invalid_snapshot_row')
+                    if not dates_available:
+                        row = tuple(row) + (None, None)
                     data = encoded(row) + b'\n'
                     size += len(data)
                     if len(rows) >= MAX_ROWS or size > MAX_BYTES:
@@ -205,7 +221,7 @@ def capture(url):
     if not rows:
         raise GateError('empty_snapshot')
     return Snapshot(tuple(rows), identity, taken_at, hasher.hexdigest(), size,
-                    database=database_id)
+                    database=database_id, readiness_dates_available=dates_available)
 
 
 def validate_count(snapshot, previous, baseline=None):

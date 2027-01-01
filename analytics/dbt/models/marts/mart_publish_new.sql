@@ -39,12 +39,18 @@ select
             end
         when coalesce(ds.scope_status, 'in_scope') in ('in_scope', 'in_scope_labeled')
              and coalesce(n.map_ready, false)
+{% if var('visit_ready_coverage', 'national') == 'california_only' %}
+             and upper(coalesce(n.state, '')) = 'CA'
+{% endif %}
              and n.latitude between -15 and 72
              and (n.longitude between -180 and -64 or n.longitude between 144 and 180)
              and not (n.latitude = 0 and n.longitude = 0)
         then 'visit_ready'::text
         when coalesce(ds.scope_status, 'in_scope') in ('in_scope', 'in_scope_labeled')
              and coalesce(cf.call_first_map_ready, false)
+{% if var('visit_ready_coverage', 'national') == 'california_only' %}
+             and upper(coalesce(n.state, '')) = 'CA'
+{% endif %}
         then 'call_first'::text
     end as readiness_status,
     case when n.map_ready then c.status_source_url end               as status_source_url,

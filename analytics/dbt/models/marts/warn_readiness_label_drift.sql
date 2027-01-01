@@ -1,6 +1,10 @@
-{{ config(severity='warn') }}
--- Warning only: count (one row each) of published labels that differ from what
--- the rules alone want. Keeps are expected here until their 60-day end arrives.
+{{ config(materialized='view') }}
+-- Warning report, not a dbt test: one row per published label in the publish
+-- marts that differs from what the rules alone want. Bounded keeps are expected
+-- here until their 60-day end arrives. Kept as a view so the count is visible
+-- (select count(*) from analytics.warn_readiness_label_drift) without turning a
+-- warning into a dbt `warn` result that would block the publication gate and
+-- cloud acceptance (both require all run_results statuses to be success/pass).
 with church_labels as (
     select
         m.church_id::text                                               as subject_id,

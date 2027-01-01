@@ -1,11 +1,12 @@
 -- Keep policy for an existing visit_ready label.
 --
--- Every keep ends after at most 60 days from the first failed check after the
--- last successful check of that fact (first_failure_at from recheck history);
--- a repeated failure, a new geocode or a new build never moves that date. If no
--- failure date exists, the label's own last verified date (readiness label
--- publication date, row verified_at, or last stored successful check) is used;
--- if that is missing too the row is held for review, never kept by rule.
+-- Every keep ends after at most 60 days from the first failed check of the same
+-- fact group after its last success (first_failure_at from the combined recheck
+-- history of all return files); a success of another fact group, a repeated
+-- failure, a new geocode or a new build never moves that date. If no failure
+-- date exists, the label's own publish date (readiness publish_log date) is
+-- used; if there is no label publish date, the row's stored first-seen verified
+-- date is used. If that is missing too the row is held for review, never kept.
 -- Baseline: current label visit_ready and rules do not qualify now; in coverage
 -- and scope; not closed/held; usable pin within 1 km; displayable address (or a
 -- stored successful address check and not office 'no'); office 'no' is never
@@ -31,13 +32,12 @@ checks as (
         max(case when fact_group = 'status' and not is_verified then first_failure_at end)  as status_first_failure_at,
         max(case when fact_group = 'address' and not is_verified then first_failure_at end) as address_first_failure_at,
         max(case when fact_group = 'phone' and not is_verified then first_failure_at end)   as phone_first_failure_at,
-        max(last_success_at)                                                 as any_last_success_at,
         max(case when fact_group = 'address' then last_success_at end)       as address_last_success_at
     from {{ ref('stg_source_checks') }}
     group by 1, 2
 ),
 hist as (
-    select subject_type, subject_id, max(last_success_at) as any_last_success_at,
+    select subject_type, subject_id,
            max(case when fact_group = 'address' then last_success_at end) as address_last_success_at
     from {{ ref('stg_check_history') }}
     group by 1, 2
@@ -86,8 +86,6 @@ directory as (
         ck.status_first_failure_at,
         ck.address_first_failure_at,
         ck.phone_first_failure_at,
-        coalesce(ck.any_last_success_at, '1970-01-01'::timestamptz)          as any_check_success_at,
-        coalesce(hi.any_last_success_at, '1970-01-01'::timestamptz)          as any_history_success_at,
         greatest(coalesce(ck.address_last_success_at, '1970-01-01'::timestamptz),
                  coalesce(hi.address_last_success_at, '1970-01-01'::timestamptz)) as address_last_success_at
     from {{ ref('int_location_readiness') }} r
@@ -136,8 +134,6 @@ candidates as (
         ck.status_first_failure_at,
         ck.address_first_failure_at,
         ck.phone_first_failure_at,
-        coalesce(ck.any_last_success_at, '1970-01-01'::timestamptz)          as any_check_success_at,
-        coalesce(hi.any_last_success_at, '1970-01-01'::timestamptz)          as any_history_success_at,
         greatest(coalesce(ck.address_last_success_at, '1970-01-01'::timestamptz),
                  coalesce(hi.address_last_success_at, '1970-01-01'::timestamptz)) as address_last_success_at
     from {{ ref('stg_published_candidates') }} p
@@ -156,11 +152,7 @@ unioned as (
 prepared as (
     select
         u.*,
-        nullif(greatest(
-            coalesce(u.label_verified_at, u.verified_at, '1970-01-01'::timestamptz),
-            u.any_check_success_at,
-            u.any_history_success_at
-        ), '1970-01-01'::timestamptz)                                        as label_last_verified_at,
+        coalesce(u.label_verified_at, u.verified_at)                        as label_last_verified_at,
         lower(coalesce(u.address_is_worship_location, ''))                  as worship_answer,
         (
             coalesce(u.address_last_success_at, '1970-01-01'::timestamptz) > '1970-01-01'::timestamptz

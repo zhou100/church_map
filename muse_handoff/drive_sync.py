@@ -1364,6 +1364,25 @@ def probe_websites() -> str:
     return ""
 
 
+def refresh_published() -> str:
+    """Refresh published columns from production read-only before a build.
+
+    A production read failure is never fatal here: the helper marks the
+    sidecar's readiness source unavailable, dbt still builds, and the
+    publisher skips every readiness_status change. The intake cycle records
+    the failure in its status summary.
+    """
+    script = ROOT / "analytics/scripts/refresh_published.py"
+    if not script.is_file():
+        return ""
+    p = subprocess.run([analytics_python(), str(script)], env=os.environ)
+    if p.returncode != 0:
+        print("published column refresh failed; readiness changes disabled for this build",
+              file=sys.stderr)
+        return "refresh_published.py failed"
+    return ""
+
+
 def rebuild(allow_missing_inputs: bool = False) -> str:
     """Rebuild seeds and dbt. Returns "" on success, else what failed."""
     reading = geocode_build_key()
@@ -1378,6 +1397,7 @@ def rebuild(allow_missing_inputs: bool = False) -> str:
     probe_websites()
     if subprocess.run(cmd).returncode != 0:
         return "build_seeds.py failed"
+    refresh_published()
     env = {**os.environ, "DBT_PROFILES_DIR": str(ROOT / "analytics/dbt")}
     # The two full-coverage assertions are tagged slow (nightly full build); the
     # duplicate test is severity=warn, so a duplicate never stops intake.

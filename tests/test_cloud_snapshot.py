@@ -23,6 +23,62 @@ def snap(n=10):
                       'source-fixture', datetime.now(timezone.utc), 'a' * 64, n * 100)
 
 
+def test_capture_accepts_old_view_without_the_two_date_columns(monkeypatch):
+    """N1 transition: 15-column view is accepted with dates unavailable."""
+    old_fields = s.FIELDS[:-2]
+    row = tuple([1, 'synthetic', '1 Main St', 'City', 'CA', '90001', 37.0, -122.0,
+                 None, None, 'osm', 'ext-1', None, False, 'visit_ready'])
+    class Result:
+        def __init__(self, rows=None, row=None):
+            self._rows, self._row = rows or [], row
+        def fetchall(self):
+            return self._rows
+        def fetchone(self):
+            return self._row
+    class Cursor:
+        def __init__(self):
+            self.done = False
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def execute(self, sql, params=None):
+            return self
+        def fetchmany(self, n):
+            if self.done:
+                return []
+            self.done = True
+            return [row]
+    class Con:
+        info = type('Info', (), {'host': '127.0.0.1', 'port': 5432, 'dbname': 'fixture'})()
+        read_only = False
+        isolation_level = None
+        def __init__(self):
+            self.cur = Cursor()
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def cursor(self, name=None):
+            return self.cur
+        def execute(self, sql, params=None):
+            if 'transaction_read_only' in sql:
+                return Result(row=('on',))
+            if 'SELECT current_user' in sql:
+                return Result(row=('churchmap_snapshot_reader', False, False))
+            if 'transaction_timestamp' in sql:
+                return Result(row=(datetime.now(timezone.utc),))
+            if 'pg_attribute' in sql:
+                return Result(rows=[(n,) for n in old_fields])
+            return Result(row=(None,))
+    monkeypatch.setattr(s, 'connect', lambda url: Con())
+    captured = s.capture('fixture')
+    assert captured.readiness_dates_available is False
+    assert len(captured.rows) == 1
+    assert captured.rows[0][-3:] == ('visit_ready', None, None)
+    assert len(captured.rows[0]) == len(s.FIELDS)
+
+
 def baseline(x):
     return {'identity': x.identity, 'scope': x.scope, 'expected_rows': len(x.rows)}
 
@@ -161,7 +217,7 @@ def test_real_capture_and_disposable_install(fresh, disposable):
     d.install(disposable, x)
     with s.connect(disposable) as con:
         assert con.execute('SELECT count(*) FROM raw.churches').fetchone() == (10,)
-        assert con.execute('SELECT snapshot_source FROM raw.snapshot_meta').fetchone() == (s.VIEW,)
+        assert con.execute('SELECT snapshot_source, readiness_source_available FROM raw.snapshot_meta').fetchone() == (s.VIEW, True)
         con.execute('CREATE VIEW raw.consumer AS SELECT count(*) n FROM raw.churches')
     with pytest.raises(s.GateError, match='target_not_empty'):
         d.install(disposable, x)

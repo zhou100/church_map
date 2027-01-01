@@ -189,6 +189,28 @@ def test_cycle_generates_missing_gitignored_seeds_before_dbt(tmp_path):
     assert (repo / "analytics" / "dbt" / "seeds" / "dedup_candidates.csv").is_file()
 
 
+def test_cycle_builds_after_refresh_failure_and_says_so_in_status(tmp_path):
+    repo, pgbin, order_log = _stage_repo(tmp_path, seeds=True, check_seeds=True)
+    fake_py = repo / "analytics" / ".venv" / "bin" / "python"
+    body = fake_py.read_text(encoding="utf-8")
+    hook = (
+        "  *refresh_published.py*)\n"
+        '    echo "REFRESH_PUBLISHED" >> "$ORDER_LOG"\n'
+        "    export REFRESH_FAILED=1\n"
+        "    exit 1 ;;\n"
+    )
+    fake_py.write_text(body.replace("  *build_seeds.py*)\n", hook + "  *build_seeds.py*)\n"), encoding="utf-8")
+    proc = _run_cycle(tmp_path, repo, pgbin)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    order = order_log.read_text(encoding="utf-8").splitlines()
+    assert order == ["BUILD_SEEDS --check-inputs", "REFRESH_PUBLISHED", "DBT_BUILD"]
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "production published refresh failed; building without readiness changes" in log
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[1] == "ok"
+    assert "readiness-refresh-failed" in summary
+
+
 def test_cycle_rebuilds_seeds_when_seed_columns_are_stale_before_dbt(tmp_path):
     repo, pgbin, order_log = _stage_repo(tmp_path, seeds=True, check_seeds=True)
     old_seed = repo / "analytics" / "dbt" / "seeds" / "muse_results.csv"

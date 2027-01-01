@@ -1407,6 +1407,45 @@ def _candidate_subject_id(fname: str, key: str) -> str:
     return key
 
 
+def _history_subject(stem: str, key: str) -> tuple[str, str]:
+    """(subject_type, subject_id) for one re-check history row.
+
+    Older package history files mix directory church ids (numeric) and
+    candidate ids (``A-02``, ``WP0004-001``, or v2 ``row1``). The row itself
+    identifies the kind, so combining files never attributes a fact to another
+    subject.
+    """
+    if key.startswith("row"):
+        return "candidate", _candidate_subject_id(f"{stem}.csv", key)
+    if key.isdigit():
+        return "church", key
+    return "candidate", key
+
+
+def load_all_history() -> dict[tuple[str, str, str, str], set[tuple[str, str]]]:
+    """Combined check history across every return file in recheck/history."""
+    out: dict[tuple[str, str, str, str], set[tuple[str, str]]] = {}
+    base = RET / "recheck" / "history"
+    if not base.is_dir():
+        return out
+    for path in sorted(base.glob("*.csv")):
+        stem = path.stem
+        try:
+            with path.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    key, group, fp = r.get("row_key", ""), r.get("group", ""), r.get("fact_fingerprint", "")
+                    checked_at, verdict = r.get("checked_at", ""), r.get("verdict", "")
+                    if not key or not group or not fp or not checked_at or not verdict:
+                        continue
+                    subject_type, subject_id = _history_subject(stem, key)
+                    fact_group = "address" if group in ("candidate", "worship") else group
+                    out.setdefault((subject_type, subject_id, fact_group, fp), set()).add(
+                        (checked_at, verdict))
+        except (OSError, KeyError, csv.Error):
+            continue
+    return out
+
+
 def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str],
                         fps: dict[tuple[str, str], str], used: dict | None = None,
                         carried_files: dict[tuple[str, str, str], str] | None = None) -> None:
@@ -1417,7 +1456,7 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
     correction made after the check must be re-checked, not inherit "verified".
     """
     rows, missing, stale, carried_n = [], set(), 0, 0
-    history_out: dict[tuple[str, str, str, str], set[tuple[str, str]]] = {}
+    combined_history = load_all_history()
     carried_files = carried_files or {}
     seen_carried = set()
     previous_checks = {}
@@ -1442,13 +1481,6 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                 continue
             wanted = set(wanted_groups)
             history = load_history(Path(fname).stem)
-            for (hkey, hgroup, hfp), entries in history.items():
-                subject_id = hkey if subject_type == "church" else _candidate_subject_id(fname, hkey)
-                if not subject_id or not hfp:
-                    continue
-                group = "address" if hgroup == "candidate" else hgroup
-                history_out.setdefault((subject_type, subject_id, group, hfp), set()).update(
-                    (str(t), str(v)) for t, v in entries if t and v)
             with path.open(encoding="utf-8") as f:
                 for r in csv.DictReader(f):
                     key = r["row_key"]
@@ -1466,7 +1498,7 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                         continue
                     raw_verdict, raw_checked_at = r["verdict"], r["checked_at"]
                     verdict, checked_at, carried = raw_verdict, raw_checked_at, False
-                    entries = list(history.get((r["row_key"], r["group"], current_fp), []))
+                    entries = list(combined_history.get((subject_type, key, group, current_fp), ()))
                     if r.get("fact_fingerprint") != current_fp:
                         verdict, stale = "stale", stale + 1
                         entries = []
@@ -1499,13 +1531,19 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
         # source_checks rows without a fingerprint prove nothing and are dropped.
         if previous.get("fact_fingerprint") != current_fp:
             continue
+        entries = list(combined_history.get((subject_type, sid, group, current_fp), ()))
+        if entries:
+            first_failure_at, last_success_at = _history_bounds(entries, previous.get("verdict", ""))
+        else:
+            first_failure_at = previous.get("first_failure_at", "")
+            last_success_at = previous.get("last_success_at", "")
         rows.append({"subject_type": subject_type, "subject_id": sid, "fact_group": group,
                      "verdict": previous.get("verdict", ""), "http_status": previous.get("http_status", ""),
                      "match_mode": previous.get("match_mode", ""), "checked_at": previous.get("checked_at", ""),
                      "carried_over": previous.get("carried_over", "false"),
                      "fact_fingerprint": current_fp,
-                     "first_failure_at": previous.get("first_failure_at", ""),
-                     "last_success_at": previous.get("last_success_at", "")})
+                     "first_failure_at": first_failure_at,
+                     "last_success_at": last_success_at})
     # Facts owned by an S/W answer: verdict from that file's own check, bound to the answer.
     overlay_checks: dict[str, dict] = {}
     for (subject_type, sid, group), (fname, check_group, o) in sorted((used or {}).items()):
@@ -1524,7 +1562,7 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
         fp = fact_fingerprint(o, check_group)
         raw_verdict, raw_checked_at = r["verdict"], r["checked_at"]
         verdict, checked_at, carried = raw_verdict, raw_checked_at, False
-        entries = list(load_history(stem).get((r["row_key"], r["group"], fp), []))
+        entries = list(combined_history.get((subject_type, sid, group, fp), ()))
         if r.get("fact_fingerprint") != fp:
             verdict, stale = "stale", stale + 1
             entries = []
@@ -1541,7 +1579,7 @@ def build_source_checks(church_files: dict[str, str], cand_files: dict[str, str]
                      "first_failure_at": first_failure_at,
                      "last_success_at": last_success_at})
     history_rows = []
-    for (subject_type, subject_id, fact_group, fp), entries in sorted(history_out.items()):
+    for (subject_type, subject_id, fact_group, fp), entries in sorted(combined_history.items()):
         first_failure_at, last_success_at = _history_bounds(list(entries), _history_latest(list(entries))[1])
         latest_checked_at, latest_verdict = _history_latest(list(entries))
         history_rows.append({

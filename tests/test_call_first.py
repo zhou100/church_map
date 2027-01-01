@@ -733,6 +733,75 @@ def test_readiness_transition_rules_and_plan_fields_clear():
     assert not is_readiness_only_row({"kind": "insert", "changes": [("readiness_status", "fill", None, "call_first")]})
 
 
+def test_build_plan_publishes_no_readiness_change_when_source_unavailable(monkeypatch):
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+        def fetchall(self):
+            return self.rows
+
+    class Cursor:
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def execute(self, sql, params=None):
+            if "source = 'muse'" in sql:
+                return Result([])
+            if "readiness_status is not null" in sql:
+                return Result([{"church_id": 99, "source": "osm", "external_id": "x",
+                                "readiness_status": "visit_ready"}])
+            return Result([{"church_id": 1, "readiness_status": "visit_ready", "phone": "555-0100"}])
+
+    class Prod:
+        def cursor(self, **kw):
+            return Cursor()
+
+    monkeypatch.setattr(publisher, "check_visibility", lambda prod: None)
+    monkeypatch.setattr(publisher, "_has_readiness_column", lambda prod: True)
+    churches = [{"church_id": 1, "readiness_status": "call_first", "phone": "555-0101"}]
+
+    blocked = publisher.build_plan(Prod(), churches, [], call_first_enabled=True,
+                                   readiness_source_available=False)
+    assert len(blocked) == 1
+    fields = [c[0] for c in blocked[0]["changes"]]
+    assert fields == ["phone"]
+    assert all(c[0] != "readiness_status" for c in blocked[0]["changes"])
+
+    allowed = publisher.build_plan(Prod(), churches, [], call_first_enabled=True,
+                                   readiness_source_available=True)
+    assert {c[0] for p in allowed for c in p["changes"]} == {"readiness_status", "phone"}
+    assert any(p["church_id"] == 1 for p in allowed)
+    assert any(p["church_id"] == 99 and p["changes"][0][:2] == ("readiness_status", "clear")
+               for p in allowed)
+
+
+def test_readiness_source_available_reads_snapshot_meta_flag():
+    class Cursor:
+        def __init__(self, present, value):
+            self.present, self.value = present, value
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def execute(self, sql, params=None):
+            self.sql = sql
+            return self
+        def fetchone(self):
+            return (self.present,) if "information_schema.columns" in self.sql else (self.value,)
+
+    class Con:
+        def __init__(self, present, value):
+            self.cur = Cursor(present, value)
+        def cursor(self):
+            return self.cur
+
+    assert publisher.readiness_source_available(Con(False, None)) is True
+    assert publisher.readiness_source_available(Con(True, True)) is True
+    assert publisher.readiness_source_available(Con(True, False)) is False
+    assert publisher.readiness_source_available(Con(True, None)) is True
+
+
 def test_gate_allows_readiness_moves_and_exempts_from_fact_limit():
     now = dt.datetime(2026, 12, 17, 10, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
     ok_results = {"results": [{"status": "success"}]}
@@ -988,19 +1057,38 @@ def test_direct_publisher_partition_names_every_set_aside_row():
     assert all(row["fields"] for row in set_aside)
 
 
-def test_intake_counts_verify_approval_includes_r_up_to_200_only(tmp_path):
-    def _make_run(name: str, r_count: int, a_count: int = 1, approved_sections: list[str] | None = None):
+def test_intake_counts_verify_approval_uses_each_readiness_bucket_limit(tmp_path):
+    def _make_run(name: str, r_count: int, a_count: int = 1, approved_sections: list[str] | None = None,
+                  buckets: dict[str, int] | None = None):
         d = tmp_path / name
         d.mkdir()
         rows = []
         for i in range(a_count):
             rows.append({"kind": "insert", "subject": f"A-{i}", "church_id": None, "changes": [["name", "fill", None, "X"]], "reasons": []})
+        buckets = buckets or {"R_upgrade": r_count}
+        bucket_rows = []
+        for bucket, count in buckets.items():
+            for _ in range(count):
+                bucket_rows.append(bucket)
+        bucket_rows += ["R_upgrade"] * max(0, r_count - len(bucket_rows))
         for i in range(r_count):
-            rows.append({"kind": "update", "subject": str(100 + i), "church_id": 100 + i,
-                         "changes": [["readiness_status", "replace", "call_first", "visit_ready"]], "reasons": []})
+            bucket = bucket_rows[i]
+            if bucket == "R_downgrade":
+                changes = [["readiness_status", "clear", "visit_ready", None]]
+            elif bucket == "R_remove":
+                changes = [["readiness_status", "clear", "visit_ready", None]]
+            else:
+                changes = [["readiness_status", "replace", "call_first", "visit_ready"]]
+            row = {"kind": "update", "subject": str(100 + i), "church_id": 100 + i,
+                   "changes": changes, "reasons": []}
+            if bucket == "R_remove":
+                row["evidence"] = {"readiness_clear_reason": "closed"}
+            rows.append(row)
         (d / "run.json").write_text(json.dumps({"run_id": name, "diff_sha256": "x", "run_reasons": []}))
         (d / "rows.json").write_text(json.dumps({"run_id": name, "diff_sha256": "x", "rows": rows}))
-        secs = approved_sections if approved_sections is not None else (["A", "B", "E", "R"] if 0 < r_count <= 200 else ["A", "B", "E"])
+        allowed_r = (0 < r_count <= 200 if buckets == {"R_upgrade": r_count}
+                     else r_count > 0 and all(v <= 200 for v in buckets.values()))
+        secs = approved_sections if approved_sections is not None else (["A", "B", "E", "R"] if allowed_r else ["A", "B", "E"])
         counts = {"A": a_count, "B": 0, "E": 0}
         subjects = [f"A-{i}" for i in range(a_count)]
         if "R" in secs:
@@ -1018,14 +1106,26 @@ def test_intake_counts_verify_approval_includes_r_up_to_200_only(tmp_path):
     assert intake_counts.verify_approval(_make_run("r201_ok", 201)) == 0
     assert intake_counts.verify_approval(_make_run("r201_bad", 201, approved_sections=["A", "B", "E", "R"])) == 1
     assert intake_counts.verify_approval(_make_run("r0_ok", 0)) == 0
+    # Separate limits: 150 upgrades + 100 ordinary clears = 250 section-R rows
+    # are routine when each bucket is at most 200.
+    split = _make_run("split_250", 250, buckets={"R_upgrade": 150, "R_downgrade": 100})
+    assert intake_counts._counts(split)["R_upgrade"] == 150
+    assert intake_counts._counts(split)["R_downgrade"] == 100
+    assert intake_counts.verify_approval(split) == 0
+    over_bucket = _make_run("over_bucket", 250, buckets={"R_downgrade": 201, "R_upgrade": 49})
+    assert intake_counts.verify_approval(over_bucket) == 0  # R is not auto-approved
+    assert intake_counts.verify_approval(_make_run(
+        "over_bucket_bad", 250, approved_sections=["A", "B", "E", "R"],
+        buckets={"R_downgrade": 201, "R_upgrade": 49})) == 1
 
 
 def test_intake_cycle_approves_r_up_to_200_and_holds_over_200(tmp_path):
     from tests.test_intake_cycle_no_commit import _run_cycle, _stage_repo
 
-    for label, r_count, a_count, expect_secs, expect_hold in (
-        ("small", 5, 0, "A,B,E,R", False),
-        ("bulk", 201, 2, "A,B,E", True),
+    for label, r_count, a_count, bucket_counts, expect_secs, expect_hold in (
+        ("small", 5, 0, (5, 0, 0), "A,B,E,R", False),
+        ("split_250", 250, 0, (150, 0, 100), "A,B,E,R", False),
+        ("bulk", 201, 2, (201, 0, 0), "A,B,E", True),
     ):
         case_dir = tmp_path / label
         case_dir.mkdir()
@@ -1037,7 +1137,7 @@ def test_intake_cycle_approves_r_up_to_200_and_holds_over_200(tmp_path):
         body = fake_py.read_text(encoding="utf-8")
         hook = (
             "  *intake_counts.py*sections*)\n"
-            f"    printf 'A={a_count}\\nB=0\\nE=0\\nC=0\\nD=0\\nR={r_count}\\nfull_review=0\\nrows={a_count + r_count}\\nrun_blocked=0\\n'\n"
+            f"    printf 'A={a_count}\\nB=0\\nE=0\\nC=0\\nD=0\\nR={r_count}\\nR_upgrade={bucket_counts[0]}\\nR_remove={bucket_counts[1]}\\nR_downgrade={bucket_counts[2]}\\nfull_review=0\\nrows={a_count + r_count}\\nrun_blocked=0\\n'\n"
             "    exit 0 ;;\n"
             "  *intake_counts.py*verify-approval*)\n"
             '    echo "VERIFY_APPROVAL" >> "$ORDER_LOG"\n'

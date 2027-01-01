@@ -85,6 +85,22 @@ from analytics.mart_language_supply
 group by 1, 2
 """
 
+LABEL_SCOPE_SQL = """
+select count(*) from (
+    select rs.church_id
+      from analytics.int_location_readiness r
+      join analytics.stg_readiness_status rs using (church_id)
+     where rs.readiness_status in ('visit_ready', 'call_first')
+       and not coalesce(r.is_in_scope, false)
+    union
+    select rs.church_id
+      from analytics.int_published_candidate_readiness p
+      join analytics.stg_readiness_status rs using (church_id)
+     where rs.readiness_status in ('visit_ready', 'call_first')
+       and not coalesce(p.is_in_scope, false)
+) q
+"""
+
 
 def funnel_rows(rows):
     out = []
@@ -149,6 +165,20 @@ def collect(url):
                 con.execute(LANGUAGE_SQL).fetchall())
 
 
+def label_scope_warning(url):
+    """Count published readiness labels sitting on out-of-scope/hidden rows.
+
+    These are labels whose clear is held; the public funnel may show
+    visit_ready or call_first above in_scope. Reported as a warning with a
+    count, never an error in the public-numbers step.
+    """
+    job_connection(url)
+    with snapshot.connect(url) as con:
+        con.read_only = True
+        con.execute("SET LOCAL statement_timeout='120s'")
+        return int(con.execute(LABEL_SCOPE_SQL).fetchone()[0])
+
+
 def read_latest(store):
     try:
         response = store.client.get_object(Bucket=store.bucket, Key=LATEST_KEY)
@@ -207,6 +237,10 @@ def main(argv=None):
             record, latest = run(os.environ["ANALYTICS_DATABASE_URL"], Store(client, r2.bucket),
                                  AcceptanceStore(client, r2.bucket),
                                  json.loads(args.receipt.read_text()), load_metros())
+            try:
+                label_warning = label_scope_warning(os.environ["ANALYTICS_DATABASE_URL"])
+            except Exception:
+                label_warning = None
         national = next(r for r in record["funnel"] if r["geo_scope"] == "national")
         print(json.dumps({"step": "public_numbers", "status": "ok", "latest": latest,
                           "scopes": len(record["funnel"]), "metros": len(record["metros"]),
@@ -214,7 +248,11 @@ def main(argv=None):
                           "national_records": national["records"],
                           "visit_ready": national["visit_ready"],
                           "call_first": national.get("call_first", 0),
-                          "visit_ready_coverage": record["visit_ready_coverage"]}))
+                          "visit_ready_coverage": record["visit_ready_coverage"],
+                          "label_scope_warning": label_warning}))
+        if label_warning:
+            print(f"WARNING: {label_warning} published readiness label(s) are on "
+                  "out-of-scope or hidden rows; their clears are held.", file=sys.stderr)
         return 0
     except Exception as error:
         print(json.dumps({"step": "public_numbers", "status": "failed",

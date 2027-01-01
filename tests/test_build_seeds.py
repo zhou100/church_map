@@ -263,6 +263,38 @@ def test_carry_over_end_to_end(tmp_path, monkeypatch):
     assert (out["verdict"], out["carried_over"], out["checked_at"]) == ("verified", "true", "2026-10-20T00:00:00Z")
 
 
+def test_first_failure_uses_combined_history_across_return_files(tmp_path, monkeypatch):
+    """N3: an earlier failure in another return file's history starts the 60 days."""
+    ret, seeds = tmp_path / "returns", tmp_path / "seeds"
+    (ret / "recheck" / "history").mkdir(parents=True)
+    seeds.mkdir()
+    monkeypatch.setattr(bs, "RET", ret)
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    _write(ret / "results_current.csv", RESULT_COLS, [BASE])
+    fp = bs.fact_fingerprint(BASE, "address")
+    hist_cols = ["row_key", "group", "verdict", "http_status", "fact_fingerprint", "checked_at"]
+    _write(ret / "recheck" / "history" / "results_old.csv", hist_cols,
+           [{"row_key": "1", "group": "address", "verdict": "fetch_failed", "http_status": "503",
+             "fact_fingerprint": fp, "checked_at": "2026-11-01T00:00:00Z"},
+            {"row_key": "1", "group": "address", "verdict": "verified", "http_status": "200",
+             "fact_fingerprint": fp, "checked_at": "2026-10-01T00:00:00Z"}])
+    _write(ret / "recheck" / "history" / "results_other.csv", hist_cols,
+           [{"row_key": "1", "group": "address", "verdict": "fetch_failed", "http_status": "503",
+             "fact_fingerprint": fp, "checked_at": "2026-11-10T00:00:00Z"}])
+    _write(ret / "recheck" / "results_current.csv",
+           ["row_key", "group", "verdict", "http_status", "match_mode", "checked_at", "fact_fingerprint"],
+           [{"row_key": "1", "group": "address", "verdict": "fetch_failed", "http_status": "503",
+             "match_mode": "", "checked_at": "2026-11-20T00:00:00Z", "fact_fingerprint": fp}])
+    files, fps = bs.build_results({"1": "A_calibration"})
+    bs.build_source_checks(files, {}, fps)
+    source = list(csv.DictReader((seeds / "source_checks.csv").open(encoding="utf-8")))[0]
+    assert source["first_failure_at"] == "2026-11-01T00:00:00Z"
+    assert source["last_success_at"] == "2026-10-01T00:00:00Z"
+    history = list(csv.DictReader((seeds / "check_history.csv").open(encoding="utf-8")))
+    assert len(history) == 1
+    assert history[0]["first_failure_at"] == "2026-11-01T00:00:00Z"
+
+
 # --- Round 6 overlays (task S service times, task W worship location) -------------------
 
 def _overlay_env(tmp_path, monkeypatch, base, s_row=None, w_row=None, w_verdict="verified", s_verdict="verified",

@@ -217,6 +217,28 @@ def load_marts(con) -> tuple[list[dict], list[dict]]:
     return churches, new
 
 
+def readiness_source_available(con) -> bool:
+    """False when the snapshot could not refresh or predates the date columns.
+
+    The build may still run, but no readiness_status change may be planned or
+    published from that snapshot. Old sidecars without the metadata column keep
+    the historical default (available).
+    """
+    with con.cursor() as cur:
+        present = cur.execute(
+            "select exists (select 1 from information_schema.columns "
+            "where table_schema = 'raw' and table_name = 'snapshot_meta' "
+            "and column_name = 'readiness_source_available')"
+        ).fetchone()[0]
+        if not present:
+            return True
+        row = cur.execute(
+            "select readiness_source_available from raw.snapshot_meta "
+            "order by loaded_at desc nulls last limit 1"
+        ).fetchone()
+    return True if row is None or row[0] is None else bool(row[0])
+
+
 def load_readiness_clear_reasons(con) -> dict[tuple[str, str], str]:
     """Positive reasons to clear call_first: closed, out_of_scope, not_a_congregation, duplicate."""
     reasons: dict[tuple[str, str], str] = {}
@@ -310,10 +332,12 @@ def build_plan(
     *,
     call_first_enabled: bool | None = None,
     clear_reasons: dict[tuple[str, str], str] | None = None,
+    readiness_source_available: bool = True,
 ) -> list[dict]:
     """One entry per church to write: kind ('update' / 'insert'), ids, field changes, sources."""
     check_visibility(prod)
     enabled = call_first_enabled_from_env() if call_first_enabled is None else bool(call_first_enabled)
+    readiness_enabled = enabled and bool(readiness_source_available)
     has_readiness = _has_readiness_column(prod)
     if enabled and not has_readiness:
         raise SystemExit("production is missing ['readiness_status']: deploy migration 0015 first")
@@ -321,8 +345,8 @@ def build_plan(
     select_fields = [f for f in COLUMNS if f not in ("verified_at", "verified_by")
                      and (has_readiness or f != "readiness_status")]
     cols = ", ".join(["church_id"] + select_fields)
-    church_fields = CHURCH_FIELDS if enabled else [f for f in CHURCH_FIELDS if f != "readiness_status"]
-    new_fields = NEW_FIELDS if enabled else [f for f in NEW_FIELDS if f != "readiness_status"]
+    church_fields = CHURCH_FIELDS if readiness_enabled else [f for f in CHURCH_FIELDS if f != "readiness_status"]
+    new_fields = NEW_FIELDS if readiness_enabled else [f for f in NEW_FIELDS if f != "readiness_status"]
     with prod.cursor(row_factory=dict_row) as cur:
         current = {r["church_id"]: r for r in cur.execute(
             f"select {cols} from churches where church_id = any(%s)", (ids,)).fetchall()}
@@ -333,31 +357,31 @@ def build_plan(
         if c["church_id"] not in current:
             continue  # not in this production database (a different snapshot); nothing to update
         row_c = c
-        if enabled and clear_reasons and READINESS_CLEAR_REASON_FIELD not in c:
+        if readiness_enabled and clear_reasons and READINESS_CLEAR_REASON_FIELD not in c:
             reason = clear_reasons.get(("church", str(c["church_id"])))
             if reason:
                 row_c = {**c, READINESS_CLEAR_REASON_FIELD: reason}
-        changes = plan_fields(current[c["church_id"]], row_c, church_fields, clear_readiness=enabled)
+        changes = plan_fields(current[c["church_id"]], row_c, church_fields, clear_readiness=readiness_enabled)
         if changes:
             plan.append({"kind": "update", "church_id": c["church_id"], "subject": str(c["church_id"]),
                          "changes": changes, "row": row_c, "current": current[c["church_id"]]})
     for n in new:
-        if not enabled and n.get("readiness_status") == "call_first":
+        if not readiness_enabled and n.get("readiness_status") == "call_first":
             continue
         existing = muse.get(n["external_id"])
         row_n = n
-        if enabled and existing is not None and clear_reasons and READINESS_CLEAR_REASON_FIELD not in n:
+        if readiness_enabled and existing is not None and clear_reasons and READINESS_CLEAR_REASON_FIELD not in n:
             reason = clear_reasons.get(("candidate", n["external_id"]))
             if reason:
                 row_n = {**n, READINESS_CLEAR_REASON_FIELD: reason}
-        changes = plan_fields(existing, row_n, new_fields, clear_readiness=enabled and existing is not None)
+        changes = plan_fields(existing, row_n, new_fields, clear_readiness=readiness_enabled and existing is not None)
         if existing is None:
             if changes:
                 plan.append({"kind": "insert", "church_id": None, "subject": n["external_id"], "changes": changes, "row": row_n, "current": existing or {}})
         elif changes:
             plan.append({"kind": "update", "church_id": existing["church_id"], "subject": n["external_id"],
                          "changes": changes, "row": row_n, "current": existing or {}})
-    if enabled and has_readiness:
+    if readiness_enabled and has_readiness:
         # Clear readiness_status on production rows dropped from the publish marts.
         # Every keep ends: visit_ready whose grace expired and call_first whose
         # own conditions no longer hold are cleared here (or fall through to the
@@ -628,9 +652,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         with psycopg.connect(ANALYTICS_URL) as ana:
             churches, new = load_marts(ana)
+            readiness_available = readiness_source_available(ana)
             clear_reasons = load_readiness_clear_reasons(ana) if call_first_enabled_from_env() else None
         run_id = "pub-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        plan = build_plan(prod, churches, new, clear_reasons=clear_reasons)
+        plan = build_plan(prod, churches, new, clear_reasons=clear_reasons,
+                          readiness_source_available=readiness_available)
         plan, set_aside = partition_plan(plan)
         diff = write_diff(plan, run_id, args.diff_dir)
         set_aside_path = write_set_aside(set_aside, run_id, args.diff_dir)

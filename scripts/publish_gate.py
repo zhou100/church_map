@@ -342,7 +342,8 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
                           'evidence': {k: row.get(k) for k in (
                               'possible_match_church_id', 'possible_match_candidate_id',
                               'match_confidence', 'personal_phone_withheld',
-                              'name', 'address', 'city', 'state', 'zip_code')},
+                              'name', 'address', 'city', 'state', 'zip_code')} | {
+                              READINESS_CLEAR_REASON_FIELD: clear_row.get(READINESS_CLEAR_REASON_FIELD)},
                           'reasons': sorted(reasons),
                           '_readiness_upgrade': any(is_readiness_upgrade(c) for c in changes),
                           '_readiness_positive': any(is_readiness_positive_removal(c, clear_row) for c in changes),
@@ -485,6 +486,7 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
     with psycopg.connect(os.environ['ANALYTICS_DATABASE_URL'], prepare_threshold=None) as ana:
         ana.execute('SET TRANSACTION READ ONLY')
         churches, new = publisher.load_marts(ana)
+        readiness_available = publisher.readiness_source_available(ana)
         clear_reasons = (publisher.load_readiness_clear_reasons(ana)
                          if publisher.call_first_enabled_from_env() else None)
         # Evidence-only association: do not change marts' business predicates.
@@ -516,7 +518,8 @@ def dry_run(directory, receipt_path, results_path, returns_dir=None):
         prod.execute("SET LOCAL search_path = pg_catalog, public")
         prod.execute("SET LOCAL statement_timeout = '60s'")
         publisher.check_schema(prod)
-        plan = publisher.build_plan(prod, churches, new, clear_reasons=clear_reasons)
+        plan = publisher.build_plan(prod, churches, new, clear_reasons=clear_reasons,
+                                    readiness_source_available=readiness_available)
         with prod.cursor(row_factory=dict_row) as cur:
             logs = cur.execute('SELECT id, action FROM public.publish_log ORDER BY id').fetchall()
         scope_result = scope_clear.apply_scope_clear([], {}, {})

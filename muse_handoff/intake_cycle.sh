@@ -641,6 +641,12 @@ fi
 
 # --- 3. dbt ----------------------------------------------------------------
 today="$(TZ=America/Los_Angeles date +%F)"
+readiness_note=""
+step readiness_refresh "refreshing published columns from production (read-only)"
+if ! "$PY" "$REPO/analytics/scripts/refresh_published.py" >>"$LOG" 2>&1; then
+    readiness_note=";readiness-refresh-failed"
+    log "readiness: production published refresh failed; building without readiness changes"
+fi
 step dbt "dbt build (as_of_date=$today)"
 # profiles.yml reads ANALYTICS_PGHOST for client connections. Pass the socket
 # only to dbt; the server's listen_addresses is untouched.
@@ -763,18 +769,27 @@ else
         e=$(get_count "$expected" E)
         r=$(get_count "$expected" R)
         r=${r:-0}
+        r_up=$(get_count "$expected" R_upgrade)
+        r_rm=$(get_count "$expected" R_remove)
+        r_dn=$(get_count "$expected" R_downgrade)
+        r_up=${r_up:-0}
+        r_rm=${r_rm:-0}
+        r_dn=${r_dn:-0}
         r_limit=200
         approve_sections="A,B,E"
         routine=$((a + b + e))
-        if ((r > 0 && r <= r_limit)); then
+        if ((r > 0 && r_up <= r_limit && r_rm <= r_limit && r_dn <= r_limit)); then
             approve_sections="A,B,E,R"
             routine=$((routine + r))
-        elif ((r > r_limit)); then
-            log "publish: R=$r exceeds routine limit ($r_limit); status-only rows wait for explicit --sections R approval"
+        elif ((r > 0)); then
+            log "publish: R=$r exceeds routine limit ($r_limit) by bucket (upgrade=$r_up remove=$r_rm downgrade=$r_dn); status-only rows wait for explicit --sections R approval"
         fi
         if ((routine == 0)); then
             log "publish: dry run has no $approve_sections rows; full-review rows stay for review"
             publish_note="nothing-routine"
+        elif [[ ${CHURCHMAP_PUBLISH_DRY_RUN:-0} == 1 ]]; then
+            log "publish: dry-run mode; nothing approved or written"
+            publish_note="dry-run"
         else
             can_apply=1
             if [[ -f $run_dir/approval.json ]]; then
@@ -866,7 +881,7 @@ fi
 # The cycle does not commit or push: generated seeds are gitignored (the store
 # holds the authoritative manifest generation), the counts summary lives in
 # $SUMMARY, and main's branch protection rejects direct pushes.
-final_note="${publish_note:-ok}${topup_web_note}"
+final_note="${publish_note:-ok}${topup_web_note}${readiness_note}"
 write_summary "ok" "$pulled" "$ingested" "${open_work:-0}" "$approved" "$written" "$final_note"
 log "done: pulled=$pulled ingested=$ingested open=${open_work:-0} approved=$approved written=$written $final_note"
 exit 0
