@@ -100,7 +100,9 @@ def _fixture(con):
             service_displayable boolean, website_verified boolean,
             phone_displayable boolean, phone_source_type text, coords_ok boolean,
             pin_check text, proposed_pin_usable boolean, proposed_pin_moves_m double precision,
-            has_street_text boolean, identity_conflict boolean
+            has_street_text boolean, identity_conflict boolean,
+            effective_street_present boolean, planned_street_changed boolean,
+            planned_geocode_usable boolean, planned_geocode_distance_m double precision
         );
         create temp table m_src (
             church_id bigint, call_first_note_blocked boolean,
@@ -130,21 +132,25 @@ def _fixture(con):
                   phone_displayable=False, phone_source_type=None, coords_ok=True,
                   pin_check="matches", proposed_pin_usable=False,
                   proposed_pin_moves_m=100.0, has_street_text=True,
-                  identity_conflict=False)
+                  identity_conflict=False, effective_street_present=True,
+                  planned_street_changed=False, planned_geocode_usable=False,
+                  planned_geocode_distance_m=None)
     base_m = dict(call_first_note_blocked=False, call_first_pre2023_stale=False,
                   call_first_live_verified=True,
                   call_first_live_checked_at="2026-12-15T12:00:00Z")
     def add_church(cid, r_over=None, m_over=None, eligible=True):
         r = dict(base_r, **(r_over or {})); m = dict(base_m, **(m_over or {}))
         con.execute("insert into cf_church_src values (%s, %s)", (cid, eligible))
-        con.execute("insert into r_src values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        con.execute("insert into r_src values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (cid, r["in_visit_ready_coverage"], r["is_in_scope"], r["visit_ready"],
                      r["verified_active"], r["muse_status"], r["address_source_type"],
                      r["address_displayable"], r["address_is_worship_location"],
                      r["service_source_type"], r["service_displayable"],
                      r["website_verified"], r["phone_displayable"], r["phone_source_type"],
                      r["coords_ok"], r["pin_check"], r["proposed_pin_usable"],
-                     r["proposed_pin_moves_m"], r["has_street_text"], r["identity_conflict"]))
+                     r["proposed_pin_moves_m"], r["has_street_text"], r["identity_conflict"],
+                     r["effective_street_present"], r["planned_street_changed"],
+                     r["planned_geocode_usable"], r["planned_geocode_distance_m"]))
         con.execute("insert into m_src values (%s,%s,%s,%s,%s)",
                     (cid, m["call_first_note_blocked"], m["call_first_pre2023_stale"],
                      m["call_first_live_verified"], m["call_first_live_checked_at"]))
@@ -169,7 +175,7 @@ def _fixture(con):
         118: dict(m_over=dict(call_first_live_checked_at=None)),
         119: dict(m_over=dict(call_first_live_checked_at="2026-10-01T00:00:00Z")),
         120: dict(m_over=dict(call_first_live_checked_at="2026-12-19T00:00:00Z")),
-        121: dict(r_over=dict(has_street_text=False)),
+        121: dict(r_over=dict(has_street_text=False, effective_street_present=False)),
         122: dict(r_over=dict(identity_conflict=True)),
         123: dict(r_over=dict(address_source_type="other")),
         124: dict(r_over=dict(service_source_type="other")),
