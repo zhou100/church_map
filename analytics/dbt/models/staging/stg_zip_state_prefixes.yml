@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: stg_zip_state_prefixes
+    description: >
+      Offline US ZIP prefix -> compatible state-code reference for validating
+      planned address writes (state must fit ZIP, city and ZIP must agree).
+    columns:
+      - name: prefix
+        data_tests:
+          - unique
+          - not_null

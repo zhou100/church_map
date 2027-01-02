@@ -33,16 +33,22 @@ trim(regexp_replace(coalesce((
 {% macro street_name_key(street) -%}
 trim(regexp_replace(
   regexp_replace(
-    regexp_replace(
-      regexp_replace({{ street_key(street) }},
-        '^[0-9]+[a-z]? ', ''),
-      '\s+(st|ave|rd|dr|blvd|ln|ct|pl|cir|hwy|pkwy|ter|trl|sq|aly)$', ''),
-    '\s+(ne|nw|se|sw|n|s|e|w)$', ''),
+    regexp_replace({{ street_key(street) }},
+      '^[0-9]+[a-z]? ', ''),
+    '\s+(st|ave|rd|dr|blvd|ln|ct|pl|cir|hwy|pkwy|ter|trl|sq|aly)$', ''),
   '\s+', ' ', 'g'))
 {%- endmacro %}
 
 {% macro city_key(city) -%}
 trim(regexp_replace(lower(coalesce({{ city }}, '')), '[^a-z0-9]+', ' ', 'g'))
+{%- endmacro %}
+
+{% macro place_name_key(city) -%}
+trim(regexp_replace(
+  regexp_replace(
+    regexp_replace(lower(coalesce({{ city }}, '')), '[^a-z0-9]+', ' ', 'g'),
+    '\mst\M', 'saint', 'g'),
+  '\s+', ' ', 'g'))
 {%- endmacro %}
 
 {% macro zip_key(zip) -%}

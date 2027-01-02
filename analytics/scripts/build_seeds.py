@@ -355,15 +355,23 @@ def _decisive_entity_type(value: object) -> str:
     return "" if text.lower() in ("", "unknown") else text
 
 
-def _new_clean_core(raw: dict, present: list[str]) -> bool:
-    """A later answer with new, proven status and address (and no conflict/hold).
+def _new_clean_core(raw: dict, present: list[str], answer_status: str = "",
+                   answer_status_url: str = "") -> bool:
+    """A later clean answer with a proven address and explicit status.
 
     Such an answer settles an old conflict/hold; a blank answer (or one that
-    leaves status or address missing) keeps it.
+    leaves address missing) keeps it. An explicit ``unresolved`` return is a
+    complete status answer for call-first screening (no active proof is needed),
+    so it must not let an old carried note hold block a freshly supported row.
+    The answer's own status is read before missing groups are carried from the
+    previous pass.
     """
-    if not {"status", "address"} <= set(present):
+    status = (answer_status or (raw.get("status") or "")).strip().lower()
+    has_status = "status" in present or status == "unresolved"
+    if not (has_status and "address" in present):
         return False
-    return bool((raw.get("status_source_url") or "").strip()
+    status_ok = bool((answer_status_url or "").strip()) or status == "unresolved"
+    return bool(status_ok
                 and (raw.get("address_source_url") or "").strip()
                 and (raw.get("address_excerpt") or "").strip())
 
@@ -405,6 +413,8 @@ def _carry_missing_groups(raw: dict, previous: dict | None, previous_raw: dict |
     """
     missing = {group for group in CARRY_GROUPS if _group_missing(raw, group)}
     present = [group for group in CARRY_GROUPS if group not in missing]
+    answer_status = raw.get("status") or ""
+    answer_status_url = raw.get("status_source_url") or ""
     if not previous or _carry_blocked(raw):
         return raw, [], {}, present
     raw = dict(raw)
@@ -420,7 +430,7 @@ def _carry_missing_groups(raw: dict, previous: dict | None, previous_raw: dict |
             if col in source:
                 raw[col] = source.get(col, "")
         carried.append(group)
-    clean_core = _new_clean_core(raw, present)
+    clean_core = _new_clean_core(raw, present, answer_status, answer_status_url)
     carry_holds = _row_has_hold(previous) and not clean_core
     # Duplicate/possible-match/confidence metadata is a property of the old answer:
     # keep it when the new answer does not prove both status and address; a clean

@@ -76,7 +76,9 @@ left join {{ ref('stg_published_candidates') }} pub using (candidate_id)
 left join {{ ref('denomination_scope') }} ds
     on ds.denomination_key = lower(coalesce(pub.denomination, c.denomination_stated))
 left join {{ ref('stg_reviewed_holds') }} h on h.church_id = pub.church_id
-where (n.map_ready or coalesce(cf.call_first_map_ready, false) or coalesce(cg.keep_call_first, false))
+left join {{ ref('stg_reviewed_candidate_holds') }} hc on hc.candidate_id = n.candidate_id
+where hc.candidate_id is null
+  and (n.map_ready or coalesce(cf.call_first_map_ready, false) or coalesce(cg.keep_call_first, false))
   and h.church_id is null
 
 )
@@ -100,7 +102,9 @@ left join {{ ref('int_call_first_grace') }} cg
 left join {{ ref('int_published_candidate_readiness') }} pr using (candidate_id)
 left join {{ ref('int_published_call_first_readiness') }} pcf using (candidate_id)
 left join {{ ref('stg_reviewed_holds') }} h on h.church_id = p.church_id
-where (coalesce(pr.visit_ready, false)
+left join {{ ref('stg_reviewed_candidate_holds') }} hc on hc.candidate_id = p.candidate_id
+where hc.candidate_id is null
+  and (coalesce(pr.visit_ready, false)
        or coalesce(pcf.call_first, false)
        or coalesce(g.keep_visit_ready, false)
        or coalesce(cg.keep_call_first, false))

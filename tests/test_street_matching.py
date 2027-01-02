@@ -48,6 +48,24 @@ def test_street_key_stops_at_the_suffix():
     assert street_key("Corner of Alameda & Crystal Springs") is None
 
 
+@pytest.mark.parametrize("a,b", [
+    ("14619 28th St SE", "14619 28th St NE"),
+    ("14619 28th St SE", "14619 28th St SW"),
+    ("137 N Dempsey Rd", "137 S Dempsey Rd"),
+    ("20 Northeast Main St", "20 Northwest Main St"),
+])
+def test_different_direction_word_is_a_different_street(a, b):
+    assert street_key(a) is not None and street_key(b) is not None
+    assert street_key(a) != street_key(b)
+    assert not excerpt_supports_street(b + ", Lake Stevens, WA", a)
+
+
+def test_same_direction_spelling_matches():
+    assert street_key("14619 28th St Southeast") == street_key("14619 28th St SE")
+    assert excerpt_supports_street("14619 28th St SE, Lake Stevens, WA", "14619 28th St SE")
+    assert excerpt_supports_street("20 NE Main Street", "20 Northeast Main St")
+
+
 # --- Review of e9980b51, issue 2: service times must match day and time -----------
 
 from validate_returns import excerpt_supports_service  # noqa: E402

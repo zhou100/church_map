@@ -124,6 +124,29 @@ def test_verified_current_live_page_clears_carried_facebook_stale_flag():
     assert out["call_first_pre2023_stale"] == "false"
 
 
+def test_direction_only_address_conflict_is_blocked():
+    from analytics.scripts.call_first_screen import has_conflict_or_closure_note
+    # Directions after the suffix are part of the street: NE and SE conflict.
+    assert has_conflict_or_closure_note(
+        "Address conflict recorded: own homepage gives 14619 28th St SE while "
+        "directory leads give 14619 28th St NE, Lake Stevens, WA"
+    )
+    assert has_conflict_or_closure_note(
+        "Address conflict: 202 North Jackson Street versus 202 S Jackson St; recorded and not resolved"
+    )
+    # A benign single-address note with a direction word is not a conflict.
+    assert not has_conflict_or_closure_note("Own site gives 14619 28th St SE and Sunday 10.")
+
+
+def test_merger_successor_flag_blocks_first_call_first_label():
+    from analytics.scripts.call_first_screen import has_conflict_or_closure_note
+    assert has_conflict_or_closure_note(
+        "Same 312 Geneva Rd address as an old lead; merger/successor/rename flag, "
+        "identity link not asserted beyond address."
+    )
+    assert has_conflict_or_closure_note("The congregation moved to a new location in 2025.")
+
+
 def test_build_seeds_sanitize_emits_call_first_screen_flags():
     clean = build_seeds.sanitize({
         "notes": "Static own site with clear Sunday schedule.",

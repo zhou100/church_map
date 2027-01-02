@@ -1058,6 +1058,24 @@ def test_candidate_missing_address_carries_stored_group(tmp_path, monkeypatch):
     assert row["street_address"] == "10 Main St" and row["address_source_url"] == "https://grace.example/contact"
     assert row["phone"] == "(916) 555-0100"
 
+def test_clean_unresolved_answer_with_new_address_clears_old_note_hold(tmp_path, monkeypatch):
+    """S2: a fresh unresolved pass with a proven address settles old carried note holds."""
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    old = dict(CARRY_ROW, notes="Address conflict: venue was a different church; duplicate excluded",
+               street_address="100 Main St", address_source_url="https://one.example/visit",
+               address_excerpt="100 Main St, San Mateo")
+    _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
+    later = {c: "" for c in CARRY_RESULT_COLS}
+    later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z",
+                  "street_address": "200 Oak Ave", "address_source_url": "https://one.example/visit",
+                  "address_excerpt": "200 Oak Ave, San Mateo", "notes": "activity checked: website=ok"})
+    _write(ret / "results_WP1001.csv", CARRY_RESULT_COLS, [later])
+    bs.build_results({"1": "WP1000"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["street_address"] == "200 Oak Ave"
+    assert row["notes_conflict"] == "false" and row["call_first_note_blocked"] == "false"
+
+
 def test_old_conflict_and_hold_flags_carry_with_the_facts(tmp_path, monkeypatch):
     ret, seeds = _carry_env(tmp_path, monkeypatch)
     old = dict(CARRY_ROW, notes="Conflict: church merged into another congregation")

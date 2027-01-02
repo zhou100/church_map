@@ -86,7 +86,19 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         format: sql
-        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type where false"
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type, null::boolean as planned_pin_usable, null::float8 as planned_distance_from_current_pin_m where false"
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "100 Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "100 Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "3", address_write_invalid: false, address_write_ok: false, effective_street: "100 Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "4", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "5", address_write_invalid: false, address_write_ok: false, effective_street: "509 Highway 108", effective_city: "Ashdown", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "6", address_write_invalid: false, address_write_ok: false, effective_street: "4311 West San Miguel Street", effective_city: "Tampa", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "7", address_write_invalid: false, address_write_ok: false, effective_street: "2520 8th Avenue", effective_city: "Fort Worth", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "8", address_write_invalid: false, address_write_ok: false, effective_street: "12 St James Pl", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "9", address_write_invalid: false, address_write_ok: false, effective_street: "34 Dr Martin Luther King Jr Blvd", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "10", address_write_invalid: false, address_write_ok: false, effective_street: "56 Court St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, address_displayable: true, visit_ready: true}
@@ -146,7 +158,12 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         format: sql
-        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type where false"
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type, null::boolean as planned_pin_usable, null::float8 as planned_distance_from_current_pin_m where false"
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Reno", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "3", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Somewhere", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, address_displayable: true, visit_ready: true, visit_ready_coverage: california_only}
@@ -193,7 +210,11 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         format: sql
-        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type where false"
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type, null::boolean as planned_pin_usable, null::float8 as planned_distance_from_current_pin_m where false"
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Reno", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, address_displayable: true, visit_ready: true, visit_ready_coverage: national}
@@ -223,6 +244,9 @@ unit_tests:
         rows:
           - {subject_type: candidate, subject_id: X-1, geocode_status: ok, pin_usable: true, latitude: 37.5, longitude: -122.3}
           - {subject_type: candidate, subject_id: X-2, geocode_status: ok, pin_usable: true, latitude: 37.5, longitude: -122.3}
+      - input: ref('int_planned_address')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::boolean as address_write_invalid, null::text as effective_street where false"
     expect:
       rows:  # a pin alone doesn't make X-2 map-ready: it isn't profile-ready
         - {candidate_id: X-1, address_displayable: true, profile_ready: true, map_ready: true}
@@ -267,6 +291,9 @@ unit_tests:
         rows:
           - {candidate_id: X-4, published_street: 50 Old St, city: San Mateo, zip_code: '94401'}
           - {candidate_id: X-5, published_street: 1025 The Dalles Ave, city: Sunnyvale, zip_code: '94087', latitude: 37.5, longitude: -122.3}
+      - input: ref('int_planned_address')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as effective_street, null::text as effective_city, null::text as effective_zip where false"
     expect:
       rows:
         - {geo_id: 'candidate:X-1', address_unchanged: true, pin_usable: true, distance_from_current_pin_m: null}
@@ -474,6 +501,9 @@ unit_tests:
       - input: ref('int_geocodes')
         format: sql
         rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude where false"
+      - input: ref('int_planned_address')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::boolean as address_write_invalid, null::text as effective_street where false"
     expect:
       rows:
         - {candidate_id: A-1, verified_active: true}
@@ -507,6 +537,9 @@ unit_tests:
       - input: ref('int_geocodes')
         format: sql
         rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude where false"
+      - input: ref('int_planned_address')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::boolean as address_write_invalid, null::text as effective_street where false"
     expect:
       rows:
         - {candidate_id: C-1, verified_active: true}
@@ -638,7 +671,11 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         format: sql
-        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type where false"
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type, null::boolean as planned_pin_usable, null::float8 as planned_distance_from_current_pin_m where false"
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, is_in_scope: false, address_displayable: true, visit_ready: false}
@@ -703,10 +740,18 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         rows:
-          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.0, match_type: null}
-          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.1, match_type: null}
-          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 39.53, longitude: -119.81, distance_from_current_pin_m: 1500.0, match_type: null}
-          - {subject_type: church, subject_id: '5', geocode_status: ok, pin_usable: false, latitude: 39.53, longitude: -119.81, distance_from_current_pin_m: 5000.0, match_type: null}
+          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.0, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.1, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 39.53, longitude: -119.81, distance_from_current_pin_m: 1500.0, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '5', geocode_status: ok, pin_usable: false, latitude: 39.53, longitude: -119.81, distance_from_current_pin_m: 5000.0, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "3", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "4", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Reno", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "5", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Reno", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, visit_ready: true}
@@ -769,10 +814,17 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         rows:
-          - {subject_type: church, subject_id: '1', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.0, match_type: null}
-          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.1, match_type: null}
-          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: false, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 200.0, match_type: null}
-          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 250.0, match_type: null}
+          - {subject_type: church, subject_id: '1', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.0, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 1000.1, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: false, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 200.0, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32, distance_from_current_pin_m: 250.0, match_type: null, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "3", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "4", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "San Mateo", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, visit_ready: true}
@@ -850,7 +902,17 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         format: sql
-        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type where false"
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type, null::boolean as planned_pin_usable, null::float8 as planned_distance_from_current_pin_m where false"
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "3", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "4", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "5", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "6", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "7", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "8", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, verified_active: true, address_displayable: true}
@@ -926,35 +988,36 @@ unit_tests:
       - input: ref('int_location_readiness')
         rows:
           # 1: passes all conditions (website verified)
-          - {church_id: 1, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 120.0}
+          - {church_id: 1, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 120.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 2: dated proof arrived -> visit_ready, leaves call_first automatically
-          - {church_id: 2, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: true, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 2, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: true, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 3: closed -> leaves call_first automatically
-          - {church_id: 3, in_visit_ready_coverage: true, is_in_scope: false, visit_ready: false, verified_active: false, muse_status: closed, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 3, in_visit_ready_coverage: true, is_in_scope: false, visit_ready: false, verified_active: false, muse_status: closed, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 4: missing verified service times
-          - {church_id: 4, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: false, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 4, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: false, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 5: denomination source (R5: own/denomination accepted)
-          - {church_id: 5, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: denomination, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 5, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: denomination, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 6: pin > 1 km
-          - {church_id: 6, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: true, proposed_pin_moves_m: 1200.0}
+          - {church_id: 6, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: true, proposed_pin_moves_m: 1200.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 7: conflict/closure note blocked
-          - {church_id: 7, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 7, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 8: pre-2023 stale site blocked
-          - {church_id: 8, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 8, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 9: passes with verified own_site phone (no verified website)
-          - {church_id: 9, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: false, phone_displayable: true, phone_source_type: own_site, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0}
+          - {church_id: 9, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: false, phone_displayable: true, phone_source_type: own_site, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 0.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 10: pin_check='off' superseded by usable Census pin within 1 km -> passes (PR #227)
-          - {church_id: 10, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: 'off', proposed_pin_usable: true, proposed_pin_moves_m: 450.0}
+          - {church_id: 10, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: 'off', proposed_pin_usable: true, proposed_pin_moves_m: 450.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 11: pin_check='off' with usable Census pin > 1 km -> excluded
-          - {church_id: 11, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: 'off', proposed_pin_usable: true, proposed_pin_moves_m: 1050.0}
+          - {church_id: 11, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: 'off', proposed_pin_usable: true, proposed_pin_moves_m: 1050.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 12: pin_check='off' without usable Census pin -> excluded
-          - {church_id: 12, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: 'off', proposed_pin_usable: false, proposed_pin_moves_m: null}
+          - {church_id: 12, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: 'off', proposed_pin_usable: false, proposed_pin_moves_m: null, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 13: missing live-page receipt -> excluded
-          - {church_id: 13, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 13, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 14: expired live-page receipt (> 30 days old) -> excluded
-          - {church_id: 14, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 14, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
           # 15: active and NOT visit ready -> call_first allowed (R6)
-          - {church_id: 15, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0}
+          - {church_id: 15, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: true, muse_status: active, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 50.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
+
       - input: ref('stg_muse_results')
         rows:
           - {church_id: 1, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
@@ -1005,7 +1068,8 @@ unit_tests:
         rows: "select null::bigint as church_id where false"
       - input: ref('int_location_readiness')
         rows:
-          - {church_id: 1, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 120.0}
+          - {church_id: 1, in_visit_ready_coverage: true, is_in_scope: true, visit_ready: false, verified_active: false, muse_status: unresolved, address_source_type: own_site, address_displayable: true, address_is_worship_location: 'yes', service_source_type: own_site, service_displayable: true, website_verified: true, phone_displayable: false, phone_source_type: null, has_street_text: true, coords_ok: true, pin_check: matches, proposed_pin_usable: false, proposed_pin_moves_m: 120.0, effective_street_present: true, planned_street_changed: false, planned_geocode_usable: false, planned_geocode_distance_m: null}
+
       - input: ref('stg_muse_results')
         rows:
           - {church_id: 1, call_first_note_blocked: false, call_first_pre2023_stale: false, call_first_live_verified: true, call_first_live_checked_at: "2026-12-15T12:00:00Z"}
@@ -1154,15 +1218,27 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         rows:
-          - {subject_type: church, subject_id: '1', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
-          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 5001.0, match_type: Exact}
-          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Non_Exact}
-          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
-          - {subject_type: church, subject_id: '5', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
-          - {subject_type: church, subject_id: '6', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
-          - {subject_type: church, subject_id: '7', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
-          - {subject_type: church, subject_id: '8', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact}
-          - {subject_type: church, subject_id: '9', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 5000.0, match_type: Exact}
+          - {subject_type: church, subject_id: '1', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '2', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 5001.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '3', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Non_Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '4', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '5', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '6', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '7', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '8', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 2500.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+          - {subject_type: church, subject_id: '9', geocode_status: ok, pin_usable: true, latitude: 45.0, longitude: -122.5, distance_from_current_pin_m: 5000.0, match_type: Exact, planned_pin_usable: false, planned_distance_from_current_pin_m: null}
+
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "3", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "4", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "5", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "6", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "7", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "8", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "9", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, pin_correction_safe: true, visit_ready: false}
@@ -1236,7 +1312,15 @@ unit_tests:
         rows: "select null::bigint as church_id, null::bigint as records_at_point where false"
       - input: ref('int_geocodes')
         format: sql
-        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type where false"
+        rows: "select null::text as subject_type, null::text as subject_id, null::text as geocode_status, null::boolean as pin_usable, null::float8 as latitude, null::float8 as longitude, null::float8 as distance_from_current_pin_m, null::text as match_type, null::boolean as planned_pin_usable, null::float8 as planned_distance_from_current_pin_m where false"
+      - input: ref('int_planned_address')
+        rows:
+          - {subject_type: "church", subject_id: "1", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "2", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "3", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "4", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "5", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
+          - {subject_type: "church", subject_id: "6", address_write_invalid: false, address_write_ok: false, effective_street: "Main St", effective_city: "Springfield", effective_zip: null, effective_street_present: true, state_zip_ok: true, city_zip_ok: true, city_state_ok: true}
     expect:
       rows:
         - {church_id: 1, website_verified: true, visit_ready: true}
@@ -1292,6 +1376,9 @@ unit_tests:
           - {subject_type: candidate, subject_id: C-5, geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32}
           - {subject_type: candidate, subject_id: C-6, geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32}
           - {subject_type: candidate, subject_id: C-7, geocode_status: ok, pin_usable: true, latitude: 37.56, longitude: -122.32}
+      - input: ref('int_planned_address')
+        format: sql
+        rows: "select null::text as subject_type, null::text as subject_id, null::boolean as address_write_invalid, null::text as effective_street where false"
     expect:
       rows:
         - {candidate_id: C-1, website_verified: true, website_confirmed: true, profile_ready: true, map_ready: true}
@@ -1440,7 +1527,7 @@ unit_tests:
       - input: ref('int_location_readiness')
         format: sql
         rows: |
-          select * from (values
+          select t.*, true as effective_street_present, t.proposed_pin_usable as effective_proposed_pin_usable, t.proposed_pin_moves_m as effective_proposed_pin_moves_m, false as visit_ready_effective from (values
             (1, false, 'active', 'own_site', true, false, 'yes', false, true, 'matches', false, 0.0, true, true, false, true, true, false, null::text, true, false, false, false),
             (2, false, 'active', 'own_site', true, false, 'yes', false, true, 'matches', false, 0.0, true, true, false, true, true, false, null::text, true, false, false, false),
             (3, false, 'active', 'own_site', true, false, 'yes', false, true, 'matches', false, 0.0, true, true, false, true, true, false, null::text, true, false, false, false),
@@ -1554,6 +1641,9 @@ unit_tests:
       - input: ref('stg_reviewed_holds')
         format: sql
         rows: "select null::bigint as church_id where false"
+      - input: ref('stg_reviewed_candidate_holds')
+        format: sql
+        rows: "select null::text as candidate_id where false"
     expect:
       rows:
         - {external_id: N1, readiness_status: visit_ready, address: 1 Main St, latitude: 37.0}
@@ -1612,6 +1702,9 @@ unit_tests:
       - input: ref('stg_reviewed_holds')
         format: sql
         rows: "select null::bigint as church_id where false"
+      - input: ref('stg_reviewed_candidate_holds')
+        format: sql
+        rows: "select null::text as candidate_id where false"
     expect:
       rows:
         - {external_id: CA-VR, readiness_status: visit_ready, state: CA}
@@ -1639,7 +1732,7 @@ unit_tests:
       - input: ref('int_location_readiness')
         format: sql
         rows: |
-          select * from (values
+          select t.*, true as effective_street_present, t.proposed_pin_moves_m as effective_proposed_pin_moves_m from (values
             (40,false,true,true,'active',false,0.0,'','own_site',true,false),
             (41,false,true,true,'active',false,0.0,'','own_site',true,false),
             (42,false,true,true,'active',false,0.0,'yes','own_site',true,false),
@@ -1737,6 +1830,9 @@ unit_tests:
         rows:
           - {candidate_id: C-LABEL, candidate_name: Label Only, is_new_congregation: true, official_url: 'https://sites.google.com/view/grace-church', website_verified: true, website_confirmed: false, address_displayable: true, street_address: 1 Main St, city: Springfield, state: CA, zip: '94000'}
           - {candidate_id: C-CONFIRMED, candidate_name: Confirmed, is_new_congregation: true, official_url: 'https://sites.google.com/view/grace-church', website_verified: true, website_confirmed: true, address_displayable: true, street_address: 2 Main St, city: Springfield, state: CA, zip: '94000'}
+      - input: ref('stg_reviewed_candidate_holds')
+        format: sql
+        rows: "select null::text as candidate_id where false"
     expect:
       rows:
         - {candidate_id: C-LABEL, verified_website: null}

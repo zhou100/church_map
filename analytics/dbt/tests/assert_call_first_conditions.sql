@@ -32,7 +32,11 @@ r as materialized (
         coords_ok,
         pin_check,
         proposed_pin_usable,
-        proposed_pin_moves_m
+        proposed_pin_moves_m,
+        effective_street_present,
+        planned_street_changed,
+        planned_geocode_usable,
+        planned_geocode_distance_m
     from {{ ref('int_location_readiness') }}
 ),
 m as materialized (
@@ -53,7 +57,7 @@ where not (
       and not r.visit_ready
       and coalesce(r.muse_status, '') in ('unresolved', 'active')
       and coalesce(r.address_source_type, '') in ('own_site', 'denomination')
-      and coalesce(r.has_street_text, false)
+      and coalesce(r.effective_street_present, false)
       and not coalesce(r.identity_conflict, false)
       and r.address_displayable
       and coalesce(r.address_is_worship_location, '') = 'yes'
@@ -62,8 +66,16 @@ where not (
       and (r.website_verified
            or (r.phone_displayable and coalesce(r.phone_source_type, '') in ('own_site', 'denomination')))
       and r.coords_ok
-      and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
-      and coalesce(r.proposed_pin_moves_m, 0) <= 1000
+      and (
+          case when coalesce(r.planned_street_changed, false) then
+              coalesce(r.planned_geocode_usable, false)
+              and coalesce(r.planned_geocode_distance_m, 999999) <= 1000
+          else
+              (coalesce(r.pin_check, 'unknown') <> 'off'
+               or coalesce(r.proposed_pin_usable, false))
+              and coalesce(r.proposed_pin_moves_m, 0) <= 1000
+          end
+      )
       and not coalesce(m.call_first_note_blocked, false)
       and not coalesce(m.call_first_pre2023_stale, false)
       and coalesce(m.call_first_live_verified, false)

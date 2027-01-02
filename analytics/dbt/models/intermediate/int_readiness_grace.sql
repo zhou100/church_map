@@ -57,17 +57,18 @@ c.church_id,
 coalesce(rs.readiness_status, '') as current_status,
 coalesce(r.visit_ready, false) as rule_visit_ready,
 r.muse_status,
+coalesce(r.visit_ready_effective, false) as planned_effective_ok,
 m.status_source_type,
 r.address_source_type,
 coalesce(r.address_source_verified, false) as address_source_verified,
 coalesce(r.identity_conflict, false) as identity_conflict,
 r.address_is_worship_location,
 coalesce(r.hold_address, false) as hold_address,
-c.street_text is not null as published_street_present,
+coalesce(r.effective_street_present, false) as published_street_present,
 r.published_address_ok,
 r.pin_check,
-coalesce(r.proposed_pin_usable, false) as proposed_pin_usable,
-coalesce(r.proposed_pin_moves_m, 0) as proposed_pin_moves_m,
+coalesce(r.effective_proposed_pin_usable, false) as proposed_pin_usable,
+coalesce(r.effective_proposed_pin_moves_m, 0) as proposed_pin_moves_m,
 'church'::text as row_kind,
 null::boolean as published_pin_usable,
 coalesce(r.in_visit_ready_coverage, false) as in_visit_ready_coverage,
@@ -114,6 +115,7 @@ p.church_id,
 coalesce(rs.readiness_status, '') as current_status,
 coalesce(pr.visit_ready, false) as rule_visit_ready,
 cr.muse_status,
+false as planned_effective_ok,
 cr.status_source_type,
 cr.address_source_type,
 coalesce(cr.address_source_verified, false) as address_source_verified,
@@ -241,7 +243,12 @@ when p.current_status = 'visit_ready' and not p.rule_visit_ready
 and p.row_kind = 'candidate' and not coalesce(p.published_pin_usable, false)
 then 'published_new_awaiting_geocode'
 else null
-end as geocode_reason
+end as geocode_reason,
+case
+when p.current_status = 'visit_ready' and not p.rule_visit_ready
+and p.planned_effective_ok then 'planned_write_pending'
+else null
+end as planned_reason
 from prepared p
 ),
 dated as (
@@ -252,7 +259,8 @@ case when r.address_reason is not null then coalesce(r.address_first_failure_at,
 case when r.worship_reason is not null then r.label_last_verified_at end as worship_start_at,
 case when r.phone_reason is not null then coalesce(r.phone_first_failure_at, r.label_last_verified_at) end as phone_start_at,
 case when r.pin_reason is not null then r.label_last_verified_at end as pin_start_at,
-case when r.geocode_reason is not null then r.label_last_verified_at end as geocode_start_at
+case when r.geocode_reason is not null then r.label_last_verified_at end as geocode_start_at,
+case when r.planned_reason is not null then r.label_last_verified_at end as planned_start_at
 from reasons r
 ),
 assessed as (
@@ -273,6 +281,7 @@ and coalesce(d.worship_reason, '') <> 'blocked'
 + (case when d.phone_reason is not null then 1 else 0 end)
 + (case when d.pin_reason is not null then 1 else 0 end)
 + (case when d.geocode_reason is not null then 1 else 0 end)
++ (case when d.planned_reason is not null then 1 else 0 end)
 ) as reason_count,
 (
 (case when d.status_reason is not null and d.status_start_at is null then 1 else 0 end)
@@ -281,6 +290,7 @@ and coalesce(d.worship_reason, '') <> 'blocked'
 + (case when d.phone_reason is not null and d.phone_start_at is null then 1 else 0 end)
 + (case when d.pin_reason is not null and d.pin_start_at is null then 1 else 0 end)
 + (case when d.geocode_reason is not null and d.geocode_start_at is null then 1 else 0 end)
++ (case when d.planned_reason is not null and d.planned_start_at is null then 1 else 0 end)
 ) as missing_start_count,
 least(
 coalesce(d.status_start_at, '9999-12-31'::timestamptz),
@@ -288,7 +298,8 @@ coalesce(d.address_start_at, '9999-12-31'::timestamptz),
 coalesce(d.worship_start_at, '9999-12-31'::timestamptz),
 coalesce(d.phone_start_at, '9999-12-31'::timestamptz),
 coalesce(d.pin_start_at, '9999-12-31'::timestamptz),
-coalesce(d.geocode_start_at, '9999-12-31'::timestamptz)
+coalesce(d.geocode_start_at, '9999-12-31'::timestamptz),
+coalesce(d.planned_start_at, '9999-12-31'::timestamptz)
 ) as keep_start_at
 from dated d
 )
@@ -318,6 +329,7 @@ when phone_reason = 'phone_check_failure' then 'phone_check_failure'
 when phone_reason = 'missing_phone_proof' then 'missing_phone_proof'
 when pin_reason = 'pin_check_off_no_usable_pin' then 'pin_check_off_no_usable_pin'
 when geocode_reason = 'published_new_awaiting_geocode' then 'published_new_awaiting_geocode'
+when planned_reason = 'planned_write_pending' then 'planned_write_pending'
 end
 end as keep_reason,
 case

@@ -185,7 +185,11 @@ STREET_SUFFIX = {"street": "st", "st": "st", "avenue": "ave", "ave": "ave", "av"
                  "highway": "hwy", "hwy": "hwy", "real": "real", "parkway": "pkwy", "pkwy": "pkwy",
                  "terrace": "ter", "ter": "ter", "plaza": "plz", "plz": "plz", "square": "sq", "sq": "sq",
                  "alley": "aly", "aly": "aly", "expressway": "expy", "expy": "expy", "center": "ctr", "ctr": "ctr"}
-STREET_DIRECTION = {"north": "n", "n": "n", "south": "s", "s": "s", "east": "e", "e": "e", "west": "w", "w": "w"}
+STREET_DIRECTION = {
+    "north": "n", "n": "n", "south": "s", "s": "s", "east": "e", "e": "e", "west": "w", "w": "w",
+    "northeast": "ne", "ne": "ne", "northwest": "nw", "nw": "nw",
+    "southeast": "se", "se": "se", "southwest": "sw", "sw": "sw",
+}
 UNIT_WORDS = {"ste", "suite", "unit", "apt", "room", "rm", "fl", "floor", "bldg", "building", "#"}
 
 
@@ -240,17 +244,28 @@ def street_tokens(text: str) -> list[str]:
 
 
 def street_key(street: str) -> tuple[str, tuple[str, ...]] | None:
-    """(house number, normalized street-name tokens up to and including the suffix)."""
+    """(house number, normalized street-name tokens through the suffix and post-direction).
+
+    A direction after the suffix (e.g. "28th St SE" vs "28th St NE") is part of
+    the street identity, not punctuation; it must not be dropped when matching
+    excerpts to a claimed address. A unit/suite after the suffix is ignored.
+    """
     toks = street_tokens(street)
     if not toks or not re.fullmatch(r"\d+[a-z]?", toks[0]) or len(toks) < 2:  # "592A Tennent Ave"
         return None
     name = []
+    suffix_seen = False
     for tok in toks[1:]:
         if tok in UNIT_WORDS:
             break
+        if suffix_seen:
+            # Only a post-direction is still part of the street name.
+            if tok in STREET_DIRECTION.values():
+                name.append(tok)
+            break
         name.append(tok)
         if tok in STREET_SUFFIX.values() and len(name) > 1:
-            break
+            suffix_seen = True
     return (toks[0], tuple(name)) if name else None
 
 

@@ -34,3 +34,4 @@ select
     needs_geocode
 from {{ ref('int_candidate_readiness') }}
 where is_new_congregation
+  and candidate_id not in (select candidate_id from {{ ref('stg_reviewed_candidate_holds') }})
