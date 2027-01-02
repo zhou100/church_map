@@ -17,6 +17,10 @@ church_labels as (
         cg.call_first_grace_until,
         sc.street_text is not null                                     as published_street_present,
         coalesce(r.published_address_ok, false)                         as published_address_ok,
+        coalesce(r.effective_street_present, false)                     as effective_street_present,
+        coalesce(r.planned_street_changed, false)                       as planned_street_changed,
+        coalesce(r.planned_geocode_usable, false)                       as planned_geocode_usable,
+        r.planned_geocode_distance_m                                    as planned_geocode_distance_m,
         coalesce(r.muse_status, '')                                     as muse_status,
         coalesce(r.is_in_scope, false)                                  as is_in_scope,
         coalesce(r.in_visit_ready_coverage, false)                      as in_visit_ready_coverage,
@@ -109,9 +113,16 @@ where readiness_status = 'visit_ready'
        or not is_in_scope
        or not in_visit_ready_coverage
        or worship_answer in ('no', 'office', 'mailing')
-       or proposed_pin_moves_m > 1000
-       or (pin_check = 'off' and not proposed_pin_usable
-           and not keep_visit_ready)
+       or (not keep_visit_ready
+           and (case when planned_street_changed then
+                     not (planned_geocode_usable
+                          and coalesce(planned_geocode_distance_m, 999999) <= 1000)
+                     and (proposed_pin_moves_m > 1000
+                          or (pin_check = 'off' and not proposed_pin_usable))
+                 else
+                     proposed_pin_moves_m > 1000
+                     or (pin_check = 'off' and not proposed_pin_usable)
+                 end))
        or not coords_ok
        or not published_address_ok)
 union all
@@ -127,11 +138,16 @@ where readiness_status = 'call_first'
        or not is_in_scope
        or not in_visit_ready_coverage
        or worship_answer in ('no', 'office', 'mailing')
-       or proposed_pin_moves_m > 1000
-       or (pin_check = 'off' and not proposed_pin_usable
-           and not keep_call_first)
+       or (not keep_call_first
+           and (case when planned_street_changed then
+                     not planned_geocode_usable
+                     or coalesce(planned_geocode_distance_m, 999999) > 1000
+                 else
+                     (pin_check = 'off' and not proposed_pin_usable)
+                     or proposed_pin_moves_m > 1000
+                 end))
        or not coords_ok
-       or not published_street_present)
+       or not effective_street_present)
 union all
 select 'candidate', subject_id, 'visit_ready_without_rule_or_active_keep'
 from new_labels, asof
