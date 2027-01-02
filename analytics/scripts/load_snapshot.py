@@ -36,6 +36,8 @@ COLUMNS = [
     ("denomination", "text"),
     ("has_google_address", "boolean"),
     ("readiness_status", "text"),
+    ("verified_at", "text"),
+    ("label_verified_at", "text"),
 ]
 
 
@@ -45,11 +47,18 @@ def main() -> None:
     args = ap.parse_args()
     path = Path(args.sqlite)
     src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    available = {r[1] for r in src.execute("PRAGMA table_info(Churches)")}
+
+    def pick(name: str) -> str:
+        return name if name in available else "NULL"
+
     rows = src.execute(
-        """SELECT church_id, name, address, city, state, zip_code, latitude, longitude,
+        f"""SELECT church_id, name, address, city, state, zip_code, latitude, longitude,
                website, phone, source, external_id, denomination,
                TRIM(COALESCE(google_address, '')) != '',
-               NULL
+               {pick('readiness_status')},
+               {pick('verified_at')},
+               {pick('label_verified_at')}
            FROM Churches"""
     ).fetchall()
     taken_at = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
@@ -68,18 +77,31 @@ def main() -> None:
             + ", ".join(f"{c} {t}" for c, t in COLUMNS)
             + ")"
         )
-        # Additive column for sidecars created before readiness_status was
+        # Additive columns for sidecars created before readiness fields were
         # captured; existing views and grants stay untouched.
-        cur.execute("ALTER TABLE raw.churches ADD COLUMN IF NOT EXISTS readiness_status text")
+        for col, typ in COLUMNS:
+            plain_type = typ.replace(" primary key", "")
+            cur.execute(f"ALTER TABLE raw.churches ADD COLUMN IF NOT EXISTS {col} {plain_type}")
         cur.execute(
             "CREATE TABLE IF NOT EXISTS raw.snapshot_meta ("
-            "snapshot_source text, snapshot_taken_at timestamptz, loaded_at timestamptz)"
+            "snapshot_source text, snapshot_taken_at timestamptz, loaded_at timestamptz, "
+            "readiness_source_available boolean)"
+        )
+        cur.execute(
+            "ALTER TABLE raw.snapshot_meta ADD COLUMN IF NOT EXISTS "
+            "readiness_source_available boolean"
         )
         cur.execute("TRUNCATE raw.churches, raw.snapshot_meta")
         with cur.copy("COPY raw.churches (" + ", ".join(c for c, _ in COLUMNS) + ") FROM STDIN") as cp:
             for r in rows:
-                cp.write_row(list(r[:-1]) + [bool(r[-1])])
-        cur.execute("INSERT INTO raw.snapshot_meta VALUES (%s, %s, now())", (f"sqlite:{path.name}", taken_at))
+                cp.write_row(list(r[:-4]) + [bool(r[-4]), r[-3], r[-2], r[-1]])
+        ready = {"readiness_status", "verified_at", "label_verified_at"} <= available
+        cur.execute(
+            "INSERT INTO raw.snapshot_meta "
+            "(snapshot_source, snapshot_taken_at, loaded_at, readiness_source_available) "
+            "VALUES (%s, %s, now(), %s)",
+            (f"sqlite:{path.name}", taken_at, ready),
+        )
         con.commit()
     print(f"loaded {len(rows)} churches from {path} (snapshot {taken_at:%Y-%m-%d})")
 

@@ -112,6 +112,50 @@ def test_schema_rejects_anything_beyond_the_aggregate(damage):
         schema.validate(r)
 
 
+
+def test_funnel_check_rejects_real_nonsense_but_allows_held_labels_out_of_scope():
+    for field, value in (("visit_ready", 200000), ("call_first", 200000)):
+        r = json.loads(json.dumps(record()))
+        r["funnel"][0][field] = value
+        with pytest.raises(schema.InvalidPublicNumbers):
+            schema.validate(r)
+    r = json.loads(json.dumps(record()))
+    r["funnel"][0]["in_scope"] = 200000
+    with pytest.raises(schema.InvalidPublicNumbers):
+        schema.validate(r)
+    # Held labels can sit on out-of-scope or hidden rows: the writer reports
+    # them as a warning with a count instead of failing the public step.
+    r = json.loads(json.dumps(record()))
+    r["funnel"][0]["verified_active"] = 10
+    r["funnel"][0]["visit_ready"] = 20
+    r["funnel"][0]["in_scope"] = 15
+    r["funnel"][0]["call_first"] = 16
+    r["metros"][0]["visit_ready"] = r["metros"][0]["in_scope"] + 1
+    assert schema.validate(r) is r
+
+
+def test_public_numbers_reports_out_of_scope_labels_as_warning_count(tmp_path, monkeypatch, capsys):
+    receipt = tmp_path / "accepted.json"
+    receipt.write_text(json.dumps(RECEIPT))
+    monkeypatch.setenv("R2_PRIVATE_CONFIRMED", "true")
+    monkeypatch.setenv("ANALYTICS_DATABASE_URL", "unused")
+    monkeypatch.setattr(pn, "run", lambda *a, **k: (record(), "advanced"))
+    monkeypatch.setattr(pn, "label_scope_warning", lambda url: 15)
+    monkeypatch.setattr(pn, "Store", lambda *a: object())
+    monkeypatch.setattr(pn, "AcceptanceStore", lambda *a: object())
+    monkeypatch.setattr(pn, "load_metros", lambda: [])
+    from backend.scrapers_v2 import r2 as r2mod
+    class FakeR2:
+        bucket = "b"
+        def _ensure(self):
+            return object()
+    monkeypatch.setattr(r2mod, "R2Client", FakeR2)
+    assert pn.main(["--receipt", str(receipt)]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["label_scope_warning"] == 15
+    assert "WARNING: 15 published readiness label" in captured.err
+
+
 def test_receipt_must_be_a_valid_accepted_record():
     with pytest.raises(GateError):
         record(dbt_status="failed")

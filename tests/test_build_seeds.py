@@ -263,6 +263,38 @@ def test_carry_over_end_to_end(tmp_path, monkeypatch):
     assert (out["verdict"], out["carried_over"], out["checked_at"]) == ("verified", "true", "2026-10-20T00:00:00Z")
 
 
+def test_first_failure_uses_combined_history_across_return_files(tmp_path, monkeypatch):
+    """N3: an earlier failure in another return file's history starts the 60 days."""
+    ret, seeds = tmp_path / "returns", tmp_path / "seeds"
+    (ret / "recheck" / "history").mkdir(parents=True)
+    seeds.mkdir()
+    monkeypatch.setattr(bs, "RET", ret)
+    monkeypatch.setattr(bs, "SEEDS", seeds)
+    _write(ret / "results_current.csv", RESULT_COLS, [BASE])
+    fp = bs.fact_fingerprint(BASE, "address")
+    hist_cols = ["row_key", "group", "verdict", "http_status", "fact_fingerprint", "checked_at"]
+    _write(ret / "recheck" / "history" / "results_old.csv", hist_cols,
+           [{"row_key": "1", "group": "address", "verdict": "fetch_failed", "http_status": "503",
+             "fact_fingerprint": fp, "checked_at": "2026-11-01T00:00:00Z"},
+            {"row_key": "1", "group": "address", "verdict": "verified", "http_status": "200",
+             "fact_fingerprint": fp, "checked_at": "2026-10-01T00:00:00Z"}])
+    _write(ret / "recheck" / "history" / "results_other.csv", hist_cols,
+           [{"row_key": "1", "group": "address", "verdict": "fetch_failed", "http_status": "503",
+             "fact_fingerprint": fp, "checked_at": "2026-11-10T00:00:00Z"}])
+    _write(ret / "recheck" / "results_current.csv",
+           ["row_key", "group", "verdict", "http_status", "match_mode", "checked_at", "fact_fingerprint"],
+           [{"row_key": "1", "group": "address", "verdict": "fetch_failed", "http_status": "503",
+             "match_mode": "", "checked_at": "2026-11-20T00:00:00Z", "fact_fingerprint": fp}])
+    files, fps = bs.build_results({"1": "A_calibration"})
+    bs.build_source_checks(files, {}, fps)
+    source = list(csv.DictReader((seeds / "source_checks.csv").open(encoding="utf-8")))[0]
+    assert source["first_failure_at"] == "2026-11-01T00:00:00Z"
+    assert source["last_success_at"] == "2026-10-01T00:00:00Z"
+    history = list(csv.DictReader((seeds / "check_history.csv").open(encoding="utf-8")))
+    assert len(history) == 1
+    assert history[0]["first_failure_at"] == "2026-11-01T00:00:00Z"
+
+
 # --- Round 6 overlays (task S service times, task W worship location) -------------------
 
 def _overlay_env(tmp_path, monkeypatch, base, s_row=None, w_row=None, w_verdict="verified", s_verdict="verified",
@@ -980,7 +1012,7 @@ def test_good_fields_from_same_row_still_replace_and_are_rechecked(tmp_path, mon
 
 @pytest.mark.parametrize("patch", [
     {"status": "closed"},
-    {"notes": "Conflict: moved to another congregation"},
+    {"notes": "Church merged: moved to another congregation"},
     {"notes": "The church ceased meeting at this location"},          # computed note hold
     {"notes": "Latest date: 2019"},                           # computed pre-2023 hold
 ])
@@ -1026,9 +1058,27 @@ def test_candidate_missing_address_carries_stored_group(tmp_path, monkeypatch):
     assert row["street_address"] == "10 Main St" and row["address_source_url"] == "https://grace.example/contact"
     assert row["phone"] == "(916) 555-0100"
 
+def test_clean_unresolved_answer_with_new_address_clears_old_note_hold(tmp_path, monkeypatch):
+    """S2: a fresh unresolved pass with a proven address settles old carried note holds."""
+    ret, seeds = _carry_env(tmp_path, monkeypatch)
+    old = dict(CARRY_ROW, notes="Address conflict: venue was a different church; duplicate excluded",
+               street_address="100 Main St", address_source_url="https://one.example/visit",
+               address_excerpt="100 Main St, San Mateo")
+    _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
+    later = {c: "" for c in CARRY_RESULT_COLS}
+    later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z",
+                  "street_address": "200 Oak Ave", "address_source_url": "https://one.example/visit",
+                  "address_excerpt": "200 Oak Ave, San Mateo", "notes": "activity checked: website=ok"})
+    _write(ret / "results_WP1001.csv", CARRY_RESULT_COLS, [later])
+    bs.build_results({"1": "WP1000"})
+    row = list(csv.DictReader((seeds / "muse_results.csv").open(encoding="utf-8")))[0]
+    assert row["street_address"] == "200 Oak Ave"
+    assert row["notes_conflict"] == "false" and row["call_first_note_blocked"] == "false"
+
+
 def test_old_conflict_and_hold_flags_carry_with_the_facts(tmp_path, monkeypatch):
     ret, seeds = _carry_env(tmp_path, monkeypatch)
-    old = dict(CARRY_ROW, notes="Conflict: moved to another congregation")
+    old = dict(CARRY_ROW, notes="Conflict: church merged into another congregation")
     _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
     later = {c: "" for c in CARRY_RESULT_COLS}
     later.update({"church_id": "1", "status": "unresolved", "checked_at": "2026-12-01T00:00:00Z"})
@@ -1225,7 +1275,7 @@ def test_carried_verdict_fallback_still_uses_a_matching_fingerprint(tmp_path, mo
 
 def test_later_clean_answer_clearing_old_hold_when_only_kids_missing(tmp_path, monkeypatch):
     ret, seeds = _carry_env(tmp_path, monkeypatch)
-    old = dict(CARRY_ROW, notes="Conflict: moved to another congregation")
+    old = dict(CARRY_ROW, notes="Conflict: church merged into another congregation")
     _write(ret / "results_WP1000.csv", CARRY_RESULT_COLS, [old])
     _write_check(ret, "results_WP1000.csv", [
         {"row_key": "1", "group": g, "verdict": "verified", "http_status": "200", "match_mode": "exact",
@@ -1543,3 +1593,69 @@ def test_seed_column_check_detects_stale_checked_at_headers(tmp_path, monkeypatc
         (seeds / name).write_text(",".join(cols) + "\n", encoding="utf-8")
     assert bs.stale_seed_columns() == ["muse_results.csv", "muse_candidates.csv"]
     assert bs.main(["--check-seed-columns"]) == 1
+
+def test_history_bounds_keep_the_first_failure_after_the_last_success():
+    entries = [
+        ("2026-10-01T12:00:00Z", "verified"),
+        ("2026-11-01T12:00:00Z", "fetch_failed"),
+        ("2026-11-15T12:00:00Z", "fetch_failed"),
+    ]
+    assert bs._history_bounds(entries, "fetch_failed") == (
+        "2026-11-01T12:00:00Z", "2026-10-01T12:00:00Z")
+    assert bs._history_bounds(entries, "verified") == ("", "2026-10-01T12:00:00Z")
+    # A new success resets the streak for a later failure.
+    entries2 = entries + [("2026-12-01T12:00:00Z", "verified"),
+                          ("2026-12-10T12:00:00Z", "not_found")]
+    assert bs._history_bounds(entries2, "not_found") == (
+        "2026-12-10T12:00:00Z", "2026-12-01T12:00:00Z")
+
+
+def test_classify_source_types_own_denomination_and_aggregator():
+    own = bs.classify_source_types({
+        "official_url": "https://www.church.example/",
+        "address_source_type": "other",
+        "address_source_url": "https://church.example/visit",
+        "status_source_type": "own_site",
+        "status_source_url": "https://www.church.example/",
+    })
+    assert own == {"address_source_type": "own_site"}
+    denom = bs.classify_source_types({
+        "official_url": "https://local.churchofjesuschrist.org/en/us/tx/fort-worth",
+        "address_source_type": "other",
+        "address_source_url": "https://local.churchofjesuschrist.org/en/us/tx/fort-worth/",
+        "status_source_type": "denomination",
+        "status_source_url": "https://local.churchofjesuschrist.org/en/units/us/tx/fort-worth",
+    })
+    assert denom == {"address_source_type": "denomination"}
+    # B2/R5: shared and denomination hosts never pass on host alone; path must match.
+    assert bs.classify_source_types({
+        "official_url": "https://local.churchofjesuschrist.org/en/us/tx/fort-worth",
+        "address_source_type": "other",
+        "address_source_url": "https://local.churchofjesuschrist.org/en/units/us/tx/fort-worth",
+    }) == {}
+    assert bs.classify_source_types({
+        "official_url": "https://sites.google.com/view/grace-church",
+        "address_source_type": "other",
+        "address_source_url": "https://sites.google.com/view/another-church",
+    }) == {}
+    assert bs.classify_source_types({
+        "official_url": "https://sites.google.com/view/grace-church/",
+        "address_source_type": "other",
+        "address_source_url": "https://www.sites.google.com/view/grace-church?authuser=0",
+    }) == {"address_source_type": "own_site"}
+    assert bs.classify_source_types({
+        "official_url": "https://pccweb.ca/grace/",
+        "address_source_type": "other",
+        "address_source_url": "https://pccweb.ca/other/",
+    }) == {}
+    aggregator = bs.classify_source_types({
+        "official_url": "https://church.example/",
+        "address_source_type": "other",
+        "address_source_url": "https://catholicconnect.io/church",
+    })
+    assert aggregator == {}
+    assert bs.classify_source_types({
+        "official_url": "https://church.example/",
+        "address_source_type": "other",
+        "address_source_url": "https://mn.gov/adresources/church",
+    }) == {}

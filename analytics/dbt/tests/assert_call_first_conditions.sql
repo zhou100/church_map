@@ -18,9 +18,10 @@ r as materialized (
         in_visit_ready_coverage,
         is_in_scope,
         visit_ready,
-        verified_active,
         muse_status,
         address_source_type,
+        has_street_text,
+        identity_conflict,
         address_displayable,
         address_is_worship_location,
         service_source_type,
@@ -31,7 +32,11 @@ r as materialized (
         coords_ok,
         pin_check,
         proposed_pin_usable,
-        proposed_pin_moves_m
+        proposed_pin_moves_m,
+        effective_street_present,
+        planned_street_changed,
+        planned_geocode_usable,
+        planned_geocode_distance_m
     from {{ ref('int_location_readiness') }}
 ),
 m as materialized (
@@ -50,17 +55,27 @@ left join m using (church_id)
 where not (
       r.is_in_scope
       and not r.visit_ready
-      and not r.verified_active
-      and coalesce(r.muse_status, '') = 'unresolved'
-      and r.address_source_type = 'own_site'
+      and coalesce(r.muse_status, '') in ('unresolved', 'active')
+      and coalesce(r.address_source_type, '') in ('own_site', 'denomination')
+      and coalesce(r.effective_street_present, false)
+      and not coalesce(r.identity_conflict, false)
       and r.address_displayable
       and coalesce(r.address_is_worship_location, '') = 'yes'
-      and r.service_source_type = 'own_site'
+      and coalesce(r.service_source_type, '') in ('own_site', 'denomination')
       and r.service_displayable
-      and (r.website_verified or (r.phone_displayable and r.phone_source_type = 'own_site'))
+      and (r.website_verified
+           or (r.phone_displayable and coalesce(r.phone_source_type, '') in ('own_site', 'denomination')))
       and r.coords_ok
-      and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
-      and coalesce(r.proposed_pin_moves_m, 0) <= 1000
+      and (
+          case when coalesce(r.planned_street_changed, false) then
+              coalesce(r.planned_geocode_usable, false)
+              and coalesce(r.planned_geocode_distance_m, 999999) <= 1000
+          else
+              (coalesce(r.pin_check, 'unknown') <> 'off'
+               or coalesce(r.proposed_pin_usable, false))
+              and coalesce(r.proposed_pin_moves_m, 0) <= 1000
+          end
+      )
       and not coalesce(m.call_first_note_blocked, false)
       and not coalesce(m.call_first_pre2023_stale, false)
       and coalesce(m.call_first_live_verified, false)
@@ -81,7 +96,6 @@ join (
         candidate_id,
         is_new_congregation,
         map_ready,
-        verified_active,
         muse_status,
         address_source_type,
         address_displayable,
@@ -106,14 +120,14 @@ left join (
 where not (
       c.is_new_congregation
       and not c.map_ready
-      and not c.verified_active
-      and coalesce(c.muse_status, '') = 'unresolved'
-      and c.address_source_type = 'own_site'
+      and coalesce(c.muse_status, '') in ('unresolved', 'active')
+      and coalesce(c.address_source_type, '') in ('own_site', 'denomination')
       and c.address_displayable
       and coalesce(c.address_is_worship_location, '') = 'yes'
-      and c.service_source_type = 'own_site'
+      and coalesce(c.service_source_type, '') in ('own_site', 'denomination')
       and c.service_displayable
-      and (c.website_verified or (c.phone_displayable and c.phone_source_type = 'own_site'))
+      and (c.website_verified
+           or (c.phone_displayable and coalesce(c.phone_source_type, '') in ('own_site', 'denomination')))
       and c.pin_usable
       and not coalesce(m.call_first_note_blocked, false)
       and not coalesce(m.call_first_pre2023_stale, false)

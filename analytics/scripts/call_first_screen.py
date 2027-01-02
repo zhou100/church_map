@@ -32,9 +32,15 @@ _NEGATED_NOTE_RE = re.compile(
 
 # Notes indicating a conflict, closure, merge, duplicate, or wrong entity.
 CONFLICT_OR_CLOSURE_RE = re.compile(
-    r"\b(?:conflict|different\s+church|closed|merged|dissolved|disbanded|"
+    r"\b(?:different\s+church|closed|merged|dissolved|disbanded|"
     r"duplicate|wrong\s+entity|not\s+proven|permanently\s+closed|shut\s+down|"
-    r"ceased|no\s+longer\s+meet\w*|defunct)\b",
+    r"ceased|no\s+longer\s+meet\w*|defunct|"
+    # S5 first-label screening: a known merger/successor/rename flag whose
+    # identity is only an address match, or an explicit congregation closure/move.
+    r"merger\s*/\s*successor(?:\s*/\s*rename)?|identity\s+link\s+not\s+asserted|"
+    r"successor\s+(?:page|church|congregation)|"
+    r"(?:church|congregation|campus|they|we)\s+(?:is|are|was|were|has|have|had)?\s*"
+    r"(?:now\s+)?(?:permanently\s+)?(?:closed|merged|moved|relocated|relocating))\b",
     re.I,
 )
 
@@ -133,9 +139,57 @@ def call_first_enabled_from_env(environ: Mapping[str, str] | None = None) -> boo
     raise ValueError("invalid_call_first_enabled")
 
 
+_DIR_WORD = r"(?:north|south|east|west|northeast|northwest|southeast|southwest|ne|nw|se|sw|n|s|e|w)"
+_ADDRESS_DIRECTION_RE = re.compile(
+    r"\b(\d+[A-Za-z]?)\s+((?:" + _DIR_WORD + r"\.?\s+)?"
+    r"[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,5}?\s+"
+    r"(?:street|st|avenue|ave|av|road|rd|drive|dr|boulevard|blvd|lane|ln|way|"
+    r"court|ct|place|pl|circle|cir|highway|hwy|parkway|pkwy|terrace|ter|trail|trl)\.?"
+    r"(?:\s+" + _DIR_WORD + r")?)\b",
+    re.I,
+)
+
+
+def _direction_conflict_in_notes(notes: str) -> bool:
+    """True when notes record the same house/street twice with different directions.
+
+    "14619 28th St SE" and "14619 28th St NE" are different streets (S4); a
+    conflict that turns only on that direction word is unresolved, not a match.
+    """
+    try:
+        from muse_handoff.validate_returns import (  # type: ignore
+            STREET_DIRECTION, STREET_SUFFIX, street_tokens,
+        )
+    except Exception:  # pragma: no cover - direct script import path
+        try:
+            from validate_returns import STREET_DIRECTION, STREET_SUFFIX, street_tokens  # type: ignore
+        except Exception:
+            return False
+    seen: dict[tuple, set[str]] = {}
+    for m in _ADDRESS_DIRECTION_RE.finditer(notes or ""):
+        text = m.group(0)
+        toks = street_tokens(text)
+        if len(toks) < 3:
+            continue
+        # The first token is the house number; find the final direction token.
+        dir_tok = None
+        for tok in reversed(toks[1:]):
+            if tok in STREET_DIRECTION.values():
+                dir_tok = tok
+                break
+        if dir_tok is None:
+            continue
+        rest = [t for t in toks[1:] if t not in STREET_DIRECTION.values()]
+        suffix = next((t for t in reversed(rest) if t in STREET_SUFFIX.values()), None)
+        name = tuple(t for t in rest if t != suffix)
+        key = (toks[0], name, suffix or "")
+        seen.setdefault(key, set()).add(dir_tok)
+    return any(len(v) > 1 for v in seen.values())
+
+
 def has_conflict_or_closure_note(notes: str) -> bool:
     cleaned = _NEGATED_NOTE_RE.sub("", notes or "")
-    return bool(CONFLICT_OR_CLOSURE_RE.search(cleaned))
+    return bool(CONFLICT_OR_CLOSURE_RE.search(cleaned)) or _direction_conflict_in_notes(notes)
 
 
 def is_pre_2023_stale(notes: str, excerpts: str = "") -> bool:
@@ -146,19 +200,17 @@ def is_pre_2023_stale(notes: str, excerpts: str = "") -> bool:
     the highest year in the clause.
     """
     notes_text = notes or ""
-    date_years = [int(y) for y in LATEST_DATE_YEAR_RE.findall(notes_text)]
-    if date_years:
-        return max(date_years) < CALL_FIRST_MIN_YEAR
-
+    # Old Facebook dates in notes must not make a current own website stale: keep
+    # every date/copyright year found and judge by the newest one (R6).
+    years = [int(y) for y in LATEST_DATE_YEAR_RE.findall(notes_text)]
     combined = f"{notes_text}\n{excerpts or ''}"
-    copyright_years: list[int] = []
     for match in _COPYRIGHT_AFTER_RE.finditer(combined):
-        copyright_years.extend(int(y) for y in _YEAR_RE.findall(match.group(0)))
+        years.extend(int(y) for y in _YEAR_RE.findall(match.group(0)))
     for year in _COPYRIGHT_BEFORE_RE.findall(combined):
-        copyright_years.append(int(year))
-    if copyright_years:
-        return max(copyright_years) < CALL_FIRST_MIN_YEAR
-    return False
+        years.append(int(year))
+    if not years:
+        return False
+    return max(years) < CALL_FIRST_MIN_YEAR
 
 
 def call_first_screen_flags(row: Mapping[str, str]) -> dict[str, str]:

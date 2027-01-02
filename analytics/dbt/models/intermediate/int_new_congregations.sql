@@ -16,7 +16,7 @@ select
     state,
     case when address_displayable then street_address end   as display_street_address,
     case when address_displayable then zip end              as display_zip,
-    case when website_verified then official_url end        as verified_website,
+    case when website_confirmed then official_url end       as verified_website,
     case when fb_page_linkable then facebook_page_url end   as facebook_page_url,
     case when phone_displayable then phone end              as display_phone,
     case when service_displayable then service_times end   as display_service_times,
@@ -34,3 +34,4 @@ select
     needs_geocode
 from {{ ref('int_candidate_readiness') }}
 where is_new_congregation
+  and candidate_id not in (select candidate_id from {{ ref('stg_reviewed_candidate_holds') }})

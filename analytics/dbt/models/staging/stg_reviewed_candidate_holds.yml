@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: stg_reviewed_candidate_holds
+    description: >
+      Reviewed candidate holds keyed by candidate_id; held candidates are excluded
+      from new-congregation inserts, labels and publication plans.
+    columns:
+      - name: candidate_id
+        data_tests:
+          - unique
+          - not_null

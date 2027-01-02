@@ -592,6 +592,44 @@ def test_rebuild_children_use_analytics_venv_python_under_launchd(tmp_path, monk
     assert all(cmd[0] == "/opt/churchmap/python" for cmd in commands if any(c.endswith("build_seeds.py") for c in cmd))
 
 
+def test_rebuild_refreshes_published_columns_before_dbt_and_survives_read_failure(tmp_path, monkeypatch):
+    """N1: production refresh runs before dbt; a failed read never stops the build."""
+    monkeypatch.setattr(ds, "ROOT", tmp_path)
+    venv = tmp_path / "analytics/.venv/bin/python"
+    venv.parent.mkdir(parents=True)
+    venv.write_text("#!/bin/sh\n")
+    exports = tmp_path / "analytics/exports"
+    exports.mkdir(parents=True)
+    scripts = tmp_path / "analytics/scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "probe_websites.py").write_text("")
+    (scripts / "refresh_published.py").write_text("")
+    commands = []
+    bad = type("P", (), dict(returncode=1))()
+    ok = type("P", (), dict(returncode=0))()
+
+    def run(cmd, **kw):
+        parts = [str(c) for c in cmd]
+        commands.append(parts)
+        return bad if any(c.endswith("refresh_published.py") for c in parts) else ok
+
+    monkeypatch.setattr(ds.subprocess, "run", run)
+    assert ds.rebuild() == ""
+    labels = []
+    for cmd in commands:
+        if any(c.endswith("refresh_published.py") for c in cmd):
+            labels.append("refresh")
+        elif any(c.endswith("build_seeds.py") for c in cmd):
+            labels.append("seeds")
+        elif any(c.endswith("probe_websites.py") for c in cmd):
+            labels.append("probe")
+        elif any(c.endswith("dbt") for c in cmd):
+            labels.append("dbt")
+        elif any(c.endswith("dedup_review.py") for c in cmd):
+            labels.append("dedup")
+    assert labels == ["seeds", "probe", "seeds", "refresh", "dbt", "dedup"]
+
+
 def test_a_receipt_fixed_after_a_build_without_binding_rebuilds_with_the_same_output(tmp_path, monkeypatch):
     # Review of 0b692bf: the output was replaced but the interrupted write left the old
     # receipt. The next build finds no binding (no pins) and marks the output built. A

@@ -415,3 +415,41 @@ def test_persistent_5xx_stops_after_max_attempts(monkeypatch):
     res = _fetch_result(busy, monkeypatch=monkeypatch)
     assert res["verdict"] == "fetch_failed" and res["http_status"] == 503
     assert len(calls) == rs.MAX_ATTEMPTS
+
+
+def test_subject_filter_rechecks_and_merges_only_those_rows(monkeypatch):
+    calls = []
+
+    async def fake_fetch(self, url):
+        calls.append(url)
+        return {"verdict": "fetched", "text": rs.page_text(
+            ("<p>Alpha Church 1 Oak St</p>" if "a.org" in url else "<p>Beta Church 2 Elm St</p>").encode(),
+            "text/html", url), "http_status": 200, "final_url": url}
+
+    monkeypatch.setattr(rs.Fetcher, "fetch", fake_fetch)
+    tmp = Path(__file__).parent / "_recheck_subset.csv"
+    out_dir = rs.OUT_DIR
+    try:
+        import csv
+        tmp.write_text("church_id,current_name,address_source_url,address_source_type,address_excerpt\n"
+                       "1,Alpha,https://a.org/,own_site,1 Oak St\n"
+                       "2,Beta,https://b.org/,own_site,2 Elm St\n", encoding="utf-8")
+        rs.OUT_DIR = tmp.parent / "_recheck_subset_out"
+        rs.OUT_DIR.mkdir()
+        dest = rs.OUT_DIR / "_recheck_subset.csv"
+        dest.write_text("row_key,name,group,source_type,source_url,final_url,http_status,verdict,"
+                        "segments_found,segments_total,match_mode,note,checked_at,fact_fingerprint,excerpt\n"
+                        "3,Other,address,own_site,https://c.org/,https://c.org/,200,verified,,,,,,,\n",
+                        encoding="utf-8")
+        import asyncio
+        asyncio.run(rs.run([tmp], subjects={"2"}, merge_existing=True))
+        assert calls == ["https://b.org/"]
+        rows = list(csv.DictReader(dest.open(encoding="utf-8")))
+        assert sorted(r["row_key"] for r in rows) == ["2", "3"]
+        hist = list(csv.DictReader((rs.OUT_DIR / "history" / "_recheck_subset.csv").open(encoding="utf-8")))
+        assert [r["row_key"] for r in hist] == ["2"]
+    finally:
+        tmp.unlink(missing_ok=True)
+        import shutil
+        shutil.rmtree(tmp.parent / "_recheck_subset_out", ignore_errors=True)
+        rs.OUT_DIR = out_dir

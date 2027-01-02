@@ -49,6 +49,9 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
         "  *intake_counts.py*status*)\n"
         "    printf 'packages=0\\ningested=0\\nopen=0\\n'\n"
         "    exit 0 ;;\n"
+        "  *intake_counts.py*readiness-lists*)\n"
+        '    if [[ -n ${READINESS_LISTS_COUNTS:-} ]]; then printf "%b" "$READINESS_LISTS_COUNTS"; fi\n'
+        "    exit 0 ;;\n"
         "  *build_seeds.py*--check-seed-columns*)\n"
         '    if [[ ${STALE_SEED_COLUMNS:-0} == 1 ]]; then exit 1; fi\n'
         "    exit 0 ;;\n"
@@ -187,6 +190,28 @@ def test_cycle_generates_missing_gitignored_seeds_before_dbt(tmp_path):
     assert order == ["BUILD_SEEDS", "DBT_BUILD"]
     assert (repo / "analytics" / "dbt" / "seeds" / "muse_manifest.csv").is_file()
     assert (repo / "analytics" / "dbt" / "seeds" / "dedup_candidates.csv").is_file()
+
+
+def test_cycle_builds_after_refresh_failure_and_says_so_in_status(tmp_path):
+    repo, pgbin, order_log = _stage_repo(tmp_path, seeds=True, check_seeds=True)
+    fake_py = repo / "analytics" / ".venv" / "bin" / "python"
+    body = fake_py.read_text(encoding="utf-8")
+    hook = (
+        "  *refresh_published.py*)\n"
+        '    echo "REFRESH_PUBLISHED" >> "$ORDER_LOG"\n'
+        "    export REFRESH_FAILED=1\n"
+        "    exit 1 ;;\n"
+    )
+    fake_py.write_text(body.replace("  *build_seeds.py*)\n", hook + "  *build_seeds.py*)\n"), encoding="utf-8")
+    proc = _run_cycle(tmp_path, repo, pgbin)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    order = order_log.read_text(encoding="utf-8").splitlines()
+    assert order == ["BUILD_SEEDS --check-inputs", "REFRESH_PUBLISHED", "DBT_BUILD"]
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "production published refresh failed; building without readiness changes" in log
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[1] == "ok"
+    assert "readiness-refresh-failed" in summary
 
 
 def test_cycle_rebuilds_seeds_when_seed_columns_are_stale_before_dbt(tmp_path):
@@ -361,3 +386,16 @@ def test_intake_counts_web_queue_counts_only_open_web_packages(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "web_packages=2" in proc.stdout
     assert "web_queued=1" in proc.stdout and "web_started=1" in proc.stdout
+
+
+def test_cycle_logs_readiness_list_and_warning_counts_in_status(tmp_path):
+    repo, pgbin, _ = _stage_repo(tmp_path, seeds=True)
+    proc = _run_cycle(tmp_path, repo, pgbin, env_extra={
+        "READINESS_LISTS_COUNTS": "recheck=7\nexpired=3\nmart_pin_check_needed=66\nwarn_readiness_label_drift=123\n",
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "readiness: expired=3 recheck=7 mart_pin_check_needed=66 warn_readiness_label_drift=123" in log
+    assert "done: pulled=0 ingested=0 open=0 approved=0 written=0 publish-secret-missing;web-queue-0-low;expired=3;recheck=7;mart_pin_check_needed=66;warn_readiness_label_drift=123" in log
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[-1] == "publish-secret-missing;web-queue-0-low;expired=3;recheck=7;mart_pin_check_needed=66;warn_readiness_label_drift=123"

@@ -264,3 +264,13 @@ def test_verified_at_uses_only_the_check_dates_of_written_facts():
     assert publisher._verified_at(row, {"facebook_url"}) == "2026-09-01T00:00:00Z"
     assert publisher._verified_at(row, {"website"}) == "2026-12-01T00:00:00Z"
     assert publisher._verified_at(row, {"readiness_status"}) == "2026-12-01T00:00:00Z"
+
+
+def test_held_address_row_still_clears_readiness():
+    current = {"address": "1 Old St", "city": "Old Town", "state": "CA",
+               "readiness_status": "visit_ready"}
+    desired = {"address": "2 New St", "city": None, "state": "CA",
+               "readiness_status": None}
+    assert plan_fields(current, desired, CHURCH_FIELDS, clear_readiness=True) == [
+        ("readiness_status", "clear", "visit_ready", None)
+    ]

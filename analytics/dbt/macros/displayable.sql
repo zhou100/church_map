@@ -9,8 +9,35 @@
 #}
 
 {% macro url_host(url) -%}
-lower(substring(regexp_replace(regexp_replace(trim(coalesce({{ url }}, '')),
-  '^[a-zA-Z][a-zA-Z0-9+.-]*://', ''), '^www[.]', '') from '^([^/?#:]+)'))
+coalesce(lower(substring(regexp_replace(regexp_replace(trim(coalesce({{ url }}, '')),
+  '^[a-zA-Z][a-zA-Z0-9+.-]*://', ''), '^www[.]', '') from '^([^/?#:]+)')), '')
+{%- endmacro %}
+
+{% macro url_key(url) -%}
+coalesce(regexp_replace(regexp_replace(regexp_replace(regexp_replace(lower(trim(coalesce({{ url }}, ''))),
+  '^[a-zA-Z][a-zA-Z0-9+.-]*://', ''), '^www[.]', ''), '[?#].*$', ''), '/+$', ''), '')
+{%- endmacro %}
+
+{% macro shared_url_host(url) -%}
+(
+  {{ url_host(url) }} ~ '(^|[.])(sites[.]google[.]com|facebook[.]com|fb[.]com|wixsite[.]com|weebly[.]com|wordpress[.]com|squarespace[.]com|blogspot[.]com|blogger[.]com|tumblr[.]com|jimdofree[.]com|jimdo[.]com|strikingly[.]com|webflow[.]io|github[.]io|netlify[.]app|vercel[.]app|godaddysites[.]com|sharepoint[.]com|notion[.]site|carrd[.]co|linktr[.]ee|pccweb[.]ca|local[.]churchofjesuschrist[.]org|churchofjesuschrist[.]org|lds[.]org)$'
+)
+{%- endmacro %}
+
+{#
+  R4 same-host label support: a checked fact on the official host shows the site
+  worked. Shared platforms and denomination hosts never pass on host alone; the
+  normalised host and path must match. Label support alone never publishes a
+  website (B2): website_confirmed keeps the earlier URL-evidence/live rule.
+#}
+{% macro same_host_fact(verified, source_url, official_url) -%}
+(
+  coalesce({{ verified }}, false)
+  and {{ url_host(official_url) }} <> ''
+  and {{ url_host(official_url) }} = {{ url_host(source_url) }}
+  and (not {{ shared_url_host(official_url) }}
+       or {{ url_key(official_url) }} = {{ url_key(source_url) }})
+)
 {%- endmacro %}
 
 {% macro church_host_allowed(url) -%}

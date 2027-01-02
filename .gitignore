@@ -75,6 +75,7 @@ analytics/dbt/seeds/muse_results.csv
 analytics/dbt/seeds/muse_candidates.csv
 analytics/dbt/seeds/quality_reviews.csv
 analytics/dbt/seeds/source_checks.csv
+analytics/dbt/seeds/check_history.csv
 analytics/dbt/seeds/geocodes.csv
 # Generated from repo inputs/store seeds by build_seeds.py; rebuilt locally and
 # never committed by the intake.

@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: stg_us_city_states
+    description: >
+      Public US city/place -> compatible USPS state-code reference used by the
+      planned-address city/ZIP audit. No church or private research data.
+    columns:
+      - name: city_key
+        data_tests:
+          - unique
+          - not_null

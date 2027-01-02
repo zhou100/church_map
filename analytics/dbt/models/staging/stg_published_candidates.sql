@@ -8,6 +8,7 @@ select
     nullif(btrim(address), '')                               as published_street,
     nullif(btrim(city), '')                                  as city,
     nullif(btrim(state), '')                                 as state,
+    nullif(btrim(zip_code), '')                              as zip_code,
     latitude,
     longitude,
     coalesce(

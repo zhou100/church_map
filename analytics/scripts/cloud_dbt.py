@@ -26,7 +26,7 @@ from backend.public_numbers import InvalidPublicNumbers, coverage_from_env
 from backend.scrapers_v2.r2 import R2Client
 
 PROJECT = Path(__file__).resolve().parents[1] / 'dbt'
-PRIVATE_SEEDS = frozenset({'muse_results.csv', 'muse_candidates.csv',
+PRIVATE_SEEDS = frozenset({'muse_results.csv', 'muse_candidates.csv', 'check_history.csv',
                            'quality_reviews.csv', 'source_checks.csv', 'geocodes.csv'})
 STAGES = frozenset({
     'setup', 'arguments', 'private_dir', 'private_store', 'r2_client', 'job',
@@ -104,9 +104,10 @@ def install(url, captured):
             for row in captured.rows:
                 cp.write_row(row)
         con.execute('CREATE TABLE raw.snapshot_meta (snapshot_source text, '
-                    'snapshot_taken_at timestamptz, loaded_at timestamptz)')
-        con.execute('INSERT INTO raw.snapshot_meta VALUES (%s,%s,now())',
-                    (snapshot.VIEW, captured.taken_at))
+                    'snapshot_taken_at timestamptz, loaded_at timestamptz, '
+                    'readiness_source_available boolean)')
+        con.execute('INSERT INTO raw.snapshot_meta VALUES (%s,%s,now(),%s)',
+                    (snapshot.VIEW, captured.taken_at, captured.readiness_dates_available))
 
 
 def run_build(url, directory, as_of_date, visit_ready_coverage=None, enable_call_first=None):

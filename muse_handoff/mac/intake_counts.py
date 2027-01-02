@@ -9,6 +9,7 @@ credentials. This helper emits only integer/status counts consumed by
     intake_counts.py web-queue <muse_handoff/outbox/status.csv>
     intake_counts.py sections <publish-run-dir>
     intake_counts.py verify-approval <publish-run-dir>
+    intake_counts.py readiness-lists
 
 ``sections`` deliberately re-implements the gate's A/B/E/C/D classification
 instead of importing it: it is the independent count the cycle compares with
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -32,6 +34,8 @@ allow_dataless_materialization()
 OPEN_STATES = ("queued", "started", "needs_fix")
 ALL_STATES = OPEN_STATES + ("delivered", "pending_build", "build_failed", "ingested", "withdrawn")
 READINESS_AUTO_LIMIT = 200
+READINESS_BUCKETS = ("R_upgrade", "R_remove", "R_downgrade")
+POSITIVE_CLEAR_REASONS = frozenset({"closed", "out_of_scope", "not_a_congregation", "duplicate"})
 
 
 def _rows(path: Path) -> list[dict]:
@@ -108,13 +112,44 @@ def _section(row: dict, run_reasons: set[str]) -> str:
     return "full_review"
 
 
+def _readiness_bucket(row: dict) -> str:
+    """upgrade / remove / downgrade for one section-R readiness row.
+
+    Inserts are section A rows, never an existing-church upgrade bucket.
+    """
+    if row.get("kind") == "insert":
+        return "insert"
+    evidence = row.get("evidence") or {}
+    for change in row.get("changes") or []:
+        if not change or change[0] != "readiness_status" or len(change) != 4:
+            continue
+        _, action, old, new = change
+        old_blank = old is None or (isinstance(old, str) and not old.strip())
+        new_blank = new is None or (isinstance(new, str) and not new.strip())
+        if action == "fill" and old_blank and not new_blank:
+            return "R_upgrade"
+        if action == "replace" and old == "call_first" and new == "visit_ready":
+            return "R_upgrade"
+        if action == "clear" and not old_blank and new_blank:
+            reason = evidence.get("readiness_clear_reason") or row.get("readiness_clear_reason")
+            if reason in POSITIVE_CLEAR_REASONS:
+                return "R_remove"
+            return "R_downgrade"
+        return "R_downgrade"
+    return "R_downgrade"
+
+
 def _counts(run_dir: Path) -> dict[str, int]:
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     rows = json.loads((run_dir / "rows.json").read_text(encoding="utf-8"))
     run_reasons = set(run.get("run_reasons") or [])
     counts = {key: 0 for key in ("A", "B", "C", "D", "E", "R", "full_review")}
+    counts.update({key: 0 for key in READINESS_BUCKETS})
     for row in rows.get("rows") or []:
-        counts[_section(row, run_reasons)] += 1
+        section = _section(row, run_reasons)
+        counts[section] += 1
+        if section == "R":
+            counts[_readiness_bucket(row)] += 1
     counts["rows"] = len(rows.get("rows") or [])
     counts["run_blocked"] = int(bool(run_reasons))
     return counts
@@ -122,7 +157,8 @@ def _counts(run_dir: Path) -> dict[str, int]:
 
 def sections(run_dir: Path) -> int:
     counts = _counts(run_dir)
-    for key in ("A", "B", "E", "C", "D", "R", "full_review", "rows", "run_blocked"):
+    for key in ("A", "B", "E", "C", "D", "R", "R_upgrade", "R_remove", "R_downgrade",
+                "full_review", "rows", "run_blocked"):
         print(f"{key}={counts[key]}")
     return 0
 
@@ -130,13 +166,16 @@ def sections(run_dir: Path) -> int:
 def verify_approval(run_dir: Path) -> int:
     """Exit 0 only if the recorded approval matches the expected routine set.
 
-    Includes section R alongside A, B, E when 0 < R <= 200; larger status-only
-    runs (such as the initial bulk fill) wait for explicit approval.
+    Includes section R alongside A, B, E when each of its three readiness
+    buckets (upgrades, positive removals, ordinary downgrades/clears) is at
+    most 200; a larger bucket waits for explicit approval.
     """
     expected = _counts(run_dir)
     approval = json.loads((run_dir / "approval.json").read_text(encoding="utf-8"))
     got = approval.get("counts") or {}
-    want_r = 0 < expected["R"] <= READINESS_AUTO_LIMIT
+    want_r = (expected["R"] > 0
+              and sum(expected[key] for key in READINESS_BUCKETS) == expected["R"]
+              and all(expected[key] <= READINESS_AUTO_LIMIT for key in READINESS_BUCKETS))
     expected_sections = ("A", "B", "E", "R") if want_r else ("A", "B", "E")
     problems = []
     for key in expected_sections:
@@ -156,6 +195,37 @@ def verify_approval(run_dir: Path) -> int:
     return 1 if problems else 0
 
 
+def readiness_lists() -> int:
+    """Counts for the intake status line (B3 + R8 drift visibility).
+
+    Reads only analytics views; emits no subjects/URLs. The cycle redirects
+    stderr to its private log, so a missing analytics connection prints nothing.
+    """
+    url = os.environ.get("ANALYTICS_DATABASE_URL", "").strip()
+    if not url:
+        return 0
+    try:
+        import psycopg
+        with psycopg.connect(url) as con:
+            row = con.execute(
+                "select "
+                "(select count(*) from analytics.mart_readiness_recheck) as recheck, "
+                "(select count(*) from analytics.mart_readiness_expired) as expired, "
+                "(select count(*) from analytics.mart_pin_check_needed) as pin_check, "
+                "(select count(*) from analytics.warn_readiness_label_drift) as drift"
+            ).fetchone()
+    except Exception:
+        return 0
+    if not row:
+        return 0
+    recheck, expired, pin_check, drift = (int(value or 0) for value in row)
+    print(f"recheck={recheck}")
+    print(f"expired={expired}")
+    print(f"mart_pin_check_needed={pin_check}")
+    print(f"warn_readiness_label_drift={drift}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -171,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("verify-approval")
     p.add_argument("run_dir", type=Path)
     p.set_defaults(fn=lambda a: verify_approval(a.run_dir))
+    p = sub.add_parser("readiness-lists")
+    p.set_defaults(fn=lambda a: readiness_lists())
     args = ap.parse_args(argv)
     return args.fn(args)
 

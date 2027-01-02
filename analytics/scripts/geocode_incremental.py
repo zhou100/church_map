@@ -59,10 +59,31 @@ LEDGER_COLS = ["geo_id", *ADDRESS, *FIELDS[1:], "source", "retry_count"]
 DEFAULT_URL = "postgresql://analytics@localhost:5433/churchmap_analytics"
 # docs/plans/geocode_and_publish_plan.md, appendix: every verified address that needs a pin.
 INPUT_SQL = """
-  select 'candidate:'||candidate_id as geo_id, candidate_name as name, display_street_address as street,
-         city, state, display_zip as zip, null::float8 as current_lat, null::float8 as current_lon,
-         'new_congregation' as reason, profile_ready
-    from analytics.mart_new_congregations where address_displayable
+  select 'candidate:'||n.candidate_id as geo_id, n.candidate_name as name, n.display_street_address as street,
+         n.city, n.state, n.display_zip as zip, null::float8 as current_lat, null::float8 as current_lon,
+         'new_congregation' as reason, n.profile_ready
+    from analytics.mart_new_congregations n
+   where n.address_displayable
+     and not exists (
+         select 1 from analytics.stg_published_candidates p
+          where p.candidate_id = n.candidate_id
+     )
+  union all
+  -- A published row is geocoded from its published address, not from a changed
+  -- research address: the pin must match the address on the site. If the
+  -- published street is blank, fall back to the research address only when it
+  -- is displayable. This branch is deliberately independent of
+  -- mart_new_congregations so a published candidate there never loses its pin.
+  select 'candidate:'||p.candidate_id, coalesce(nullif(btrim(p.published_name), ''), n.candidate_name),
+         coalesce(nullif(btrim(p.published_street), ''), n.display_street_address),
+         coalesce(nullif(btrim(p.city), ''), n.city),
+         coalesce(nullif(btrim(p.state), ''), n.state),
+         coalesce(nullif(btrim(p.zip_code), ''), n.display_zip),
+         p.latitude, p.longitude, 'published_candidate' as reason, true
+    from analytics.stg_published_candidates p
+    left join analytics.mart_new_congregations n using (candidate_id)
+   where (p.published_street is not null and btrim(p.published_street) <> '')
+      or (n.candidate_id is not null and n.address_displayable)
   union all
   select 'church:'||d.church_id, d.display_name, d.display_street_address, d.city, d.state,
          d.display_zip, d.latitude, d.longitude,
@@ -487,8 +508,25 @@ def main() -> int:
         # longer show in the ledger: forget their reviews and let review_directions redo them.
         forget_reviews(raw_path.name)
     known = {key(r): r for r in ledger}
+    index_by_key = {key(r): i for i, r in enumerate(ledger)}
+
+    def upsert(entry: dict) -> None:
+        k = key(entry)
+        if k in index_by_key:
+            ledger[index_by_key[k]] = entry
+        else:
+            index_by_key[k] = len(ledger)
+            ledger.append(entry)
+        known[k] = entry
+
+    # A row without a city cannot be placed reliably; set that row aside alone
+    # with a row-level failure instead of submitting it or failing its batch.
+    set_aside = [row for row in rows if not str(row.get("city") or "").strip()]
+    set_aside_ids = {row["geo_id"] for row in set_aside}
     pending = []
     for row in rows:
+        if row["geo_id"] in set_aside_ids:
+            continue
         entry = known.get(key(row))
         if entry is None or retryable(entry):
             pending.append(row)
@@ -508,20 +546,35 @@ def main() -> int:
     failed_batch_ids = set()
     failed_batches = 0
     failed_rows = 0
+    if set_aside:
+        changed = False
+        for row in set_aside:
+            previous = known.get(key(row))
+            if previous and previous.get("status") == "ok":
+                continue
+            # Record a missing-city failure once. Later runs reuse the same
+            # set-aside entry instead of writing/counting/listing it as new again.
+            if (previous and previous.get("status") == "failed"
+                    and previous.get("source") == "missing_city"):
+                continue
+            entry = row_failure_entry(row, "missing_city",
+                                      "Missing city; set aside without Census submission",
+                                      MAX_BATCH_RETRIES)
+            entry["source"] = "missing_city"
+            upsert(entry)
+            new_ids.add(row["geo_id"])
+            failed_rows += 1
+            changed = True
+        if changed and (args.fetch or not LEDGER.exists()):
+            try:
+                write_ledger(ledger)
+            except OSError as exc:
+                print(f"geocode: failed to persist ledger {LEDGER} after missing-city set-aside: {exc}", file=sys.stderr)
+                return 1
     retry_rows = sum(1 for row in pending if key(row) in known)
     if pending:
         HISTORY.mkdir(exist_ok=True)
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        index_by_key = {key(r): i for i, r in enumerate(ledger)}
-
-        def upsert(entry: dict) -> None:
-            k = key(entry)
-            if k in index_by_key:
-                ledger[index_by_key[k]] = entry
-            else:
-                index_by_key[k] = len(ledger)
-                ledger.append(entry)
-            known[k] = entry
 
         recovered, remaining = _recover_archived_responses(pending, digest, known)
         if recovered:

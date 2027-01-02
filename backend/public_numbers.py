@@ -68,6 +68,23 @@ def _counts(row: dict, fields: tuple[str, ...]) -> None:
             _fail("invalid_count")
 
 
+def _funnel_nesting(row: dict) -> None:
+    """Bounds the public funnel still guarantees.
+
+    Published visit_ready/call_first labels include bounded keeps and labels on
+    rows whose clear is still held, so a label may sit on an out-of-scope or
+    hidden row and exceed in_scope. The analytics writer reports that excess as
+    a warning with a count. Only real nonsense fails here: negative counts, an
+    in_scope larger than records, or any sub-count larger than all records.
+    """
+    records, in_scope = row["records"], row["in_scope"]
+    if in_scope > records:
+        _fail("invalid_funnel_nesting")
+    for field in ("verified_active", "verified_address", "coords_ok", "visit_ready", "call_first"):
+        if field in row and row[field] > records:
+            _fail("invalid_funnel_nesting")
+
+
 def _timestamp(value: Any) -> None:
     if not isinstance(value, str):
         _fail("invalid_time")
@@ -114,6 +131,7 @@ def validate(record: Any) -> dict:
         for opt in OPTIONAL_FUNNEL_FIELDS:
             if opt in row:
                 _counts(row, (opt,))
+        _funnel_nesting(row)
     if "national" not in scopes:
         _fail("missing_national")
 
@@ -137,6 +155,7 @@ def validate(record: Any) -> dict:
         for opt in OPTIONAL_FUNNEL_FIELDS:
             if opt in row:
                 _counts(row, (opt,))
+        _funnel_nesting(row)
 
     languages = record["languages"]
     if not isinstance(languages, list):

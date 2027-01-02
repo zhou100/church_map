@@ -20,7 +20,12 @@ with r as materialized (
         muse_status,
         scope_status,
         address_source_type,
+        has_street_text,
         address_displayable,
+        coalesce(effective_street_present, false) as effective_street_present,
+        coalesce(planned_street_changed, false) as planned_street_changed,
+        coalesce(planned_geocode_usable, false) as planned_geocode_usable,
+        planned_geocode_distance_m,
         address_is_worship_location,
         service_source_type,
         service_displayable,
@@ -28,6 +33,7 @@ with r as materialized (
         phone_displayable,
         phone_source_type,
         coords_ok,
+        identity_conflict,
         pin_check,
         proposed_pin_usable,
         proposed_pin_moves_m
@@ -54,22 +60,36 @@ eligible as (
         r.in_visit_ready_coverage
             and r.is_in_scope
             and not r.visit_ready
-            and not r.verified_active
-            and coalesce(r.muse_status, '') = 'unresolved'
-            and r.address_source_type = 'own_site'
+            -- R6: a church marked active may be call_first as long as it is not
+            -- visit ready and not closed; unresolved is the other eligible state.
+            and coalesce(r.muse_status, '') in ('unresolved', 'active')
+            and coalesce(r.address_source_type, '') in ('own_site', 'denomination')
+            and coalesce(r.effective_street_present, false)
             and r.address_displayable
             and coalesce(r.address_is_worship_location, '') = 'yes'
-            and r.service_source_type = 'own_site'
+            and coalesce(r.service_source_type, '') in ('own_site', 'denomination')
             and r.service_displayable
             and (
                 r.website_verified
-                or (r.phone_displayable and r.phone_source_type = 'own_site')
+                or (r.phone_displayable
+                    and coalesce(r.phone_source_type, '') in ('own_site', 'denomination'))
             )
             and r.coords_ok
-            -- Follow int_location_readiness: a usable Census pin supersedes
-            -- pin_check='off', and any pin move > 1,000 m stays excluded.
-            and (coalesce(r.pin_check, 'unknown') <> 'off' or coalesce(r.proposed_pin_usable, false))
-            and coalesce(r.proposed_pin_moves_m, 0) <= 1000
+            and not coalesce(r.identity_conflict, false)
+            -- S3: call first needs the pin within 1 km of the address that will
+            -- be published. When a plan changes the street/city/ZIP, the distance
+            -- uses the new address's usable Census pin; without one there is no
+            -- new label. Otherwise keep the old pin_check/Census-pin rule.
+            and (
+                case when coalesce(r.planned_street_changed, false) then
+                    coalesce(r.planned_geocode_usable, false)
+                    and coalesce(r.planned_geocode_distance_m, 999999) <= 1000
+                else
+                    (coalesce(r.pin_check, 'unknown') <> 'off'
+                     or coalesce(r.proposed_pin_usable, false))
+                    and coalesce(r.proposed_pin_moves_m, 0) <= 1000
+                end
+            )
             and m.church_id is not null
             and h.church_id is null
                                                                       as call_first_eligible,

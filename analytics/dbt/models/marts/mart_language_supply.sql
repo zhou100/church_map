@@ -4,10 +4,11 @@
 with directory as (
     select r.church_id::text as subject_id, 'directory' as origin, coalesce(m.city, c.city) as city,
            m.service_languages, r.verified_active as active, r.service_displayable, r.kids_displayable,
-           r.visit_ready as ready
+           coalesce(rs.readiness_status = 'visit_ready', false) as ready
     from {{ ref('int_location_readiness') }} r
     join {{ ref('stg_muse_results') }} m using (church_id)
     join {{ ref('stg_churches') }} c using (church_id)
+    left join {{ ref('stg_readiness_status') }} rs using (church_id)
     where r.is_in_scope and m.service_languages is not null
 ),
 new_congregations as (
@@ -15,9 +16,11 @@ new_congregations as (
     -- ready counts only published new congregations that meet the same
     -- visit_ready rules as directory churches (never unpublished candidates).
     select c.candidate_id, 'new_congregation', c.city, c.service_languages, c.verified_active,
-           c.service_displayable, c.kids_displayable, coalesce(p.visit_ready, false) as ready
+           c.service_displayable, c.kids_displayable,
+           coalesce(rs.readiness_status = 'visit_ready', false) as ready
     from {{ ref('int_candidate_readiness') }} c
     left join {{ ref('int_published_candidate_readiness') }} p using (candidate_id)
+    left join {{ ref('stg_readiness_status') }} rs on rs.church_id = p.church_id
     where c.is_new_congregation and c.service_languages is not null
       and not exists (
           select 1
@@ -39,7 +42,7 @@ select
     count(*) filter (where service_displayable)      as with_shown_service_times,
     count(*) filter (where kids_displayable)         as with_shown_kids_program,
     count(*) filter (where ready)                    as ready,
-    -- ready = visit_ready for both directory churches and published new congregations.
+    -- ready follows the published site label for both directory and published new congregations.
     '{{ var("visit_ready_coverage") }}'::text        as visit_ready_coverage
 from exploded
 where language <> ''

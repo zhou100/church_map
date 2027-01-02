@@ -20,10 +20,20 @@ m as (
     from {{ ref('stg_muse_results') }}
 ),
 r as (
-    select church_id, pin_check from {{ ref('int_location_readiness') }}
+    select church_id, pin_check, visit_ready from {{ ref('int_location_readiness') }}
 ),
 cf as (
     select church_id, readiness_status from {{ ref('int_call_first_readiness') }}
+),
+keep as (
+    select church_id, keep_visit_ready
+    from {{ ref('int_readiness_grace') }}
+    where subject_type = 'church'
+),
+cf_keep as (
+    select church_id, keep_call_first
+    from {{ ref('int_call_first_grace') }}
+    where subject_type = 'church'
 ),
 holds as (
     select church_id from {{ ref('stg_reviewed_holds') }}
@@ -33,7 +43,14 @@ facts as (
         d.church_id,
         nullif(d.scope_status, 'in_scope')                                  as scope_status,
         d.display_tradition,
-        cf.readiness_status,
+        case
+            when d.scope_status in ('in_scope', 'in_scope_labeled')
+                 and (coalesce(r.visit_ready, false) or coalesce(k.keep_visit_ready, false))
+            then 'visit_ready'
+            when d.scope_status in ('in_scope', 'in_scope_labeled')
+                 and (cf.readiness_status = 'call_first' or coalesce(ck.keep_call_first, false))
+            then 'call_first'
+        end as readiness_status,
         d.scope_status in ('in_scope', 'in_scope_labeled')                  as in_scope,
         d.display_street_address                                            as address,
         d.display_city                                                      as city,
@@ -53,7 +70,7 @@ facts as (
         case when d.kids_displayable then m.kids_source_type end            as kids_source_type,
         d.verified_website                                                  as website,
         m.url_evidence,
-        d.website_verified,
+        d.website_confirmed                                             as website_verified,
         d.directory_city,
         d.muse_city,
         d.match_confidence,
@@ -84,6 +101,8 @@ facts as (
     left join m using (church_id)
     left join r using (church_id)
     left join cf using (church_id)
+    left join keep k using (church_id)
+    left join cf_keep ck using (church_id)
 )
 select
     church_id, scope_status, display_tradition,

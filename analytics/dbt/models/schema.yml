@@ -285,14 +285,11 @@ models:
   - name: mart_publish_new
     description: >
       Map-ready new congregations scripts/publish_verified.py inserts (source = 'muse',
-      external_id = candidate_id) or updates on a re-run.
+      external_id = candidate_id) or updates on a re-run; label-only rows preserve
+      an existing published congregation's readiness without rewriting facts.
     columns:
       - name: external_id
         tests: [unique, not_null]
-      - name: latitude
-        tests: [not_null]
-      - name: address
-        tests: [not_null]
 
   - name: mart_published_candidates
     description: >

@@ -63,16 +63,17 @@ eligible as (
             and coalesce(ds.scope_status, 'in_scope') in ('in_scope', 'in_scope_labeled')
             and not c.profile_ready
             and not c.map_ready
-            and not c.verified_active
-            and coalesce(c.muse_status, '') = 'unresolved'
-            and c.address_source_type = 'own_site'
+            -- R6: active may be call_first when it is not visit ready/closed.
+            and coalesce(c.muse_status, '') in ('unresolved', 'active')
+            and coalesce(c.address_source_type, '') in ('own_site', 'denomination')
             and c.address_displayable
             and coalesce(c.address_is_worship_location, '') = 'yes'
-            and c.service_source_type = 'own_site'
+            and coalesce(c.service_source_type, '') in ('own_site', 'denomination')
             and c.service_displayable
             and (
                 c.website_verified
-                or (c.phone_displayable and c.phone_source_type = 'own_site')
+                or (c.phone_displayable
+                    and coalesce(c.phone_source_type, '') in ('own_site', 'denomination'))
             )
             and m.candidate_id is not null
             -- For a new congregation already published from Muse, compare
@@ -82,6 +83,8 @@ eligible as (
                 pub.candidate_id is null
                 or (
                     pub.coords_ok
+                    and c.latitude is not null and c.longitude is not null
+                    and pub.latitude is not null and pub.longitude is not null
                     and coalesce(
                         6371000.0 * 2.0 * asin(least(1.0, sqrt(
                             power(sin(radians(c.latitude - pub.latitude) / 2.0), 2) +

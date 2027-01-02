@@ -29,6 +29,17 @@ joined as (
         'muse'::text                                                 as source,
         p.published_street                                           as street_text,
         coalesce(p.published_street ~ '^\s*[0-9]', false)            as has_house_number,
+        nullif(btrim(p.published_street), '') is not null             as published_street_present,
+        (
+            nullif(btrim(p.published_street), '') is not null
+            and (
+                coalesce(p.published_street ~ '^\s*[0-9]', false)
+                or coalesce(c.pin_usable, false)
+            )
+        )                                                             as published_address_ok,
+        coalesce(c.pin_usable, false)                                 as pin_usable,
+        coalesce(c.call_first_live_verified, false)                   as call_first_live_verified,
+        c.call_first_live_checked_at                                  as call_first_live_checked_at,
         coalesce(p.city, n.city)                                     as city,
         coalesce(p.state, n.state)                                   as state,
         p.coords_ok,
@@ -83,10 +94,16 @@ select
     map_ready,
     in_visit_ready_coverage,
     proposed_pin_moves_m,
+    published_street_present,
+    published_address_ok,
+    pin_usable,
+    call_first_live_verified,
+    call_first_live_checked_at,
     '{{ var("visit_ready_coverage") }}'::text                        as visit_ready_coverage,
     in_visit_ready_coverage
         and is_in_scope
         and map_ready
         and coords_ok
+        and published_address_ok
         and coalesce(proposed_pin_moves_m, 0) <= 1000                as visit_ready
 from joined
