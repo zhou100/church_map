@@ -1,10 +1,11 @@
 -- Grain: one existing call_first label (directory church or published new
--- congregation), R6/R2/R5 bounded keep. The live check runs before removal; a
--- label with no fresh verified live receipt, a blank non-office worship answer,
--- an other-source address (R5), or a published new candidate still awaiting a
--- geocode (R2) stays at most 60 days. Hard removals (closed, duplicate/out of
--- scope/pending, office address, pin > 1 km, held, missing published street,
--- wrong identity) never keep.
+-- congregation), R6/R2/R5 keep. The live check runs before removal; a label
+-- with no fresh verified live receipt, a blank non-office worship answer, an
+-- other-source address (R5), or a published new candidate still awaiting a
+-- geocode (R2) keeps its label. Day 60 marks expiry: the label stays and joins
+-- mart_readiness_expired ("expired, needs recheck"), never clearing for age;
+-- hard removals (closed, duplicate/out of scope/pending, office address,
+-- pin > 1 km, held, missing published street, wrong identity) still clear.
 with asof as (
 select '{{ var("as_of_date") }}'::date as as_of_date
 ),
@@ -130,16 +131,13 @@ call_first_reason,
 label_last_verified_at as call_first_keep_started_at,
 (
 call_first_reason is not null and label_last_verified_at is not null
-and (label_last_verified_at::date + 60) >= (select as_of_date from asof)
 ) as keep_call_first,
 case
 when call_first_reason is not null and label_last_verified_at is not null
-and (label_last_verified_at::date + 60) >= (select as_of_date from asof)
 then call_first_reason
 end as call_first_keep_reason,
 case
 when call_first_reason is not null and label_last_verified_at is not null
-and (label_last_verified_at::date + 60) >= (select as_of_date from asof)
 then (label_last_verified_at::date + 60)::date
 end as call_first_grace_until,
 (call_first_reason is not null and label_last_verified_at is null) as call_first_held_for_review

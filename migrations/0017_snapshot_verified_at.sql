@@ -14,7 +14,9 @@ ALTER TABLE public.churches
     ADD COLUMN IF NOT EXISTS readiness_verified_at timestamptz;
 
 -- Existing labels: capture the verified date as it is when this policy first
--- sees it. The trigger below keeps it for labels created or changed later.
+-- sees it. The trigger below anchors a label's first verified date at the first
+-- label; a later label change (visit_ready -> call_first) inherits that stored
+-- date instead of resetting the 60-day readiness clock.
 UPDATE public.churches
    SET readiness_verified_at = verified_at
  WHERE readiness_status IS NOT NULL
@@ -24,6 +26,7 @@ UPDATE public.churches
 CREATE OR REPLACE FUNCTION public.church_readiness_verified_at()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = pg_catalog, public
 AS $$
 BEGIN
     IF NEW.readiness_status IS NOT NULL THEN
@@ -41,14 +44,6 @@ DROP TRIGGER IF EXISTS churches_readiness_verified_at ON public.churches;
 CREATE TRIGGER churches_readiness_verified_at
 BEFORE INSERT OR UPDATE ON public.churches
 FOR EACH ROW EXECUTE FUNCTION public.church_readiness_verified_at();
-
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'churchmap_publisher') THEN
-        GRANT UPDATE (readiness_verified_at) ON public.churches TO churchmap_publisher;
-    END IF;
-END
-$$;
 
 CREATE INDEX IF NOT EXISTS publish_log_readiness_church_idx
     ON public.publish_log (church_id, field, new_value, published_at DESC)

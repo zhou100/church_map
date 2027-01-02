@@ -1,6 +1,8 @@
--- R8: directory labels with pin_check='off' and no usable Census pin stay at
--- most 60 days and are listed here for a pin check (unless R7 removes them).
--- View only: the owner's pin-check queue can query this model.
+-- R8: directory labels with pin_check='off' and no usable Census pin are listed
+-- here for a pin check. B3: the 60-day expiry no longer clears the label; rows
+-- stay listed (and in mart_readiness_expired) until a check passes or an R7
+-- removal reason is confirmed. View only: the owner's pin-check queue can
+-- query this model.
 select
     subject_type,
     subject_id,

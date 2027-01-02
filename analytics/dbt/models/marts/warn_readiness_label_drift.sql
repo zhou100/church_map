@@ -1,7 +1,8 @@
 {{ config(materialized='view') }}
 -- Warning report, not a dbt test: one row per published label in the publish
--- marts that differs from what the rules alone want. Bounded keeps are expected
--- here until their 60-day end arrives. Kept as a view so the count is visible
+-- marts that differs from what the rules alone want. Keeps (including B3
+-- expired labels that stay until recheck) are expected here. Kept as a view so
+-- the count is visible
 -- (select count(*) from analytics.warn_readiness_label_drift) without turning a
 -- warning into a dbt `warn` result that would block the publication gate and
 -- cloud acceptance (both require all run_results statuses to be success/pass).

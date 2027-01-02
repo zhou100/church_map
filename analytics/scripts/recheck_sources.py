@@ -531,9 +531,26 @@ class Fetcher:
 
 # ---------------------------------------------------------------- main
 
-async def run(paths: list[Path]) -> None:
+def read_subjects(path: Path) -> set[str]:
+    """Subject ids from a recheck-list CSV (subject_id/church_id/candidate_ref)."""
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        out = set()
+        for row in csv.DictReader(fh):
+            for col in ("subject_id", "church_id", "candidate_ref", "candidate_id"):
+                value = (row.get(col) or "").strip()
+                if value:
+                    out.add(value)
+                    break
+    return out
+
+
+async def run(paths: list[Path], *, subjects: set[str] | None = None,
+              merge_existing: bool = False) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    jobs = {p: fact_rows(p) for p in paths}
+    jobs = {p: [j for j in fact_rows(p) if subjects is None or str(j["row_key"]) in subjects]
+            for p in paths}
+    if subjects is not None:
+        jobs = {p: js for p, js in jobs.items() if js}
     urls = {j["source_url"] for js in jobs.values() for j in js
             if j["source_type"] != "fb_page" and not any(h in host_of(j["source_url"]) for h in NEVER_FETCH)}
     async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}) as client:
@@ -560,10 +577,15 @@ async def run(paths: list[Path]) -> None:
                     row["verdict"] = res["verdict"]
             out.append(row)
         dest = OUT_DIR / f"{path.stem}.csv"
+        rows_to_write = out
+        if merge_existing and dest.exists():
+            with dest.open(encoding="utf-8-sig", newline="") as fh:
+                kept = [r for r in csv.DictReader(fh) if str(r.get("row_key")) not in subjects]
+            rows_to_write = kept + out
         with dest.open("w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=cols)
             w.writeheader()
-            w.writerows(out)
+            w.writerows(rows_to_write)
         append_history(path.stem, out)
         print(f"\n{path.name}: {len(out)} facts -> {dest.relative_to(ROOT)}")
         for v, n in Counter(r["verdict"] for r in out).most_common():
@@ -591,7 +613,12 @@ def main() -> None:
     logging.getLogger("pypdf").setLevel(logging.ERROR)  # malformed bulletin PDFs are common and harmless
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("files", nargs="+", type=Path)
-    asyncio.run(run(ap.parse_args().files))
+    ap.add_argument("--subjects-from", type=Path, default=None,
+                    help="CSV with subject_id/church_id/candidate_ref; re-check only these "
+                         "subjects and merge their rows into the existing recheck files")
+    args = ap.parse_args()
+    subjects = read_subjects(args.subjects_from) if args.subjects_from else None
+    asyncio.run(run(args.files, subjects=subjects, merge_existing=subjects is not None))
 
 
 if __name__ == "__main__":

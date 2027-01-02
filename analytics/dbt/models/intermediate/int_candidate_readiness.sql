@@ -42,28 +42,48 @@ joined as (
                                   'cand.official_url') }}, false)
                                                                          as verified_active,
         coalesce(cand.fb_last_post_date >= a.as_of_date - 365, false)    as fb_page_fresh,
+        coalesce(k.status_source_verified, false)                        as status_source_verified,
         coalesce(k.address_source_verified, false)                       as address_source_verified,
         coalesce(k.phone_source_verified, false)                         as phone_source_verified,
         coalesce(k.service_source_verified, false)                       as service_source_verified,
         coalesce(k.kids_source_verified, false)                          as kids_source_verified,
-        cand.official_url is not null
-            and (coalesce(cand.url_evidence, 'name_only') <> 'name_only'
-                 or coalesce(cand.website_live_verified, false)
-                 or (coalesce(k.status_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
-                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.status_source_url') }})
-                 or (coalesce(k.address_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
-                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.address_source_url') }})
-                 or (coalesce(k.phone_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
-                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.phone_source_url') }})
-                 or (coalesce(k.service_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
-                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.service_source_url') }})
-                 or (coalesce(k.kids_source_verified, false) and {{ url_host('cand.official_url') }} <> ''
-                     and {{ url_host('cand.official_url') }} = {{ url_host('cand.kids_source_url') }})) as website_verified,
         cand.facebook_page_url is not null and cand.fb_page_evidence is not null as fb_page_linkable
     from cand
     left join checks k using (candidate_id)
     left join pins p using (candidate_id)
     cross join asof a
+),
+website as (
+    select
+        j.*,
+        j.official_url is not null
+            and (coalesce(j.url_evidence, 'name_only') <> 'name_only'
+                 or coalesce(j.website_live_verified, false)
+                 or w.same_host) as website_verified,
+        j.official_url is not null
+            and (coalesce(j.url_evidence, 'name_only') <> 'name_only'
+                 or coalesce(j.website_live_verified, false)) as website_confirmed
+    from joined j
+    cross join lateral (
+        select
+            {{ url_host('j.official_url') }} as official_host,
+            {{ url_key('j.official_url') }} as official_key,
+            {{ shared_url_host('j.official_url') }} as official_shared
+    ) o
+    cross join lateral (
+        select
+            bool_or(coalesce(v.verified, false) and o.official_host <> ''
+                and o.official_host = {{ url_host('v.source_url') }}
+                and (not o.official_shared
+                     or o.official_key = {{ url_key('v.source_url') }})) as same_host
+        from (values
+            (j.status_source_verified, j.status_source_url),
+            (j.address_source_verified, j.address_source_url),
+            (j.phone_source_verified, j.phone_source_url),
+            (j.service_source_verified, j.service_source_url),
+            (j.kids_source_verified, j.kids_source_url)
+        ) v(verified, source_url)
+    ) w
 ),
 rules as (
     select
@@ -72,7 +92,7 @@ rules as (
         {{ displayable('phone is not null',          'phone_source_type',   'phone_source_verified',   'verified_active', 'fb_page_fresh', 'false', 'phone_source_url', 'candidate_name', 'official_url') }} as phone_displayable,
         {{ displayable('service_times is not null',  'service_source_type', 'service_source_verified', 'verified_active', 'fb_page_fresh', 'false', 'service_source_url', 'candidate_name', 'official_url') }} as service_displayable,
         {{ displayable('kids_program is not null',   'kids_source_type',    'kids_source_verified',    'verified_active', 'fb_page_fresh', 'false', 'kids_source_url', 'candidate_name', 'official_url') }} as kids_displayable
-    from joined
+    from website
 ),
 ready as (
     select

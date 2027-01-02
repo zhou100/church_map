@@ -70,7 +70,7 @@ facts as (
         case when d.kids_displayable then m.kids_source_type end            as kids_source_type,
         d.verified_website                                                  as website,
         m.url_evidence,
-        d.website_verified,
+        d.website_confirmed                                             as website_verified,
         d.directory_city,
         d.muse_city,
         d.match_confidence,

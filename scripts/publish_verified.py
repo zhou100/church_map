@@ -34,9 +34,10 @@ Write rules:
     visible label (including `pending`) stays routine in section E and is not
     set aside here;
   * readiness status writes are limited per run: 200 ordinary downgrades/clears,
-    200 positive removals (closed/out_of_scope/duplicate), and 200 upgrades/fills;
-    every row over a limit is set aside, named in the output and listed in
-    publish_set_aside_<run>.json beside the diff.
+    200 positive removals (closed/out_of_scope/duplicate), and 200 upgrades of
+    existing churches; a new-church insert with its first label is counted as a
+    routine section A insert, not an upgrade. Every row over a limit is set aside,
+    named in the output and listed in publish_set_aside_<run>.json beside the diff.
 
 This is an out-of-band script like scripts/migrate_data.py, so it uses psycopg
 directly; routers never do.
@@ -391,8 +392,11 @@ def build_plan(
                          "changes": changes, "row": row_n, "current": existing or {}})
     if readiness_enabled and has_readiness:
         # Clear readiness_status on production rows dropped from the publish marts.
-        # Every keep ends: visit_ready whose grace expired and call_first whose
-        # own conditions no longer hold are cleared here (or fall through to the
+        # B3: a kept label does not clear for age; expired keeps stay in the
+        # marts and are listed in mart_readiness_expired. Clear here only when a
+        # rule/keep no longer holds after a check confirms an R7 removal reason
+        # (or the label is missing from the marts); visit_ready whose own
+        # conditions no longer hold falls through to the
         # desired call_first/visit_ready write above).
         mart_church_ids = {c["church_id"] for c in churches}
         mart_new_ids = {n["external_id"] for n in new}
@@ -579,10 +583,16 @@ def _set_aside_entry(entry: dict, reason: str) -> dict:
 
 
 def _readiness_category(entry: dict) -> str | None:
-    """One limit category per row: upgrade, positive removal, or ordinary downgrade/clear."""
+    """One limit category per row: upgrade, positive removal, or ordinary downgrade/clear.
+
+    Inserts are section A rows with their own routine limits; a new church's
+    first label never joins the existing-church upgrade group (B1).
+    """
     changes = entry.get("changes") or []
     row = entry.get("row") or {}
-    if any(is_readiness_upgrade(c) for c in changes):
+    if entry.get("kind") == "insert":
+        return None
+    if any(is_readiness_upgrade(c, kind=entry.get("kind", "update")) for c in changes):
         return "upgrade"
     if any(is_readiness_positive_removal(c, row) for c in changes):
         return "remove"

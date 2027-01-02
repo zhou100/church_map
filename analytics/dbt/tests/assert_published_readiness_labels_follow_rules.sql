@@ -1,6 +1,7 @@
--- Published labels in both publish marts must be rule-ready or an active keep
--- with an end date still in force, and no visit_ready/call_first row may be
--- closed, hidden, an office address or pinned more than 1 km off.
+-- Published labels in both publish marts must be rule-ready or a kept label.
+-- B3: after day 60 a kept label stays (listed in mart_readiness_expired); age
+-- never clears it, and no visit_ready/call_first row may be closed, hidden, an
+-- office address or pinned more than 1 km off.
 with asof as (
     select '{{ var("as_of_date") }}'::date as as_of_date
 ),
@@ -99,7 +100,7 @@ new_labels as (
 select 'church' as subject_type, subject_id, 'visit_ready_without_rule_or_active_keep' as reason
 from church_labels, asof
 where readiness_status = 'visit_ready'
-  and not (rule_visit_ready or (keep_visit_ready and grace_until >= as_of_date))
+  and not (rule_visit_ready or keep_visit_ready)
 union all
 select 'church', subject_id, 'visit_ready_disqualifier'
 from church_labels
@@ -110,14 +111,14 @@ where readiness_status = 'visit_ready'
        or worship_answer in ('no', 'office', 'mailing')
        or proposed_pin_moves_m > 1000
        or (pin_check = 'off' and not proposed_pin_usable
-           and not (keep_visit_ready and grace_until >= (select as_of_date from asof)))
+           and not keep_visit_ready)
        or not coords_ok
        or not published_address_ok)
 union all
 select 'church', subject_id, 'call_first_without_rule'
 from church_labels, asof
 where readiness_status = 'call_first'
-  and not (rule_call_first or (keep_call_first and call_first_grace_until >= as_of_date))
+  and not (rule_call_first or keep_call_first)
 union all
 select 'church', subject_id, 'call_first_disqualifier'
 from church_labels
@@ -128,14 +129,14 @@ where readiness_status = 'call_first'
        or worship_answer in ('no', 'office', 'mailing')
        or proposed_pin_moves_m > 1000
        or (pin_check = 'off' and not proposed_pin_usable
-           and not (keep_call_first and call_first_grace_until >= (select as_of_date from asof)))
+           and not keep_call_first)
        or not coords_ok
        or not published_street_present)
 union all
 select 'candidate', subject_id, 'visit_ready_without_rule_or_active_keep'
 from new_labels, asof
 where readiness_status = 'visit_ready'
-  and not (rule_visit_ready or (keep_visit_ready and grace_until >= as_of_date))
+  and not (rule_visit_ready or keep_visit_ready)
 union all
 select 'candidate', subject_id, 'visit_ready_disqualifier'
 from new_labels
@@ -152,7 +153,7 @@ union all
 select 'candidate', subject_id, 'call_first_without_rule'
 from new_labels, asof
 where readiness_status = 'call_first'
-  and not (rule_call_first or (keep_call_first and call_first_grace_until >= as_of_date))
+  and not (rule_call_first or keep_call_first)
 union all
 select 'candidate', subject_id, 'call_first_disqualifier'
 from new_labels

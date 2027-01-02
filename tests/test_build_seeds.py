@@ -1604,11 +1604,32 @@ def test_classify_source_types_own_denomination_and_aggregator():
     denom = bs.classify_source_types({
         "official_url": "https://local.churchofjesuschrist.org/en/us/tx/fort-worth",
         "address_source_type": "other",
-        "address_source_url": "https://local.churchofjesuschrist.org/en/units/us/tx/fort-worth",
+        "address_source_url": "https://local.churchofjesuschrist.org/en/us/tx/fort-worth/",
         "status_source_type": "denomination",
         "status_source_url": "https://local.churchofjesuschrist.org/en/units/us/tx/fort-worth",
     })
     assert denom == {"address_source_type": "denomination"}
+    # B2/R5: shared and denomination hosts never pass on host alone; path must match.
+    assert bs.classify_source_types({
+        "official_url": "https://local.churchofjesuschrist.org/en/us/tx/fort-worth",
+        "address_source_type": "other",
+        "address_source_url": "https://local.churchofjesuschrist.org/en/units/us/tx/fort-worth",
+    }) == {}
+    assert bs.classify_source_types({
+        "official_url": "https://sites.google.com/view/grace-church",
+        "address_source_type": "other",
+        "address_source_url": "https://sites.google.com/view/another-church",
+    }) == {}
+    assert bs.classify_source_types({
+        "official_url": "https://sites.google.com/view/grace-church/",
+        "address_source_type": "other",
+        "address_source_url": "https://www.sites.google.com/view/grace-church?authuser=0",
+    }) == {"address_source_type": "own_site"}
+    assert bs.classify_source_types({
+        "official_url": "https://pccweb.ca/grace/",
+        "address_source_type": "other",
+        "address_source_url": "https://pccweb.ca/other/",
+    }) == {}
     aggregator = bs.classify_source_types({
         "official_url": "https://church.example/",
         "address_source_type": "other",

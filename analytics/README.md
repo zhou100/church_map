@@ -266,6 +266,12 @@ analytics/.venv/bin/python analytics/scripts/recheck_sources.py muse_handoff/ret
 | `mart_new_congregation_directory_matches` | candidate x match | Candidates set aside as directory or published-Muse duplicates, for dedup routing/review |
 | `mart_language_supply` | language × city × origin | Where a service in a given language exists, and how much of it can be shown |
 | `mart_quality_audit` | field (+ all) | Owner's blind audit vs Muse |
+| `mart_readiness_recheck` | kept label | B3 recheck list from 21 days before expiry (day 39 onward); `list_status` is `recheck` or `expired` |
+| `mart_readiness_expired` | kept label | B3 "expired, needs recheck" list after day 60; label stays until a check passes or an R7 removal reason is confirmed |
+| `mart_pin_check_needed` | visit-ready church | R8 pin-check queue (`pin_check='off'`, no usable pin) |
+| `warn_readiness_label_drift` | label | Kept labels that differ from the rules alone (warning view, not a dbt test) |
+
+`int_location_readiness` / `int_candidate_readiness` keep the R4 same-host `website_verified` label flag, but `dim_church` and `int_new_congregations` publish a website only from `website_confirmed` (the earlier url_evidence/live-proof rule, never same-host label support alone), and shared/denomination hosts require a path match in R4/R5. Kept labels past day 60 stay published and appear in `mart_readiness_expired`; `mart_readiness_recheck` is the B3 package-builder list (free `recheck_sources.py` first).
 
 `visit_ready` is **California-only by default** (owner decision 2026-12-10, #124).
 The `visit_ready_coverage` dbt var (default `california_only`) gates the count and

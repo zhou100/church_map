@@ -670,6 +670,18 @@ if ! dbt_build >>"$LOG" 2>&1; then
     write_summary "dbt-failed" "$pulled" "$ingested" "${open_work:-0}" 0 0 "dbt-failed"
     exit 1
 fi
+# Ready-label expiry/recheck counts and the two warning views, visible in the
+# one-line status summary below (B3 small fixes). Counts only; no subjects.
+readiness_lists="$("$PY" "$COUNTS" readiness-lists 2>>"$LOG" || true)"
+expired_count=$(get_count "$readiness_lists" expired)
+recheck_count=$(get_count "$readiness_lists" recheck)
+pin_check_count=$(get_count "$readiness_lists" mart_pin_check_needed)
+drift_count=$(get_count "$readiness_lists" warn_readiness_label_drift)
+lists_note=""
+if [[ $expired_count =~ ^[0-9]+$ && $recheck_count =~ ^[0-9]+$ && $pin_check_count =~ ^[0-9]+$ && $drift_count =~ ^[0-9]+$ ]]; then
+    lists_note=";expired=${expired_count};recheck=${recheck_count};mart_pin_check_needed=${pin_check_count};warn_readiness_label_drift=${drift_count}"
+    log "readiness: expired=$expired_count recheck=$recheck_count mart_pin_check_needed=$pin_check_count warn_readiness_label_drift=$drift_count"
+fi
 
 # The read-only gate needs an as-of date and the run results of this build.
 # This local receipt records only what the build actually used; it holds no
@@ -881,7 +893,7 @@ fi
 # The cycle does not commit or push: generated seeds are gitignored (the store
 # holds the authoritative manifest generation), the counts summary lives in
 # $SUMMARY, and main's branch protection rejects direct pushes.
-final_note="${publish_note:-ok}${topup_web_note}${readiness_note}"
+final_note="${publish_note:-ok}${topup_web_note}${readiness_note}${lists_note}"
 write_summary "ok" "$pulled" "$ingested" "${open_work:-0}" "$approved" "$written" "$final_note"
 log "done: pulled=$pulled ingested=$ingested open=${open_work:-0} approved=$approved written=$written $final_note"
 exit 0

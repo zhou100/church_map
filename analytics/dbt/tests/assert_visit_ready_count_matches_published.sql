@@ -1,6 +1,6 @@
 -- The status page visit-ready count must equal the published readiness_status
 -- label count. Public coverage reads the published label text from the sanitized
--- snapshot so manual review decisions and the 60-day keep are reflected exactly.
+-- snapshot so manual review decisions and kept (including expired) labels are reflected exactly.
 with published as (
     select count(*) as published_count
     from {{ ref('stg_readiness_status') }}

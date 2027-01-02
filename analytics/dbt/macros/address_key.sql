@@ -31,9 +31,14 @@ trim(regexp_replace(coalesce((
 {%- endmacro %}
 
 {% macro street_name_key(street) -%}
-trim(regexp_replace(regexp_replace({{ street_key(street) }},
-    '^[0-9]+[a-z]? ', ''),
-    '\m(st|ave|rd|dr|blvd|ln|ct|pl|cir|hwy|pkwy|ter|trl|sq|aly)\M.*$', ''))
+trim(regexp_replace(
+  regexp_replace(
+    regexp_replace(
+      regexp_replace({{ street_key(street) }},
+        '^[0-9]+[a-z]? ', ''),
+      '\s+(st|ave|rd|dr|blvd|ln|ct|pl|cir|hwy|pkwy|ter|trl|sq|aly)$', ''),
+    '\s+(ne|nw|se|sw|n|s|e|w)$', ''),
+  '\s+', ' ', 'g'))
 {%- endmacro %}
 
 {% macro city_key(city) -%}

@@ -1000,6 +1000,18 @@ DENOMINATION_OFFICIAL_HOSTS = (
     "local.churchofjesuschrist.org",
     "churchofjesuschrist.org",
     "lds.org",
+    "pccweb.ca",
+)
+# Shared platforms and denomination hosts are never classified on host alone:
+# the normalised host+path must match the official_url (B2/R5).
+SHARED_SOURCE_HOSTS = (
+    "sites.google.com", "facebook.com", "fb.com", "wixsite.com",
+    "weebly.com", "wordpress.com", "squarespace.com", "blogspot.com",
+    "blogger.com", "tumblr.com", "jimdofree.com", "jimdo.com",
+    "strikingly.com", "webflow.io", "github.io", "netlify.app",
+    "vercel.app", "godaddysites.com", "sharepoint.com", "notion.site",
+    "carrd.co", "linktr.ee", "pccweb.ca",
+    "local.churchofjesuschrist.org", "churchofjesuschrist.org", "lds.org",
 )
 # Directories, bulletin hosts and list aggregators stay "other" (R5).
 SOURCE_OTHER_HOSTS = (
@@ -1026,6 +1038,17 @@ def _host_matches(host: str, suffix: str) -> bool:
     return bool(host) and (host == suffix or host.endswith("." + suffix))
 
 
+def _url_key(url: object) -> str:
+    """Normalised host+path (same shape as the dbt url_key macro): lower-case,
+    scheme and www removed, query/fragment dropped, trailing slashes removed."""
+    import re
+    text = str(url or "").strip()
+    text = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", text)
+    text = re.sub(r"^www[.]", "", text, flags=re.I)
+    text = re.sub(r"[?#].*$", "", text)
+    return text.rstrip("/").lower()
+
+
 def classify_source_types(row: dict) -> dict:
     """Classify an `other` source on the church's own/denomination site (R5).
 
@@ -1035,6 +1058,7 @@ def classify_source_types(row: dict) -> dict:
     aggregators or bulletin/directory services stay `other`.
     """
     official = _source_host(row.get("official_url"))
+    official_key = _url_key(row.get("official_url"))
     declared_denomination_hosts = {
         _source_host(row.get(url_col))
         for _, type_col, url_col in SOURCE_FACT_GROUPS
@@ -1045,13 +1069,23 @@ def classify_source_types(row: dict) -> dict:
         current = (row.get(type_col) or "").strip()
         if current != "other":
             continue
-        host = _source_host(row.get(url_col))
+        source_url = row.get(url_col)
+        host = _source_host(source_url)
         if not host or any(_host_matches(host, suffix) for suffix in SOURCE_OTHER_HOSTS):
             continue
-        if any(_host_matches(host, suffix) for suffix in DENOMINATION_OFFICIAL_HOSTS) or host in declared_denomination_hosts:
-            out[type_col] = "denomination"
+        source_key = _url_key(source_url)
+        url_match = bool(official_key) and source_key == official_key
+        denom_host = (
+            any(_host_matches(host, suffix) for suffix in DENOMINATION_OFFICIAL_HOSTS)
+            or host in declared_denomination_hosts
+        )
+        shared = any(_host_matches(host, suffix) for suffix in SHARED_SOURCE_HOSTS)
+        if denom_host:
+            if url_match:
+                out[type_col] = "denomination"
         elif official and host == official:
-            out[type_col] = "own_site"
+            if url_match or not shared:
+                out[type_col] = "own_site"
     return out
 
 

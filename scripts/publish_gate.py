@@ -345,7 +345,8 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
                               'name', 'address', 'city', 'state', 'zip_code')} | {
                               READINESS_CLEAR_REASON_FIELD: clear_row.get(READINESS_CLEAR_REASON_FIELD)},
                           'reasons': sorted(reasons),
-                          '_readiness_upgrade': any(is_readiness_upgrade(c) for c in changes),
+                          '_readiness_upgrade': p['kind'] != 'insert' and any(
+                              is_readiness_upgrade(c, kind=p['kind']) for c in changes),
                           '_readiness_positive': any(is_readiness_positive_removal(c, clear_row) for c in changes),
                           '_readiness_ordinary': any(
                               is_readiness_ordinary_downgrade_or_clear(c, clear_row) for c in changes)})
@@ -356,9 +357,11 @@ def evaluate(plan, run_results, as_of_date, publish_log, health, *, now=None):
         global_reasons.add('auto_limit')
     if sum(any(is_pending_fill(r['kind'], c) for c in r['changes']) for r in decisions) > PENDING_FILL_LIMIT:
         global_reasons.add('pending_fill_limit')
-    # Three separate 200-row readiness limits: ordinary downgrades/clears,
-    # positive removals (closed/out-of-scope/duplicate), and upgrades/fills.
-    # Over a limit only that batch is held and listed; the others keep their path.
+    # Three separate 200-row readiness limits for existing churches: ordinary
+    # downgrades/clears, positive removals (closed/out-of-scope/duplicate), and
+    # upgrades. A new-church insert with its first label is a section A insert
+    # counted apart, not an upgrade. Over a limit only that batch is held and
+    # listed; the others keep their path.
     if sum(r.get('_readiness_ordinary', False) for r in decisions) > READINESS_DOWNGRADE_LIMIT:
         for r in decisions:
             if r.get('_readiness_ordinary'):

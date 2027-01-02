@@ -1,6 +1,10 @@
 -- Keep policy for an existing visit_ready label.
 --
--- Every keep ends after at most 60 days from the first failed check of the same
+-- A keep's 60th day marks expiry, not removal: after 60 days without a new
+-- check the label stays and the row joins mart_readiness_expired ("expired,
+-- needs recheck"). It never clears just for age, never blocks the three
+-- readiness publish groups, and clears only when a later check confirms an R7
+-- removal reason (or returns to normal when a check passes).
 -- fact group after its last success (first_failure_at from the combined recheck
 -- history of all return files); a success of another fact group, a repeated
 -- failure, a new geocode or a new build never moves that date. If no failure
@@ -296,11 +300,9 @@ current_status,
 rule_visit_ready,
 (
 components_allowed and reason_count > 0 and missing_start_count = 0
-and (keep_start_at::date + 60) >= (select as_of_date from asof)
 ) as keep_visit_ready,
 case
-when components_allowed and reason_count > 0 and missing_start_count = 0
-and (keep_start_at::date + 60) >= (select as_of_date from asof) then
+when components_allowed and reason_count > 0 and missing_start_count = 0 then
 case
 when status_reason = 'unresolved_or_blank_status' then 'unresolved_or_blank_status'
 when status_reason = 'technical_status_failure' then 'technical_status_failure'
@@ -320,12 +322,10 @@ end
 end as keep_reason,
 case
 when components_allowed and reason_count > 0 and missing_start_count = 0
-and (keep_start_at::date + 60) >= (select as_of_date from asof)
 then keep_start_at
 end as keep_started_at,
 case
 when components_allowed and reason_count > 0 and missing_start_count = 0
-and (keep_start_at::date + 60) >= (select as_of_date from asof)
 then (keep_start_at::date + 60)::date
 end as grace_until,
 (

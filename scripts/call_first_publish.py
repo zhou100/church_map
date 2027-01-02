@@ -15,8 +15,10 @@ Every other value or action is rejected as ``invalid_change`` by the gate.
 Rows whose only change is a valid ``readiness_status`` write are exempt from
 ``FACT_ROW_LIMIT`` (200) so the initial bulk fill never stalls routine
 publishing. The gate applies separate 200-row limits to ordinary downgrades/
-clears, positive removals (closed/out-of-scope/duplicate), and upgrades; over a
-limit those rows are held and reported for manual review/publish.
+clears, positive removals (closed/out-of-scope/duplicate), and upgrades of
+existing churches; a new church's first label is an insert and stays a routine
+section A insert row rather than an upgrade. Over a limit those rows are held
+and reported for manual review/publish.
 """
 from __future__ import annotations
 
@@ -58,10 +60,12 @@ def positive_clear_reason(row: Mapping[str, object] | None) -> str | None:
 def can_clear_readiness(old: object, desired: Mapping[str, object] | None) -> bool:
     """Whether ``old`` readiness_status may be cleared to NULL.
 
-    Every keep ends: an expired visit_ready or a call_first whose own
-    conditions no longer hold is cleared (or falls back to call_first when it
-    qualifies). ``positive_clear_reason`` is still used to separate closed,
-    out-of-scope and duplicate removals into their own limit.
+    A keep stays until a check passes or an R7 removal reason is confirmed; B3
+    never clears a kept label for age (it joins mart_readiness_expired instead).
+    A visit_ready that no longer qualifies, or a call_first whose own conditions
+    no longer hold, is cleared (or falls back to call_first when it qualifies).
+    ``positive_clear_reason`` is still used to separate closed, out-of-scope and
+    duplicate removals into their own limit.
     """
     return old in READINESS_VALUES
 
@@ -95,9 +99,13 @@ def is_readiness_transition(
     return False
 
 
-def is_readiness_upgrade(change: Sequence[object]) -> bool:
-    """Fill a blank label, or replace call_first with visit_ready."""
-    if len(change) != 4:
+def is_readiness_upgrade(change: Sequence[object], *, kind: str = "update") -> bool:
+    """An existing church fills a blank label, or moves call_first -> visit_ready.
+
+    A new church with its first label is an insert, not an upgrade; the caller
+    passes ``kind='insert'`` and this returns False.
+    """
+    if kind == "insert" or len(change) != 4:
         return False
     field, action, old, new = change
     if field != READINESS_FIELD:

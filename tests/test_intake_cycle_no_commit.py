@@ -49,6 +49,9 @@ def _stage_repo(tmp_path: Path, *, seeds: bool, check_seeds: bool = False):
         "  *intake_counts.py*status*)\n"
         "    printf 'packages=0\\ningested=0\\nopen=0\\n'\n"
         "    exit 0 ;;\n"
+        "  *intake_counts.py*readiness-lists*)\n"
+        '    if [[ -n ${READINESS_LISTS_COUNTS:-} ]]; then printf "%b" "$READINESS_LISTS_COUNTS"; fi\n'
+        "    exit 0 ;;\n"
         "  *build_seeds.py*--check-seed-columns*)\n"
         '    if [[ ${STALE_SEED_COLUMNS:-0} == 1 ]]; then exit 1; fi\n'
         "    exit 0 ;;\n"
@@ -383,3 +386,16 @@ def test_intake_counts_web_queue_counts_only_open_web_packages(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "web_packages=2" in proc.stdout
     assert "web_queued=1" in proc.stdout and "web_started=1" in proc.stdout
+
+
+def test_cycle_logs_readiness_list_and_warning_counts_in_status(tmp_path):
+    repo, pgbin, _ = _stage_repo(tmp_path, seeds=True)
+    proc = _run_cycle(tmp_path, repo, pgbin, env_extra={
+        "READINESS_LISTS_COUNTS": "recheck=7\nexpired=3\nmart_pin_check_needed=66\nwarn_readiness_label_drift=123\n",
+    })
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = (tmp_path / "private" / "intake.log").read_text(encoding="utf-8")
+    assert "readiness: expired=3 recheck=7 mart_pin_check_needed=66 warn_readiness_label_drift=123" in log
+    assert "done: pulled=0 ingested=0 open=0 approved=0 written=0 publish-secret-missing;web-queue-0-low;expired=3;recheck=7;mart_pin_check_needed=66;warn_readiness_label_drift=123" in log
+    summary = (tmp_path / "private" / "intake_log.csv").read_text(encoding="utf-8").splitlines()[-1]
+    assert summary.split(",")[-1] == "publish-secret-missing;web-queue-0-low;expired=3;recheck=7;mart_pin_check_needed=66;warn_readiness_label_drift=123"

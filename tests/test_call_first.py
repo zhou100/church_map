@@ -8,6 +8,7 @@ import inspect
 import json
 import os
 import stat
+import sys
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -41,6 +42,7 @@ from scripts.call_first_publish import (
     can_clear_readiness,
     is_readiness_only_row,
     is_readiness_transition,
+    is_readiness_upgrade,
 )
 
 
@@ -745,7 +747,7 @@ def test_readiness_transition_rules_and_plan_fields_clear():
     assert publisher.plan_fields(current, desired_closed, ["readiness_status", "phone", "website"], clear_readiness=True) == [
         ("readiness_status", "clear", "call_first", None)
     ]
-    # visit_ready IS cleared when its proof expires (no positive reason needed), or downgraded to call_first.
+    # visit_ready is cleared only by an explicit removal/rule change (marts keep expired labels, B3), or downgraded to call_first.
     assert publisher.plan_fields({"readiness_status": "visit_ready"}, {"readiness_status": None}, ["readiness_status"], clear_readiness=True) == [
         ("readiness_status", "clear", "visit_ready", None)
     ]
@@ -1267,3 +1269,117 @@ def test_live_check_matches_probe_websites_semantics(tmp_path):
     assert summary["preserved"] == 1
     assert out_csv.is_file() and stat.S_IMODE(out_csv.stat().st_mode) == 0o600
     assert receipts[("church", "1")]["verdict"] == "verified"
+
+
+# ---------------------------------------------------------------------------
+# Round 4 (review B1-B3): inserts apart, website path rule, expired labels
+# ---------------------------------------------------------------------------
+
+def test_readiness_upgrade_is_existing_churches_only_b1():
+    fill = ("readiness_status", "fill", None, "visit_ready")
+    move = ("readiness_status", "replace", "call_first", "visit_ready")
+    assert is_readiness_upgrade(fill)
+    assert is_readiness_upgrade(move)
+    assert not is_readiness_upgrade(fill, kind="insert")
+    assert not is_readiness_upgrade(move, kind="insert")
+    assert intake_counts._readiness_bucket({"kind": "insert", "changes": [list(fill)]}) == "insert"
+
+
+def test_b1_partition_keeps_300_inserts_with_over_200_upgrades():
+    def _upd(i):
+        return {"kind": "update", "church_id": i, "subject": str(i),
+                "changes": [("readiness_status", "replace", "call_first", "visit_ready")],
+                "row": {"church_id": i}}
+    def _ins(i):
+        return {"kind": "insert", "church_id": None, "subject": f"M-{i}",
+                "changes": [("readiness_status", "fill", None, "visit_ready")],
+                "row": {"candidate_id": f"M-{i}"}}
+    plan = [_upd(i) for i in range(1, 202)] + [_ins(i) for i in range(1, 301)]
+    kept, set_aside = publisher.partition_plan(plan)
+    assert [p["subject"] for p in kept] == [f"M-{i}" for i in range(1, 301)]
+    assert all(row["reason"] == READINESS_UPGRADE_REASON for row in set_aside)
+    assert len(set_aside) == 201
+
+
+def test_b1_gate_counts_inserts_as_section_a_not_upgrade():
+    now = dt.datetime(2026, 12, 17, 10, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+    ok_results = {"results": [{"status": "success"}]}
+    health = {"read_only": False}
+    def _upd(i):
+        return {"kind": "update", "church_id": i, "subject": str(i),
+                "changes": [("readiness_status", "replace", "call_first", "visit_ready")],
+                "row": {"church_id": i}}
+    def _ins(i):
+        return {"kind": "insert", "church_id": None, "subject": f"M-{i}",
+                "changes": [("name", "fill", None, "New Church")],
+                "row": {"name": "New Church", "address": f"{i} Main", "city": "City",
+                        "state": "CA", "zip_code": "94000",
+                        "possible_match_church_id": None, "possible_match_candidate_id": None,
+                        "match_confidence": "high"}}
+    plan = [_upd(i) for i in range(1, 202)] + [_ins(i) for i in range(1, 301)]
+    res = gate.evaluate(plan, ok_results, "2026-12-17", [], health, now=now)
+    by_subject = {r["subject"]: r for r in res["rows"]}
+    for i in range(1, 202):
+        assert READINESS_UPGRADE_REASON in by_subject[str(i)]["reasons"]
+    for i in range(1, 301):
+        row = by_subject[f"M-{i}"]
+        assert READINESS_UPGRADE_REASON not in row["reasons"]
+        # The 300 inserts exceed the routine 200-row fact limit (an existing
+        # section A rule); they stay section A, not an upgrade bucket or full review.
+        own = set(row["reasons"]) - set(res["run_reasons"])
+        assert own == set()
+        assert pa.section(row, set(res["run_reasons"])) == "A"
+        assert intake_counts._section(row, set(res["run_reasons"])) == "A"
+
+
+def test_b3_day_61_1300_expired_stay_and_50_office_removals_go_out():
+    now = dt.datetime(2027, 1, 1, 10, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+    ok_results = {"results": [{"status": "success"}]}
+    health = {"read_only": False}
+    # B3 marts keep expired labels: a day-61 row has no readiness change in the
+    # plan, so none of the 1,300 enters any publish group or clears.
+    expired = [{"readiness_status": "visit_ready"} for _ in range(1300)]
+    for row in expired:
+        assert publisher.plan_fields(row, {"readiness_status": "visit_ready"},
+                                     ["readiness_status"], clear_readiness=True) == []
+    # The 50 real office-address removals still clear as ordinary downgrades.
+    office_plan = [
+        {"kind": "update", "church_id": i, "subject": str(i),
+         "changes": [("readiness_status", "clear", "visit_ready", None)],
+         "row": {"church_id": i, "address_is_worship_location": "no"}}
+        for i in range(1, 51)
+    ]
+    res = gate.evaluate(office_plan, ok_results, "2027-01-01", [], health, now=now)
+    assert res["run_reasons"] == []
+    assert len(res["rows"]) == 50
+    assert all(r["decision"] == "auto" for r in res["rows"])
+    assert sum(1 for r in res["rows"] if r["changes"][0][1] == "clear") == 50
+
+
+def test_readiness_lists_status_counts(monkeypatch, capsys):
+    class Cursor:
+        def fetchone(self):
+            return (7, 3, 66, 123)
+    class Con:
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def execute(self, sql):
+            assert "mart_readiness_recheck" in sql and "warn_readiness_label_drift" in sql
+            return Cursor()
+    class FakePsycopg:
+        @staticmethod
+        def connect(url):
+            assert url == "postgresql://analytics@localhost:5433/churchmap_analytics"
+            return Con()
+    monkeypatch.setitem(sys.modules, "psycopg", FakePsycopg)
+    monkeypatch.setenv("ANALYTICS_DATABASE_URL", "postgresql://analytics@localhost:5433/churchmap_analytics")
+    assert intake_counts.main(["readiness-lists"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["recheck=7", "expired=3", "mart_pin_check_needed=66", "warn_readiness_label_drift=123"]
+
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    monkeypatch.setenv("ANALYTICS_DATABASE_URL", "")
+    assert intake_counts.main(["readiness-lists"]) == 0
+    assert capsys.readouterr().out == ""
